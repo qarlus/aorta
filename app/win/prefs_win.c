@@ -11,6 +11,7 @@ static const struct { const char *name; uint32_t at_first, most; } k_prefs[P_N] 
     [P_H12] = { "clock_12_hours", 0, 1 }, [P_SECONDS] = { "clock_seconds", 0, 1 }, [P_DATE] = { "show_date", 1, 1 },
     [P_SUNDAY] = { "week_starts_sunday", 0, 1 }, [P_ACCENT] = { "accent", 0, 5 }, [P_SHADE] = { "background", 0, 3 },
     [P_FOCUS] = { "focus_minutes", 25, 180 }, [P_CLIPS] = { "clipboard_history", 1, 1 }, [P_PEEK] = { "window_previews", 1, 1 },
+    [P_CENTER] = { "clock_in_the_middle", 1, 1 },
 };
 static volatile LONG g_prefs[P_N];
 static SRWLOCK g_file = SRWLOCK_INIT;

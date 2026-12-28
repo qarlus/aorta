@@ -23,13 +23,14 @@ const P_SHADE: u32 = 17
 const P_FOCUS: u32 = 18
 const P_CLIPS: u32 = 19
 const P_PEEK: u32 = 20
-const PREFS: u64 = 21
+const P_CENTER: u32 = 21
+const PREFS: u64 = 22
 
 const SET_W: f32 = 660.0
 const SET_H: f32 = 452.0
 const PAGE_W: f32 = 456.0
-const PAGES: [str; 5] = ["Bar", "Look", "Clock", "Keys and mouse", "About"]
-const PAGE_ICONS: [str; 5] = ["list.bullet", "circle.lefthalf.filled", "timer", "globe", "gear"]
+const PAGES: [str; 6] = ["Bar", "Pills", "Look", "Clock", "Keys and mouse", "About"]
+const PAGE_ICONS: [str; 6] = ["display", "list.bullet", "circle.lefthalf.filled", "timer", "globe", "gear"]
 
 fn pref(s: State, i: u32) -> u32 { s.set[i.to_u64()] }
 fn has(s: State, i: u32) -> bool { s.set[i.to_u64()] != 0u32 }
@@ -135,6 +136,31 @@ fn button(mut v: ui.View<Msg>, key: str, icon: str, text: str, move msg: Msg) {
     }
 }
 
+fn clock_at_end(s: State) -> bool { s.order.len() > 0 && (s.order[0] == B_HOME || s.order[s.order.len() - 1] == B_HOME) }
+
+const PILL_NAMES: [str; 7] = ["Start", "Apps", "Clock and Home", "Music", "Background programs", "Sound and network", "Notifications"]
+/// A pill in the settings: its place, and whether it is there at all. From left to right in the bar is from top to bottom here.
+fn pill_row(mut v: ui.View<Msg>, s: State, i: u64) {
+    let k = s.order[i]
+    let which = if k == B_MUSIC { P_MUSIC } else if k == B_TRAY { P_TRAY } else if k == B_CONTROLS { P_CONTROLS } else if k == B_BELL { P_BELL } else { PREFS.to_u32() }
+    let up = if i > 0 { s.order[i - 1] } else { k }
+    let down = if i + 1 < s.order.len() { s.order[i + 1] } else { k }
+    v.row_at("pill", k, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(38.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        glyph(mut v, "up", "chevron.up", "${PILL_NAMES[k]}: to the left", 26.0, 10.0, if up != k { 0.8 } else { 0.2 }, .PillMove { pill: k, past: up })
+        glyph(mut v, "down", "chevron.down", "${PILL_NAMES[k]}: to the right", 26.0, 10.0, if down != k { 0.8 } else { 0.2 }, .PillMove { pill: k, past: down })
+        v.row("n", ui.Box { w: .Fixed(290.0), pad: ui.Insets.xy(8.0, 0.0) }) { mut v => line(mut v, "t", PILL_NAMES[k], 13.5, ui.FACE_MEDIUM, white(0.95)) }
+        v.space()
+        if which.to_u64() < PREFS {
+            let on = has(s, which)
+            v.row("s", ui.Box { w: .Fixed(42.0), h: .Fixed(24.0) }) { mut v =>
+                v.on_click(.Set { which, to: if on { 0u32 } else { 1u32 } })
+                v.describe_click_label("${PILL_NAMES[k]}: ${if on { "on" } else { "off" }}")
+                switch(mut v, s, "pill${k}", on)
+            }
+        }
+    }
+}
+
 fn settings_page(mut v: ui.View<Msg>, s: State) {
     if s.page == 0 {
         choice(mut v, s, "place", "Place", "The edge of the screen it sits at", P_BOTTOM, ["Top", "Bottom"], 74.0)
@@ -145,21 +171,20 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
         }
         choice(mut v, s, "hide", "Hide the bar", "Touch the edge to bring it out", P_HIDE, ["Never", "Always", "If covered"], 78.0)
         flip(mut v, s, "room", "Keep windows clear of it", if has(s, P_HIDE) { "Only while the bar never hides" } else { "A maximised window stops at the bar" }, P_ROOM)
-        flip(mut v, s, "music", "Music", "What is playing, while something is", P_MUSIC)
-        flip(mut v, s, "controls", "Sound and network", "", P_CONTROLS)
-        flip(mut v, s, "bell", "Notifications", "", P_BELL)
     } else if s.page == 1 {
+        flip(mut v, s, "center", "Clock in the middle of the screen", if clock_at_end(s) { "While it has pills on both sides" } else { "Drag a pill in the bar to move it, or use the arrows" }, P_CENTER)
+        for i in 0..s.order.len() { pill_row(mut v, s, i) }
+    } else if s.page == 2 {
         colours(mut v, s, "shade", "Background", "Charcoal, black, midnight or see-through", P_SHADE, 4)
         colours(mut v, s, "accent", "Colour", "For switches and what is on", P_ACCENT, 6)
-        flip(mut v, s, "tray", "Background programs", "The icons of programs that keep running", P_TRAY)
-        if has(s, P_TRAY) { count(mut v, s, "icons", "Icons in the bar", "The rest are behind the arrow", P_ICONS, 0u32, 8u32, 1u32, "") }
-    } else if s.page == 2 {
+        if has(s, P_TRAY) { count(mut v, s, "icons", "Icons in the bar", "Of background programs. The rest are behind the arrow", P_ICONS, 0u32, 8u32, 1u32, "") }
+    } else if s.page == 3 {
         choice(mut v, s, "h12", "Clock", "", P_H12, ["24 hours", "12 hours"], 84.0)
         flip(mut v, s, "seconds", "Seconds", "", P_SECONDS)
         flip(mut v, s, "date", "Date beside the clock", "", P_DATE)
         choice(mut v, s, "week", "Weeks start on", "", P_SUNDAY, ["Monday", "Sunday"], 84.0)
         count(mut v, s, "focus", "Focus timer", "How long it runs", P_FOCUS, 5u32, 180u32, 5u32, " min")
-    } else if s.page == 3 {
+    } else if s.page == 4 {
         flip(mut v, s, "win", "The Windows key opens Start here", "Ctrl+Esc too", P_WIN)
         flip(mut v, s, "keys", "Shortcuts", "Win+1 to 9: apps. Win+A, N, B, S: sound, bell, icons, search", P_KEYS)
         flip(mut v, s, "clips", "Clipboard history", "Win+V. Forgotten when Aorta ends, except what you pin", P_CLIPS)

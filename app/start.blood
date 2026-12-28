@@ -128,8 +128,7 @@ fn task_button(mut v: ui.View<Msg>, s: State, i: u64) {
     }
 }
 
-fn tasks(mut v: ui.View<Msg>, s: State) {
-    let w = points(mut v, "tasks", tasks_width(s))
+fn tasks(mut v: ui.View<Msg>, s: State, w: f32) {
     let look = v.style(ui.Style { radius: 20.0, corners: .Squircle, bg: .Some(base(s)), color: .Some(white(1.0)), border_w: 1.0, border: .Some(rim()), clip_children: true, pad: ui.Insets.xy(4.0, 0.0) })
     v.row("tasks", ui.Box { w: .Fixed(w), h: .Fixed(PILL), align: .Center, style: look }) { mut v =>
         for i in 0..s.tasks.len() { task_button(mut v, s, i) }

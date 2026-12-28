@@ -140,7 +140,7 @@ void bar_do(uint32_t what) {
 
 // ---- The to-do list and the calendar: one line of text each, so they can be read without the bar. ----
 
-static const wchar_t *const k_files[] = { L"to-do.txt", L"calendar.txt" };
+static const wchar_t *const k_files[] = { L"to-do.txt", L"calendar.txt", L"order.txt" };
 
 bool bar_data_path(const wchar_t *file, wchar_t out[MAX_PATH + 40], bool make) {
     // AORTA_DATA: another folder, for tests.
@@ -168,7 +168,7 @@ void bar_write(const wchar_t *path, const void *text, size_t len) {
 size_t bar_load(uint32_t which, uint8_t *out, size_t cap) {
     wchar_t path[MAX_PATH + 40];
     DWORD n = 0;
-    if (which > 1 || !bar_data_path(k_files[which], path, false)) return 0;
+    if (which > 2 || !bar_data_path(k_files[which], path, false)) return 0;
     HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     if (f == INVALID_HANDLE_VALUE) return 0;
     if (!ReadFile(f, out, (DWORD)cap, &n, NULL)) n = 0;
@@ -177,7 +177,7 @@ size_t bar_load(uint32_t which, uint8_t *out, size_t cap) {
 }
 void bar_save(uint32_t which, const uint8_t *text, size_t len) {
     wchar_t path[MAX_PATH + 40];
-    if (which <= 1 && bar_data_path(k_files[which], path, true)) bar_write(path, text, len);
+    if (which <= 2 && bar_data_path(k_files[which], path, true)) bar_write(path, text, len);
 }
 
 // A program that fills the whole screen goes over the bar; anything else goes under it.

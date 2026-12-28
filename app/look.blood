@@ -131,32 +131,25 @@ fn ring(mut v: ui.View<Msg>, key: str, size: f32, width: f32, level: f32, color:
 /// A length that eases to its new value. It stops within a tenth of a point, where nobody sees the rest.
 fn points(mut v: ui.View<Msg>, key: str, to: f32) -> f32 { v.spring(key, to * 0.01, motion.REFLOW) / 0.01 }
 
-/// A pill `rest` points wide that becomes a panel of `size` while it is the open one, and back.
+/// A pill that becomes a panel while it is the open one, and back.
 /// Both contents stay what they are; only the shape between them is sprung.
-fn island(mut v: ui.View<Msg>, s: State, key: str, which: Panel, rest: f32, size: ui.Size, bg: ui.Color, pill: |mut ui.View<Msg>| -> (), panel: |mut ui.View<Msg>, f32| -> ()) {
-    let on = s.open == which
-    let target: f32 = if on { 1.0 } else { 0.0 }
-    let p = v.spring("${key}.shape", target, GROW)
-    // Counted in small steps, so it ends once the rest can no longer be seen instead of drawing on.
-    let q = v.spring("${key}.inside", target * 0.03, SHOW) / 0.03
-    let base = points(mut v, "${key}.rest", rest)
-    let high = points(mut v, "${key}.high", size.h)
-    let full = points(mut v, "${key}.full", size.w)
-    let w = base + (full - base) * p
-    let h = PILL + (high - PILL) * p
-    let r = 20.0 + 6.0 * ui.clamp01(p)
-    let look = v.style(ui.Style { radius: std.num.min<f32>(r, h / 2.0), corners: .Squircle, bg: .Some(bg), color: .Some(white(1.0)), border_w: 1.0, border: .Some(rim()), clip_children: true })
-    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h), style: look }) { mut v =>
+fn island(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape, bg: ui.Color, pill: |mut ui.View<Msg>| -> (), panel: |mut ui.View<Msg>, f32| -> ()) {
+    let which = panel_of(s, p.pill)
+    let look = v.style(ui.Style { radius: sh.r, corners: .Squircle, bg: .Some(bg), color: .Some(white(1.0)), border_w: 1.0, border: .Some(rim()), clip_children: true })
+    v.stack("island", ui.Box { w: .Fixed(sh.w), h: .Fixed(sh.h), style: look }) { mut v =>
         // There from the first turn, so that a field in it can take the keyboard.
-        if on || q > 0.01 {
-            v.col("panel", ui.Box { w: .Fixed(std.num.max<f32>(size.w, w)), h: .Fixed(std.num.max<f32>(high, h)) }) { mut v => panel(mut v, q) }
+        if s.open == which || sh.q > 0.01 {
+            v.col("panel", ui.Box { w: .Fixed(std.num.max<f32>(sh.full, sh.w)), h: .Fixed(std.num.max<f32>(sh.high, sh.h)) }) { mut v => panel(mut v, sh.q) }
         }
-        if q < 0.4 {
-            let fade = v.style(ui.Style { opacity: ui.clamp01(1.0 - q * 2.5) })
-            v.col("pill", ui.Box { w: .Fixed(w), h: .Fixed(h), justify: if s.bottom { .End } else { .Start }, style: fade }) { mut v =>
-                v.row("in", ui.Box { w: .Fixed(w), h: .Fixed(PILL), align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
+        if sh.q < 0.4 {
+            let fade = v.style(ui.Style { opacity: ui.clamp01(1.0 - sh.q * 2.5) })
+            v.col("pill", ui.Box { w: .Fixed(sh.w), h: .Fixed(sh.h), justify: if s.bottom { .End } else { .Start }, style: fade }) { mut v =>
+                v.row("in", ui.Box { w: .Fixed(sh.w), h: .Fixed(PILL), align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
                     // A button takes left presses before the icons inside it, so that pill has one of its own.
-                    if which != .Tray { v.on_click(.Show { panel: which }) }
+                    if which != .Tray {
+                        v.on_click(.Show { panel: which })
+                        grab(mut v, s, p, which)
+                    }
                     pill(mut v)
                 }
             }

@@ -166,6 +166,9 @@ pub enum Msg {
     Page { page: u64 }
     /// Holds an app button, `by` points from where it was.
     Drag { id: u32, by: f32, done: bool }
+    /// A pill that was at `from` is held `by` points from there, and goes past another one.
+    Pull { pill: u64, from: f32, by: f32, past: u64, done: bool }
+    PillMove { pill: u64, past: u64 }
     /// The keyboard goes to the search field, now that it is there.
     Focus
     /// The pointer came to an app button, or left it for 0.
@@ -256,13 +259,19 @@ pub struct State {
     /// How many came since the panel was last open, and the first one it shows.
     unseen: u64 = 0
     note_first: u64 = 0
-    set: [u32; 21] = [0u32; 21]
+    set: [u32; 22] = [0u32; 22]
     page: u64 = 0
     /// What the island of Start holds: Start, or the settings.
     first_is: Panel = .Start
     /// The app button that is being moved, and the place it had.
     drag: u32 = 0
     drag_from: u64 = 0
+    /// The pills from left to right, hidden ones too; the one being moved; the one last moved, where it was and where the pointer has it.
+    order: Vec<u64> = []
+    pull: u64 = 7
+    moved: u64 = 7
+    held_from: f32 = 0.0
+    held_x: f32 = 0.0
     focus: bool = false
     /// `Desk.replacing` and `Desk.starts`, for the settings.
     replacing: u32 = 0
@@ -292,7 +301,7 @@ pub struct State {
 }
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.3.0"
+const VERSION: str = "0.4.0"
 const WIDE: f32 = 2200.0
 /// Rows that fit in Start.
 const ROWS: u64 = 8
@@ -659,6 +668,20 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
                 }
             }
         }
+        .Pull { pill, from, by, past, done } => {
+            if s.pull != pill { s.pull = pill; s.moved = pill; s.held_from = from }
+            s.open = .None
+            s.held_x = s.held_from + by
+            if past < PILLS { move_past(mut s, pill, past) }
+            if done {
+                s.pull = PILLS
+                save_order(s)
+            }
+        }
+        .PillMove { pill, past } => {
+            move_past(mut s, pill, past)
+            save_order(s)
+        }
         .Tick => {
             look(mut s)
             look_ahead(mut s)
@@ -841,6 +864,7 @@ pub fn main() -> u8 {
         defer r.close()
         let s = State {}
         read_prefs(mut s)
+        load_order(mut s)
         look(mut s)
         s.wide = std.num.min<f32>(User32.metric(0i32).to_f32(), WIDE)
         // Only for the first turn: `Sys.frame` knows better, and follows the screen.

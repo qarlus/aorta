@@ -39,7 +39,7 @@ The first build fetches Blood's source into `target`, because the bar needs chan
 
 ## Use
 
-Right-click the bar for its **settings**: top or bottom, whether it hides by itself, what is in it, colours, the clock, keys. All of it applies at once.
+Right-click the bar for its **settings**: top or bottom, whether it hides by itself, what is in it and in what order, colours, the clock, keys. All of it applies at once.
 
 | | |
 |---|---|
@@ -48,6 +48,7 @@ Right-click the bar for its **settings**: top or bottom, whether it hides by its
 | <kbd>Win</kbd>+<kbd>A</kbd>, <kbd>N</kbd>, <kbd>B</kbd> | controls, notifications, icons of background programs |
 | <kbd>Win</kbd>+<kbd>V</kbd> | what you copied; <kbd>Enter</kbd> pastes it |
 | drag an app | moves it along the row |
+| drag a pill | moves it along the bar; the clock keeps the middle of the screen, unless you put it at an end. The tray moves by its arrow, the row of apps in the settings |
 | right-click an app | its windows, pin, close |
 
 The settings, pins, plans and the to-do list are text files in `%LOCALAPPDATA%\Aorta`. `AORTA_DATA` names another folder.

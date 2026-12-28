@@ -225,9 +225,10 @@ fn tray_panel(mut v: ui.View<Msg>, s: State, q: f32) {
 }
 
 /// The first few icons, and an arrow to all of them.
-fn tray(mut v: ui.View<Msg>, s: State) {
-    let few = std.num.min<u64>(s.tray.len(), pref(s, P_ICONS).to_u64())
-    island(mut v, s, "tray", .Tray, (if few > 0 { few.to_f32() * 28.0 + 44.0 } else { PILL }), ui.Size { w: 320.0, h: tray_height(s) }, base(s), { mut v =>
+fn few_icons(s: State) -> u64 { std.num.min<u64>(s.tray.len(), pref(s, P_ICONS).to_u64()) }
+fn tray(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape) {
+    let few = few_icons(s)
+    island(mut v, s, p, sh, base(s), { mut v =>
         v.row("few", ui.Box { w: .Hug, h: .Fixed(PILL), gap: 4.0, align: .Center }) { mut v =>
             for i in 0..few {
                 let spot = v.style(ui.Style { radius: 7.0, hover_bg: .Some(white(0.16)) })
@@ -238,7 +239,14 @@ fn tray(mut v: ui.View<Msg>, s: State) {
                 tray_input(mut v, s.tray[i].icon.id)
             }
         }
-        glyph(mut v, "more", if s.bottom { "chevron.up" } else { "chevron.down" }, "All icons", 26.0, 10.0, 0.8, .Show { panel: .Tray })
+        // The icons belong to their programs; the arrow is where this pill can be held.
+        let look = v.style(ui.Style { opacity: 0.8, corners: .Circle, hover_bg: .Some(white(0.16)), pressed_bg: .Some(white(0.26)) })
+        v.row("more", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center, style: look }) { mut v =>
+            v.on_click(.Show { panel: .Tray })
+            grab(mut v, s, p, .Tray)
+            v.describe_click_label("All icons")
+            sign(mut v, "i", if s.bottom { "chevron.up" } else { "chevron.down" }, 10.0, white(1.0))
+        }
     }, { mut v, q => tray_panel(mut v, s, q) })
 }
 
@@ -261,55 +269,7 @@ fn draw(_w: Win, s: State, mut v: ui.View<Msg>) {
     if s.open != .None { v.key(.Escape, ui.Mods {}, .Close) }
     v.stack("root", ui.Box { h: .Fill }) { mut v =>
     v.col("all", ui.Box { h: .Fill, justify: if s.bottom { .End } else { .Start }, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
-        v.row("bar", ui.Box { gap: 8.0, align: if s.bottom { .End } else { .Start }, justify: .Center }) { mut v =>
-            if s.rev > 0u32 {
-                let set = s.first_is == .Settings
-                island(mut v, s, "start", s.first_is, PILL, if set { ui.Size { w: SET_W, h: SET_H } } else { ui.Size { w: START_W, h: start_height() } }, base(s), { mut v => squares(mut v) }, { mut v, q => if set { settings_panel(mut v, s, q) } else { start_panel(mut v, s, q) } })
-            }
-            if s.tasks.len() > 0 { tasks(mut v, s) }
-            if s.sys.has_media != 0u32 && has(s, P_MUSIC) {
-                let title = wide(mut v, s.title, 190.0)
-                let artist: f32 = if s.artist.len() > 0 { wide(mut v, s.artist, 130.0) + 8.0 } else { 0.0 }
-                let art: f32 = if s.cover.is_none() { 0.0 } else { 34.0 }
-                let has_time: f32 = if s.song[1] > 0.0 { 0.0 } else { 40.0 }
-                let bg = if s.open == .Music { tint(s.sys.accent, 0.3) } else { base(s) }
-                island(mut v, s, "music", .Music, title + artist + art + 60.0, ui.Size { w: 340.0, h: 526.0 - has_time }, bg, { mut v =>
-                    if !s.cover.is_none() { v.image_styled("cover", ui.Size { w: 26.0, h: 26.0 }, s.cover, v.style(ui.Style { radius: 8.0 })) }
-                    v.row("title", ui.Box { w: .Fixed(title) }) { mut v => line(mut v, "t", s.title, 13.0, ui.FACE_SEMIBOLD, white(0.95)) }
-                    if s.artist.len() > 0 { v.row("artist", ui.Box { w: .Fixed(artist - 8.0) }) { mut v => line(mut v, "t", s.artist, 13.0, 0u8, white(0.55)) } }
-                    glyph(mut v, "play", if s.sys.playing != 0u32 { "pause.fill" } else { "play.fill" }, "Play or pause", 26.0, 13.0, 1.0, .Media { button: 1u32 })
-                }, { mut v, q => music_panel(mut v, s, q) })
-            }
-            if s.tray.len() > 0 && has(s, P_TRAY) { tray(mut v, s) }
-            if s.rev > 0u32 && has(s, P_CONTROLS) {
-                island(mut v, s, "controls", .Controls, if s.sys.has_sound != 0u32 { 78.0 } else { 48.0 }, ui.Size { w: 360.0, h: controls_height(s) }, base(s), { mut v =>
-                    sign(mut v, "net", net_icon(s), 15.0, white(0.95))
-                    if s.sys.has_sound != 0u32 { sign(mut v, "vol", speaker(s.sys), 15.0, white(0.95)) }
-                }, { mut v, q => controls_panel(mut v, s, q) })
-            }
-            if s.notes_rev > 0u32 && has(s, P_BELL) {
-                let count = s.notes.len()
-                island(mut v, s, "notes", .Notes, if count > 0 { 58.0 } else { 40.0 }, ui.Size { w: 360.0, h: notes_height(s) }, base(s), { mut v =>
-                    sign(mut v, "bell", "bell", 15.0, if s.unseen > 0 { orange() } else { white(0.95) })
-                    if count > 0 { line(mut v, "n", if count > 9 { "9+" } else { "${count}" }, 13.0, ui.FACE_SEMIBOLD, if s.unseen > 0 { orange() } else { white(0.6) }) }
-                }, { mut v, q => notes_panel(mut v, s, q) })
-            }
-            let timing = s.ends != 0 || s.left != s.whole
-            let left = countdown(s)
-            let due = s.due.len() > 0
-            let date = if due { s.due } else { "${DAYS[(s.now.weekday.to_u64() + 6) % 7]} ${s.now.day}" }
-            let clock_w = wide_time(mut v, s.clock, 90.0)
-            let date_w: f32 = if has(s, P_DATE) || due { wide(mut v, date, if due { 200.0 } else { 90.0 }) } else { -8.0 }
-            let left_w: f32 = if timing { wide_time(mut v, left, 90.0) + 34.0 } else { 0.0 }
-            island(mut v, s, "home", .Home, clock_w + date_w + left_w + 38.0, ui.Size { w: HOME_W, h: HOME_H }, base(s), { mut v =>
-                if timing {
-                    ring(mut v, "ring", 18.0, 3.0, s.left.to_f32() / s.whole.to_f32(), orange())
-                    v.row("left", ui.Box { w: .Fixed(left_w - 34.0) }) { mut v => line(mut v, "t", left, 13.0, ui.FACE_SEMIBOLD, orange()) }
-                }
-                v.row("clock", ui.Box { w: .Fixed(clock_w) }) { mut v => line(mut v, "t", s.clock, 13.0, ui.FACE_SEMIBOLD, white(0.95)) }
-                if has(s, P_DATE) || due { v.row("date", ui.Box { w: .Fixed(date_w) }) { mut v => line(mut v, "t", date, 13.0, 0u8, if due { orange() } else { white(0.55) }) } }
-            }, { mut v, q => home_panel(mut v, s, q) })
-        }
+        v.stack("bar", ui.Box { w: .Fixed(s.wide), h: .Fill }) { mut v => pills(mut v, s) }
     }
     menu(mut v, s)
     }
