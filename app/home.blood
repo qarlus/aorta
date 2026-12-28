@@ -14,7 +14,7 @@ const LIST_H: f32 = 376.0
 fn tab_of(s: State) -> Tab { if has(s, P_CLIPS) { s.tab } else { .Todo } }
 
 fn seek_id() -> ui.Id {
-    ui.Id.root().child("root").child("all").child("bar").child("home").child("panel").child("in").child("body").child("left").child("seek")
+    ui.Id.root().child("root").child("all").child("bar").child("clock").child("island").child("panel").child("in").child("body").child("left").child("seek")
 }
 
 // ---- Days ----

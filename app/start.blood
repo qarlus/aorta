@@ -6,7 +6,7 @@ const ROW_H: f32 = 40.0
 
 /// Where the text field of Start is in the tree, so that opening Start can give it the keyboard.
 fn search_id() -> ui.Id {
-    ui.Id.root().child("root").child("all").child("bar").child("start").child("panel").child("in").child("find")
+    ui.Id.root().child("root").child("all").child("bar").child("start").child("island").child("panel").child("in").child("find")
 }
 
 fn start_height() -> f32 { 14.0 + 40.0 + 8.0 + 9.0 * ROW_H + 8.0 + 44.0 + 12.0 }

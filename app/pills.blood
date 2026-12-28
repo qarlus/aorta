@@ -150,7 +150,7 @@ fn pills(mut v: ui.View<Msg>, s: State) {
         if i > 0 { p.before = ids[i - 1]; p.before_mid = goal[i - 1] + to[i - 1] / 2.0 }
         if i + 1 < n { p.after = ids[i + 1]; p.after_mid = goal[i + 1] + to[i + 1] / 2.0 }
         let spot = ui.Insets { left: std.num.max<f32>(x[i], 0.0), right: 0.0, top: 0.0, bottom: 0.0 }
-        v.row_at("pill", k, ui.Box { w: .Fixed(s.wide), h: .Fill, align: if s.bottom { .End } else { .Start }, pad: spot }) { mut v => pill(mut v, s, p, shapes[i]) }
+        v.row(PILL_KEYS[k], ui.Box { w: .Fixed(s.wide), h: .Fill, align: if s.bottom { .End } else { .Start }, pad: spot }) { mut v => pill(mut v, s, p, shapes[i]) }
     }
 }
 
