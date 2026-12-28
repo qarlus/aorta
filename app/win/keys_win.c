@@ -5,6 +5,7 @@
 
 #define OURS ((ULONG_PTR)0x414f5254)
 static volatile LONG g_key;
+static bool g_clips;                              // Win+V is ours only while there is a history to show.
 static HANDLE g_thread;
 static DWORD g_id;
 
@@ -63,6 +64,7 @@ static Verdict decide(DWORD vk, bool down, bool was, bool win, bool more, DWORD 
         else if (vk == 'A') k = KEY_CONTROLS;
         else if (vk == 'N') k = KEY_NOTES;
         else if (vk == 'B') k = KEY_TRAY;
+        else if (vk == 'V' && g_clips) k = KEY_CLIPS;
         else if (vk == 'S' || vk == 'Q') k = KEY_START;
         if (k) {
             g.kept = true;
@@ -99,6 +101,7 @@ static LRESULT CALLBACK hook(int code, WPARAM w, LPARAM l) {
     const KBDLLHOOKSTRUCT *k = (const KBDLLHOOKSTRUCT *)l;
     if (code == HC_ACTION && k->dwExtraInfo != OURS && k->vkCode < 256) {
         agree(k->vkCode, k->time);
+        g_clips = bar_pref(P_CLIPS) != 0;
         Verdict v = step(k->vkCode, w == WM_KEYDOWN || w == WM_SYSKEYDOWN, (k->flags & LLKHF_INJECTED) != 0, bar_pref(P_WIN) != 0, bar_pref(P_KEYS) != 0, k->time);
         if (v.mask) mask();
         if (v.key) { (void)InterlockedExchange(&g_key, v.key); bar_changed(); }

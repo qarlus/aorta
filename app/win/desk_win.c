@@ -257,7 +257,7 @@ static void look(void) {
     if (bar_bottom()) { zone.bottom -= g_lift; zone.top = zone.bottom - px(ROOM); } else zone.bottom = zone.top + px(ROOM);
     // Nothing comes out over a film or a game.
     if (g_gone) { (void)ShowWindow(g_strip, bar_under() ? SW_HIDE : SW_SHOWNA); if (how == 2 && !bar_under() && !covered(&zone)) { idle = 0; slide(false); } return; }
-    bool stay = bar_panel_open() || (GetCursorPos(&p) && PtInRect(&zone, p)) || (how == 2 && !covered(&zone));
+    bool stay = bar_panel_open() || bar_peeking() || (GetCursorPos(&p) && PtInRect(&zone, p)) || (how == 2 && !covered(&zone));
     idle = stay ? 0 : idle + 1;
     if (idle >= LINGERS) { idle = 0; slide(true); }
 }

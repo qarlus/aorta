@@ -178,19 +178,6 @@ const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June
 fn month_days(y: u64, m: u64) -> u64 {
     if m == 2 { if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) { 29 } else { 28 } } else if m == 4 || m == 6 || m == 9 || m == 11 { 30 } else { 31 }
 }
-/// The day of the month `i` days after the first of this week, when today is day `today` of it.
-fn week_day(t: Now, today: u64, i: u64) -> u64 {
-    let d = t.day.to_u64()
-    let m = t.month.to_u64()
-    if i >= today {
-        let n = d + (i - today)
-        let most = month_days(t.year.to_u64(), m)
-        if n > most { n - most } else { n }
-    } else {
-        let back = today - i
-        if d > back { d - back } else { month_days(t.year.to_u64(), if m == 1 { 12 } else { m - 1 }) + d - back }
-    }
-}
 
 /// 0 for Monday.
 fn weekday_of(y: i64, m: u64, d: i64) -> u64 {
@@ -199,165 +186,7 @@ fn weekday_of(y: i64, m: u64, d: i64) -> u64 {
     ((y + y / 4 - y / 100 + y / 400 + shift[m - 1] + d + 6) % 7).to_u64()
 }
 
-const MONTH_H: f32 = 262.0
-fn month_card(mut v: ui.View<Msg>, s: State, a: f32) {
-    let at = s.now.year.to_i64() * 12 + s.now.month.to_i64() - 1 + s.month
-    let y = at / 12
-    let m = (at % 12).to_u64() + 1
-    let late: u64 = if has(s, P_SUNDAY) { 6 } else { 0 }
-    let from = (weekday_of(y, m, 1) + 7 - late) % 7
-    let days = month_days(y.to_u64(), m)
-    card(mut v, "month", a, .Fixed(332.0), MONTH_H, 6.0, card_color()) { mut v =>
-        v.row("h", ui.Box { h: .Fixed(36.0), align: .Center, pad: ui.Insets { left: 11.0, right: 2.0, top: 0.0, bottom: 0.0 } }) { mut v =>
-            line(mut v, "t", "${MONTHS[m - 1]} ${y}", 14.0, ui.FACE_SEMIBOLD, white(0.95))
-            v.space()
-            glyph(mut v, "prev", "chevron.left", "Month before", 30.0, 11.0, 0.8, .MonthMove { by: -1 })
-            glyph(mut v, "next", "chevron.right", "Next month", 30.0, 11.0, 0.8, .MonthMove { by: 1 })
-            glyph(mut v, "less", "chevron.up", "Show only this week", 30.0, 11.0, 0.8, .Month)
-        }
-        v.row("names", ui.Box { h: .Fixed(22.0), align: .Center }) { mut v =>
-            for i in 0..7u64 { v.row_ix(i, ui.Box { w: .Fixed(45.7), justify: .Center }) { mut v => line(mut v, "n", DAYS[(i + late) % 7], 11.0, ui.FACE_MEDIUM, white(0.45)) } }
-        }
-        for r in 0..6u64 {
-            v.row_at("r", r, ui.Box { h: .Fixed(32.0), align: .Center }) { mut v =>
-                for i in 0..7u64 {
-                    let n = r * 7 + i
-                    v.row_ix(i, ui.Box { w: .Fixed(45.7), h: .Fixed(32.0), align: .Center, justify: .Center }) { mut v =>
-                        if n >= from && n - from < days {
-                            let d = n - from + 1
-                            let on = s.month == 0 && d == s.now.day.to_u64()
-                            let look = v.style(ui.Style { radius: 10.0, corners: .Squircle, bg: .Some(if on { white(0.96) } else { ui.Color.clear() }) })
-                            v.row("d", ui.Box { w: .Fixed(34.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: look }) { mut v => line(mut v, "t", "${d}", 13.5, ui.FACE_MEDIUM, if on { ink() } else { white(if (i + late) % 7 > 4 { 0.6 } else { 0.92 }) }) }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 fn greeting(hour: u16) -> str { if hour < 5u16 { "Good night" } else if hour < 12u16 { "Good morning" } else if hour < 18u16 { "Good afternoon" } else { "Good evening" } }
-
-fn share(mut v: ui.View<Msg>, key: str, a: f32, used: f32, all: f32, color: ui.Color, big: str, small: str) {
-    card(mut v, key, a, .Fixed(162.0), 60.0, 10.0, card_color()) { mut v =>
-        v.row("in", ui.Box { h: .Fill, gap: 10.0, align: .Center }) { mut v =>
-            // The ring fills as its card arrives.
-            ring(mut v, "r", 38.0, 5.0, a * used / std.num.max<f32>(all, 0.01), color)
-            v.col("t", ui.Box {}) { mut v =>
-                line(mut v, "b", big, 14.0, ui.FACE_SEMIBOLD, white(1.0))
-                line(mut v, "s", small, 11.5, 0u8, white(0.55))
-            }
-        }
-    }
-}
-
-const TODO_ROWS: u64 = 3
-const TODO_MOST: u64 = 6
-fn todo_rows(s: State) -> u64 { std.num.clamp<u64>(s.todo.len(), TODO_ROWS, TODO_MOST) }
-fn pair_height(s: State) -> f32 { 38.0 + todo_rows(s).to_f32() * 27.0 + 46.0 }
-
-fn home_height(s: State) -> f32 {
-    12.0 + 58.0 + 8.0 + pair_height(s) + 8.0 + 60.0 + 8.0 + (if s.month_open { MONTH_H } else { 62.0 }) + 14.0
-}
-
-fn timer_card(mut v: ui.View<Msg>, s: State, a: f32) {
-    let run = s.ends != 0
-    card(mut v, "timer", a, .Fixed(162.0), pair_height(s), 12.0, card_color()) { mut v =>
-        v.row("h", ui.Box { h: .Fixed(20.0), align: .Center, gap: 6.0 }) { mut v =>
-            sign(mut v, "i", "timer", 13.0, orange())
-            line(mut v, "t", "Focus", 12.5, ui.FACE_SEMIBOLD, white(0.75))
-            v.space()
-            if s.left != s.whole { glyph(mut v, "again", "arrow.counterclockwise", "Start over", 22.0, 11.0, 0.7, .TimerReset) }
-        }
-        v.col("mid", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            v.stack("clock", ui.Box { w: .Fixed(112.0), h: .Fixed(112.0) }) { mut v =>
-                ring(mut v, "r", 112.0, 7.0, a * s.left.to_f32() / s.whole.to_f32(), orange())
-                v.col("in", ui.Box { w: .Fixed(112.0), h: .Fixed(112.0), align: .Center, justify: .Center, gap: 3.0 }) { mut v =>
-                    line(mut v, "t", countdown(s), 21.0, ui.FACE_SEMIBOLD, white(1.0))
-                    v.row("k", ui.Box { w: .Hug, gap: 3.0, align: .Center }) { mut v =>
-                        if !run { glyph(mut v, "less", "minus", "Five minutes less", 22.0, 10.0, 0.7, .TimerAdd { minutes: -5 }) }
-                        round(mut v, "go", if run { "pause.fill" } else { "play.fill" }, "Start or pause the timer", 28.0, 12.0, orange(), .TimerRun)
-                        if !run { glyph(mut v, "add", "plus", "Five minutes more", 22.0, 10.0, 0.7, .TimerAdd { minutes: 5 }) }
-                    }
-                }
-            }
-        }
-    }
-}
-
-fn todo_card(mut v: ui.View<Msg>, s: State, a: f32) {
-    let open: u64 = 0
-    for t in s.todo { if !t.done { open += 1 } }
-    card(mut v, "todo", a, .Fixed(162.0), pair_height(s), 10.0, card_color()) { mut v =>
-        v.row("h", ui.Box { h: .Fixed(24.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
-            sign(mut v, "i", "list.bullet", 13.0, green())
-            line(mut v, "t", "To do", 12.5, ui.FACE_SEMIBOLD, white(0.75))
-            v.space()
-            if open > 0 { line(mut v, "n", "${open}", 12.5, ui.FACE_SEMIBOLD, white(0.5)) }
-        }
-        v.col("list", ui.Box { h: .Fill }) { mut v =>
-            if s.todo.len() == 0 { v.row("none", ui.Box { h: .Fixed(27.0), align: .Center, pad: ui.Insets.xy(2.0, 0.0) }) { mut v => line(mut v, "t", "Nothing yet", 12.5, 0u8, white(0.4)) } }
-            // Newest last, and the end of a long list is what shows.
-            let from = if s.todo.len() > TODO_MOST { s.todo.len() - TODO_MOST } else { 0 }
-            for i in from..s.todo.len() {
-                let done = s.todo[i].done
-                let look = v.style(ui.Style { radius: 7.0, hover_bg: .Some(white(0.07)) })
-                v.row_ix(i, ui.Box { w: .Fixed(142.0), h: .Fixed(27.0), gap: 7.0, align: .Center, pad: ui.Insets.xy(2.0, 0.0), style: look }) { mut v =>
-                    v.on_click(.TodoDone { ix: i })
-                    let dot = v.style(ui.Style { corners: .Circle, bg: .Some(if done { green() } else { ui.Color.clear() }), color: .Some(ink()), border_w: if done { 0.0 } else { 1.5 }, border: .Some(white(0.45)) })
-                    v.row("dot", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, justify: .Center, style: dot }) { mut v => if done { sign(mut v, "c", "checkmark", 9.0, ink()) } }
-                    v.row("t", ui.Box { w: .Fixed(if done { 92.0 } else { 112.0 }) }) { mut v => line(mut v, "t", s.todo[i].text, 12.5, 0u8, white(if done { 0.4 } else { 0.92 })) }
-                    if done { glyph(mut v, "x", "xmark", "Remove", 20.0, 9.0, 0.6, .TodoDrop { ix: i }) }
-                }
-            }
-        }
-        let field = v.style(ui.Style { radius: 9.0, bg: .Some(lifted()), hover_bg: .Some(lifted()), pressed_bg: .Some(lifted()), color: .Some(white(0.95)), font: ui.Font.sized(12.5, 0u8), pad: ui.Insets.xy(9.0, 5.0) })
-        v.field("new", "Add a task", s.draft, ui.FieldSpec { w: .Fixed(142.0), h: .Fixed(28.0), style: field }) { move text => .Draft { text: move text } }
-        v.on_key(.Enter, ui.Mods {}, .TodoAdd)
-    }
-}
-
-fn home_panel(mut v: ui.View<Msg>, s: State, q: f32) {
-    let w: f32 = 332.0
-    v.col("all", ui.Box { w: .Fixed(w + 28.0), gap: 8.0, pad: ui.Insets { left: 14.0, right: 14.0, top: 12.0, bottom: 14.0 } }) { mut v =>
-        v.row("head", ui.Box { w: .Fixed(w), h: .Fixed(58.0), align: .Center, gap: 14.0, pad: ui.Insets.xy(6.0, 0.0), style: v.style(ui.Style { opacity: part(s, q, 0, 4) }) }) { mut v =>
-            line(mut v, "t", s.clock, if s.clock.len() > 5 { 31.0 } else { 40.0 }, ui.FACE_SEMIBOLD, white(1.0))
-            v.col("d", ui.Box { w: .Hug }) { mut v =>
-                line(mut v, "g", greeting(s.now.hour), 13.5, ui.FACE_SEMIBOLD, white(0.95))
-                line(mut v, "d", "${LONG_DAYS[(s.now.weekday.to_u64() + 6) % 7]}, ${s.now.day} ${MONTHS[(s.now.month.to_u64() + 11) % 12]}", 12.5, 0u8, white(0.55))
-            }
-        }
-        let a2 = part(s, q, 1, 4)
-        v.row("pair", ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
-            timer_card(mut v, s, a2)
-            todo_card(mut v, s, a2)
-        }
-        let a3 = part(s, q, 2, 4)
-        v.row("shares", ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
-            let pct = std.f32.round(100.0 * s.shares[0] / std.num.max<f32>(s.shares[1], 0.01)).to_u32()
-            share(mut v, "mem", a3, s.shares[0], s.shares[1], accent(s), "${pct}%", "Memory used")
-            share(mut v, "disk", a3, s.shares[2], s.shares[3], green(), "${std.f32.round(s.shares[3] - s.shares[2]).to_u32()} GB", "Free on C:")
-        }
-        if s.month_open { month_card(mut v, s, part(s, q, 3, 4)) } else {
-        card(mut v, "week", part(s, q, 3, 4), .Fixed(w), 62.0, 6.0, card_color()) { mut v =>
-            v.on_click(.Month)
-            v.describe_click_label("Show the month")
-            v.row("in", ui.Box { h: .Fill, align: .Center }) { mut v =>
-                let late: u64 = if has(s, P_SUNDAY) { 6 } else { 0 }
-                let today = (s.now.weekday.to_u64() + 6 + 7 - late) % 7
-                for i in 0..7u64 {
-                    let on = i == today
-                    let look = v.style(ui.Style { radius: 13.0, corners: .Squircle, bg: .Some(if on { white(0.96) } else { ui.Color.clear() }) })
-                    v.col_ix(i, ui.Box { w: .Fixed(45.7), h: .Fixed(50.0), align: .Center, justify: .Center, style: look }) { mut v =>
-                        line(mut v, "n", DAYS[(i + late) % 7], 11.0, ui.FACE_MEDIUM, if on { ink().with_alpha(0.6) } else { white(0.5) })
-                        line(mut v, "d", "${week_day(s.now, today, i)}", 14.5, ui.FACE_SEMIBOLD, if on { ink() } else { white(0.95) })
-                    }
-                }
-            }
-        }
-        }
-    }
-}
 
 // ---- The bar ----
 
@@ -418,6 +247,16 @@ fn wide(mut v: ui.View<Msg>, text: str, most: f32) -> f32 {
     std.num.min<f32>(std.f32.ceil(v.measure_text(text, ui.Font.sized(13.0, ui.FACE_SEMIBOLD))) + 1.0, most)
 }
 
+/// The room a time needs whatever its digits are, so that the bar stands still while it counts.
+fn wide_time(mut v: ui.View<Msg>, text: str, most: f32) -> f32 {
+    let zeros = ""
+    let fours = ""
+    for b in std.bytes.of_str(text) {
+        if b == 58u8 { zeros.push(":"); fours.push(":") } else { zeros.push("0"); fours.push("4") }
+    }
+    std.num.max<f32>(wide(mut v, zeros, most), wide(mut v, fours, most))
+}
+
 fn draw(_w: Win, s: State, mut v: ui.View<Msg>) {
     if s.open != .None { v.key(.Escape, ui.Mods {}, .Close) }
     v.stack("root", ui.Box { h: .Fill }) { mut v =>
@@ -457,17 +296,18 @@ fn draw(_w: Win, s: State, mut v: ui.View<Msg>) {
             }
             let timing = s.ends != 0 || s.left != s.whole
             let left = countdown(s)
-            let date = "${DAYS[(s.now.weekday.to_u64() + 6) % 7]} ${s.now.day}"
-            let clock_w = wide(mut v, s.clock, 90.0)
-            let date_w: f32 = if has(s, P_DATE) { wide(mut v, date, 90.0) } else { -8.0 }
-            let left_w: f32 = if timing { wide(mut v, left, 90.0) + 34.0 } else { 0.0 }
-            island(mut v, s, "home", .Home, clock_w + date_w + left_w + 38.0, ui.Size { w: 360.0, h: home_height(s) }, base(s), { mut v =>
+            let due = s.due.len() > 0
+            let date = if due { s.due } else { "${DAYS[(s.now.weekday.to_u64() + 6) % 7]} ${s.now.day}" }
+            let clock_w = wide_time(mut v, s.clock, 90.0)
+            let date_w: f32 = if has(s, P_DATE) || due { wide(mut v, date, if due { 200.0 } else { 90.0 }) } else { -8.0 }
+            let left_w: f32 = if timing { wide_time(mut v, left, 90.0) + 34.0 } else { 0.0 }
+            island(mut v, s, "home", .Home, clock_w + date_w + left_w + 38.0, ui.Size { w: HOME_W, h: HOME_H }, base(s), { mut v =>
                 if timing {
                     ring(mut v, "ring", 18.0, 3.0, s.left.to_f32() / s.whole.to_f32(), orange())
                     v.row("left", ui.Box { w: .Fixed(left_w - 34.0) }) { mut v => line(mut v, "t", left, 13.0, ui.FACE_SEMIBOLD, orange()) }
                 }
                 v.row("clock", ui.Box { w: .Fixed(clock_w) }) { mut v => line(mut v, "t", s.clock, 13.0, ui.FACE_SEMIBOLD, white(0.95)) }
-                if has(s, P_DATE) { v.row("date", ui.Box { w: .Fixed(date_w) }) { mut v => line(mut v, "t", date, 13.0, 0u8, white(0.55)) } }
+                if has(s, P_DATE) || due { v.row("date", ui.Box { w: .Fixed(date_w) }) { mut v => line(mut v, "t", date, 13.0, 0u8, if due { orange() } else { white(0.55) }) } }
             }, { mut v, q => home_panel(mut v, s, q) })
         }
     }

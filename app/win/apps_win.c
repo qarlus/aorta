@@ -44,7 +44,7 @@ typedef struct Task {
     uint8_t *px;
 } Task;
 typedef struct Owner { HWND h; wchar_t id[KEY], exe[MAX_PATH]; } Owner;
-typedef struct App { wchar_t *id, *program, *low; char name[NAME]; uint8_t *px; bool looked; } App;
+typedef struct App { bool page; wchar_t *id, *program, *low; char name[NAME]; uint8_t *px; bool looked; } App;
 
 static SRWLOCK g_mu = SRWLOCK_INIT;
 static Task g_tasks[MAX_TASKS];
@@ -557,6 +557,49 @@ static bool clutter(const wchar_t *t) {
     for (int i = 0; i < 7; i++) { size_t m = wcslen(ends[i]); if (n > m && _wcsicmp(t + n - m, ends[i]) == 0) return true; }
     return false;
 }
+// Pages of Windows' settings: name, address, and other words somebody may look for them by.
+static const wchar_t *const k_pages[][3] = {
+    { L"Bluetooth settings", L"ms-settings:bluetooth", L"devices pair headphones" },
+    { L"Wi-Fi settings", L"ms-settings:network-wifi", L"internet wireless network" },
+    { L"Network settings", L"ms-settings:network-status", L"internet ethernet connection" },
+    { L"VPN settings", L"ms-settings:network-vpn", L"" },
+    { L"Mobile hotspot settings", L"ms-settings:network-mobilehotspot", L"share internet" },
+    { L"Display settings", L"ms-settings:display", L"screen resolution scale monitor hdr brightness" },
+    { L"Night light settings", L"ms-settings:nightlight", L"blue light warm" },
+    { L"Sound settings", L"ms-settings:sound", L"audio volume speaker microphone output input" },
+    { L"Volume mixer", L"ms-settings:apps-volume", L"audio app sound" },
+    { L"Notifications settings", L"ms-settings:notifications", L"do not disturb focus" },
+    { L"Power and sleep settings", L"ms-settings:powersleep", L"battery screen off standby" },
+    { L"Storage settings", L"ms-settings:storagesense", L"disk space clean drive" },
+    { L"Clipboard settings", L"ms-settings:clipboard", L"copy history" },
+    { L"Installed apps", L"ms-settings:appsfeatures", L"uninstall remove program" },
+    { L"Default apps", L"ms-settings:defaultapps", L"browser open with file type" },
+    { L"Startup apps", L"ms-settings:startupapps", L"autostart boot login" },
+    { L"Background picture settings", L"ms-settings:personalization-background", L"wallpaper desktop" },
+    { L"Colours settings", L"ms-settings:colors", L"color accent dark mode light theme" },
+    { L"Lock screen settings", L"ms-settings:lockscreen", L"picture" },
+    { L"Themes settings", L"ms-settings:themes", L"icons cursor" },
+    { L"Fonts settings", L"ms-settings:fonts", L"typeface" },
+    { L"Mouse settings", L"ms-settings:mousetouchpad", L"pointer scroll speed" },
+    { L"Touchpad settings", L"ms-settings:devices-touchpad", L"gestures" },
+    { L"Typing settings", L"ms-settings:typing", L"keyboard autocorrect" },
+    { L"Printers settings", L"ms-settings:printers", L"scanner print" },
+    { L"Date and time settings", L"ms-settings:dateandtime", L"clock timezone" },
+    { L"Language and region settings", L"ms-settings:regionlanguage", L"keyboard layout" },
+    { L"Windows Update", L"ms-settings:windowsupdate", L"updates restart" },
+    { L"Your account", L"ms-settings:yourinfo", L"user name picture" },
+    { L"Sign-in options settings", L"ms-settings:signinoptions", L"password pin fingerprint hello" },
+    { L"About this PC", L"ms-settings:about", L"system name specs version processor ram" },
+    { L"Troubleshoot", L"ms-settings:troubleshoot", L"fix problem" },
+    { L"Recovery", L"ms-settings:recovery", L"reset" },
+    { L"Microphone privacy settings", L"ms-settings:privacy-microphone", L"access" },
+    { L"Camera privacy settings", L"ms-settings:privacy-webcam", L"access" },
+    { L"Mouse pointer size settings", L"ms-settings:easeofaccess-mousepointer", L"cursor accessibility" },
+    { L"Text size settings", L"ms-settings:easeofaccess-display", L"larger font accessibility" },
+    { L"Game Mode", L"ms-settings:gaming-gamemode", L"xbox" },
+};
+static bool is_page(const wchar_t *id) { return wcsncmp(id, L"ms-settings:", 12) == 0; }
+
 static void list_apps(void) {
     IShellItem *dir = NULL;
     IEnumShellItems *e = NULL;
@@ -593,6 +636,17 @@ static void list_apps(void) {
     drop(dir);
     if (!v) return;
     qsort(v, n, sizeof(App), by_name);
+    // After the apps, so that Start can leave them out until something is typed.
+    enum { PAGES = sizeof k_pages / sizeof *k_pages };
+    App *more = realloc(v, (n + PAGES) * sizeof(App));
+    if (more) v = more;
+    for (uint32_t i = 0; more && i < PAGES; i++) {
+        wchar_t low[160];
+        (void)swprintf_s(low, 160, L"%s %s", k_pages[i][0], k_pages[i][2]);
+        (void)CharLowerW(low);
+        v[n] = (App){ .page = true, .id = copy(k_pages[i][1]), .program = copy(L""), .low = copy(low) };
+        utf8(k_pages[i][0], v[n++].name, NAME);
+    }
     AcquireSRWLockExclusive(&g_mu);
     App *old = g_apps;
     uint32_t old_n = g_app_n;
@@ -619,7 +673,7 @@ static void find_icons(void) {
         }
         ReleaseSRWLockExclusive(&g_mu);
         if (!id[0]) return;
-        uint8_t *px = item_icon(id, (int)g_row_icon);
+        uint8_t *px = item_icon(is_page(id) ? L"windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel" : id, (int)g_row_icon);
         AcquireSRWLockExclusive(&g_mu);
         if (at < g_app_n && same(g_apps[at].id, id)) { free(g_apps[at].px); g_apps[at].px = px; px = NULL; }
         ReleaseSRWLockExclusive(&g_mu);
@@ -827,6 +881,8 @@ void bar_open(const wchar_t *key, bool link) {
     if (h) (void)CloseHandle(h); else free(s);
 }
 
+HWND bar_task_window(uint32_t id, uint64_t i, uint32_t *count) { return window_at(id, i, count); }
+
 static void show(HWND h) {
     // Windows refuses this for programs that run as administrator, but lets us switch to them.
     if (IsIconic(h) && !ShowWindowAsync(h, SW_RESTORE)) SwitchToThisWindow(h, TRUE);
@@ -835,6 +891,8 @@ static void show(HWND h) {
     if (SendInput(1, &nothing, sizeof nothing) == 1) (void)SetForegroundWindow(top);
     else SwitchToThisWindow(top, TRUE);
 }
+
+void bar_show_window(HWND h) { show(h); }
 
 // what: 0 click, 1 start another, 2 pin or unpin, 3 close all its windows, 4 show window `i`, 5 close window `i`, 6 move to place `i`
 void bar_task_do(uint32_t id, uint32_t what, uint64_t i) {
@@ -889,7 +947,9 @@ uint32_t bar_find(const uint8_t *text, size_t len, uint32_t first) {
     uint32_t total = 0;
     AcquireSRWLockExclusive(&g_mu);
     g_found_n = 0;
-    for (int r = 1; r <= 4; r++) for (uint32_t i = 0; i < g_app_n; i++) if (rank(g_apps[i].low, q, wcslen(q)) == r) {
+    // Settings stand behind the apps that are called that, and in front of those that only resemble it.
+    static const int app[5] = { 0, 1, 2, 4, 5 }, page[5] = { 0, 3, 6, 0, 0 };
+    for (int r = 1; r <= 6; r++) for (uint32_t i = 0; i < g_app_n; i++) if ((g_apps[i].page ? (q[0] ? page : app)[q[0] ? rank(g_apps[i].low, q, wcslen(q)) : 0] : app[rank(g_apps[i].low, q, wcslen(q))]) == r) {
         if (total >= first && g_found_n < MAX_FOUND) g_found[g_found_n++] = i;
         total++;
     }
@@ -916,7 +976,7 @@ void bar_found_start(uint32_t app) {
     AcquireSRWLockShared(&g_mu);
     if (app > 0 && app <= g_app_n) (void)wcsncpy_s(key, KEY, g_apps[app - 1].id, _TRUNCATE);
     ReleaseSRWLockShared(&g_mu);
-    if (key[0]) bar_open(key, false);
+    if (key[0]) bar_open(key, is_page(key));
 }
 // Hands the words to the browser, which is the only thing here that leaves the PC, and only when chosen.
 void bar_web(const uint8_t *text, size_t len) {

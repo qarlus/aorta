@@ -7,10 +7,13 @@ These files follow the rules, and some of the code, of [Smooth](https://github.c
 | File | From |
 |---|---|
 | `app/win/apps_win.c` | `crates/platform/src/wins.rs`, `crates/platform/src/apps.rs`, `crates/core/src/tasks.rs` |
+| `app/win/clips_win.c` | `crates/platform/src/clipboard.rs` |
 | `app/win/desk_win.c` | `crates/platform/src/taskbar.rs`, `crates/shell/src/guard.rs` |
 | `app/win/keys_win.c` | `crates/platform/src/keys.rs` |
 | `app/win/notes_win.c` | `crates/platform/src/notify.rs`, `crates/platform/src/sqlite.rs`, `crates/core/src/toast.rs` |
 | `app/win/tray_win.c` | `crates/platform/src/tray.rs` |
+
+The home panel (`app/home.blood`) and the window previews (`app/win/peek_win.c`) follow its `views/home.rs` and `thumbs.rs`.
 
 ## Blood
 

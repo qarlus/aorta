@@ -1,0 +1,381 @@
+/// Home: the time and a focus timer on top, what was copied and what is to do on the left, the calendar on the right.
+/// The arrangement follows Smooth's (GPL-3.0): crates/shell/src/views/home.rs.
+namespace aorta
+
+const HOME_W: f32 = 744.0
+const HOME_H: f32 = 592.0
+const LEFT_W: f32 = 372.0
+const RIGHT_W: f32 = 332.0
+const LIST_H: f32 = 376.0
+
+@derive(Copy, Eq) pub enum Tab { Copied, Todo }
+
+/// The list on show; the history may have been switched off.
+fn tab_of(s: State) -> Tab { if has(s, P_CLIPS) { s.tab } else { .Todo } }
+
+fn seek_id() -> ui.Id {
+    ui.Id.root().child("root").child("all").child("bar").child("home").child("panel").child("in").child("body").child("left").child("seek")
+}
+
+// ---- Days ----
+
+/// A day as one number: 2026-12-28 is 20261228.
+fn day_number(y: i64, m: u64, d: u64) -> i64 { y * 10000 + m.to_i64() * 100 + d.to_i64() }
+fn today_of(s: State) -> i64 { day_number(s.now.year.to_i64(), s.now.month.to_u64(), s.now.day.to_u64()) }
+fn day_after(day: i64) -> i64 {
+    let y = day / 10000
+    let m = (day / 100 % 100).to_u64()
+    let d = (day % 100).to_u64()
+    if d < month_days(y.to_u64(), m) { day + 1 } else if m < 12 { day_number(y, m + 1, 1) } else { day_number(y + 1, 1, 1) }
+}
+fn chosen_day(s: State) -> i64 { if s.day == 0 { today_of(s) } else { s.day } }
+/// "Monday, 28 December"
+fn day_name(day: i64) -> str {
+    let m = (day / 100 % 100).to_u64()
+    let d = (day % 100).to_u64()
+    "${LONG_DAYS[weekday_of(day / 10000, m, d.to_i64())]}, ${d} ${MONTHS[(m + 11) % 12]}"
+}
+/// Minutes after midnight as the clock shows them.
+fn time_text(s: State, at: i64) -> str {
+    let h = at / 60
+    if has(s, P_H12) { "${(h + 11) % 12 + 1}:${two((at % 60).to_u64())} ${if h < 12 { "am" } else { "pm" }}" } else { "${two(h.to_u64())}:${two((at % 60).to_u64())}" }
+}
+
+/// The number that `t` starts with from `i` on, and where it ends. No digits: it ends where it began.
+fn digits(t: [u8], i: u64) -> (i64, u64) {
+    let n: i64 = 0
+    let k = i
+    while k < t.len() && t[k] >= 48u8 && t[k] <= 57u8 && k - i < 9 { n = n * 10 + (t[k] - 48u8).to_i64(); k += 1 }
+    (n, k)
+}
+/// "13:00", "9.30", "3pm", "3:30pm" or "15h" as minutes after midnight, or -1.
+fn time_of(word: str) -> i64 {
+    let t = std.bytes.of_str(word)
+    let (h, a) = digits(t, 0)
+    if a == 0 || a > 2 { return -1 }
+    let m: i64 = 0
+    let i = a
+    let sure = false
+    if i + 2 < t.len() && (t[i] == 58u8 || t[i] == 46u8) {
+        let (mm, b) = digits(t, i + 1)
+        if b != i + 3 || mm > 59 { return -1 }
+        m = mm
+        i = b
+        sure = true
+    }
+    let rest = word[i..word.len()]
+    if rest == "pm" || rest == "PM" { if h < 1 || h > 12 { return -1 }; return (h % 12 + 12) * 60 + m }
+    if rest == "am" || rest == "AM" { if h < 1 || h > 12 { return -1 }; return h % 12 * 60 + m }
+    if h > 23 || (rest == "h" && sure) || (rest.len() > 0 && rest != "h") || (rest.len() == 0 && !sure) { return -1 }
+    h * 60 + m
+}
+/// "lunch 13:00" on `day`: takes the time out of the words, and "tomorrow" too.
+fn event_of(text: str, day: i64, today: i64) -> Event {
+    let e = Event { day, at: -1, text: "" }
+    let t = std.bytes.of_str(text)
+    let i: u64 = 0
+    while i < t.len() {
+        while i < t.len() && t[i] == 32u8 { i += 1 }
+        let from = i
+        while i < t.len() && t[i] != 32u8 { i += 1 }
+        if i > from {
+            let word: str = text[from..i].clone()
+            let at = if e.at < 0 { time_of(word) } else { -1 }
+            if at >= 0 {
+                e.at = at
+                // "at 13:00" leaves no "at" behind.
+                if e.text.ends_with(" at") { e.text = e.text[0..e.text.len() - 3].clone() }
+            } else if word == "tomorrow" || word == "Tomorrow" { e.day = day_after(today) } else {
+                if e.text.len() > 0 { e.text.push(" ") }
+                e.text.push(word)
+            }
+        }
+    }
+    e
+}
+/// "2026-12-28 13:00 Lunch", or without the time for the whole day.
+fn read_event(l: str) -> Option<Event> {
+    let t = std.bytes.of_str(l)
+    if t.len() < 12 || t[4] != 45u8 || t[7] != 45u8 || t[10] != 32u8 { return .None }
+    let (y, a) = digits(t, 0)
+    let (m, b) = digits(t, 5)
+    let (d, c) = digits(t, 8)
+    if a != 4 || b != 7 || c != 10 || m < 1 || m > 12 || d < 1 || d > 31 { return .None }
+    let at: i64 = -1
+    let from: u64 = 11
+    if t.len() > 17 && t[13] == 58u8 && t[16] == 32u8 {
+        let (h, e) = digits(t, 11)
+        let (n, f) = digits(t, 14)
+        if e == 13 && f == 16 && h < 24 && n < 60 { at = h * 60 + n; from = 17 }
+    }
+    .Some(Event { day: y * 10000 + m * 100 + d, at, text: l[from..l.len()].trim().clone() })
+}
+fn write_event(e: Event) -> str {
+    let time = if e.at < 0 { "" } else { "${two((e.at / 60).to_u64())}:${two((e.at % 60).to_u64())} " }
+    "${e.day / 10000}-${two((e.day / 100 % 100).to_u64())}-${two((e.day % 100).to_u64())} ${time}${e.text}\r\n"
+}
+/// Keeps the calendar in order of time.
+fn add_event(mut s: State, move e: Event) {
+    let i: u64 = 0
+    while i < s.events.len() && s.events[i].day * 2000 + s.events[i].at <= e.day * 2000 + e.at { i += 1 }
+    s.events.push(move e)
+    let k = s.events.len() - 1
+    while k > i { s.events.swap(k, k - 1); k -= 1 }
+}
+fn events_on(s: State, day: i64) -> u64 {
+    let n: u64 = 0
+    for e in s.events { if e.day == day { n += 1 } }
+    n
+}
+
+// ---- The parts ----
+
+fn text_box(mut v: ui.View<Msg>, a: f32, full: bool) -> ui.StyleId {
+    // Never quite invisible: what cannot be seen cannot take the keyboard.
+    v.style(ui.Style { opacity: std.num.max<f32>(a, 0.02), radius: 11.0, corners: .Squircle, bg: .Some(lifted()), hover_bg: .Some(lifted()), pressed_bg: .Some(lifted()), color: .Some(white(if full { 0.97 } else { 0.5 })), font: ui.Font.sized(13.0, 0u8), pad: ui.Insets.xy(12.0, 8.0) })
+}
+
+fn timer_row(mut v: ui.View<Msg>, s: State, a: f32) {
+    let run = s.ends != 0
+    let look = v.style(ui.Style { opacity: a, radius: 16.0, corners: .Squircle, bg: .Some(card_color()) })
+    v.row("timer", ui.Box { w: .Fixed(RIGHT_W), h: .Fixed(52.0), gap: 11.0, align: .Center, pad: ui.Insets { left: 12.0, right: 10.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
+        ring(mut v, "r", 30.0, 4.0, s.left.to_f32() / s.whole.to_f32(), orange())
+        v.col("t", ui.Box { w: .Fixed(116.0) }) { mut v =>
+            line(mut v, "n", countdown(s), 17.0, ui.FACE_SEMIBOLD, white(1.0))
+            line(mut v, "s", if run { "Focus" } else if s.left != s.whole { "Paused" } else { "Focus timer" }, 11.5, 0u8, white(0.5))
+        }
+        v.space()
+        if s.left == s.whole && !run {
+            glyph(mut v, "less", "minus", "Five minutes less", 28.0, 11.0, 0.8, .TimerAdd { minutes: -5 })
+            glyph(mut v, "add", "plus", "Five minutes more", 28.0, 11.0, 0.8, .TimerAdd { minutes: 5 })
+        } else { glyph(mut v, "again", "arrow.counterclockwise", "Start over", 28.0, 12.0, 0.8, .TimerReset) }
+        round(mut v, "go", if run { "pause.fill" } else { "play.fill" }, "Start or pause the timer", 32.0, 13.0, orange(), .TimerRun)
+    }
+}
+
+fn segment(mut v: ui.View<Msg>, key: str, text: str, w: f32, on: bool, move msg: Msg) {
+    let look = v.style(ui.Style { radius: 10.0, corners: .Squircle, bg: .Some(if on { white(0.94) } else { ui.Color.clear() }), hover_bg: .Some(if on { white(1.0) } else { white(0.06) }) })
+    v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(30.0), align: .Center, justify: .Center, style: look }) { mut v =>
+        v.on_click(msg.clone())
+        v.describe_click_label(text)
+        line(mut v, "t", text, 12.5, ui.FACE_SEMIBOLD, if on { ink() } else { white(0.75) })
+    }
+}
+
+fn nothing(mut v: ui.View<Msg>, icon: str, what: str, more: str, w: f32, h: f32) {
+    v.col("none", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 5.0, align: .Center, justify: .Center }) { mut v =>
+        sign(mut v, "i", icon, 24.0, white(0.25))
+        line(mut v, "a", what, 13.5, ui.FACE_SEMIBOLD, white(0.7))
+        line(mut v, "b", more, 12.0, 0u8, white(0.42))
+    }
+}
+
+const CLIP_ROW: f32 = 46.0
+fn clip_row(mut v: ui.View<Msg>, s: State, i: u64) {
+    let c = s.clips[i].info
+    let id = c.id
+    let on = s.clip_paste && i == s.clip_at
+    let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(if on { white(0.13) } else { ui.Color.clear() }), hover_bg: .Some(white(0.08)), pressed_bg: .Some(white(0.14)) })
+    v.row_at("clip", id.to_u64(), ui.Box { w: .Fixed(LEFT_W), h: .Fixed(CLIP_ROW), gap: 8.0, align: .Center, pad: ui.Insets { left: 8.0, right: 5.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
+        v.on_click(.ClipUse { id })
+        v.describe_click_label("Copy: ${s.clips[i].text}")
+        if !s.clips[i].image.is_none() { v.image_styled("p", ui.Size { w: 36.0, h: 36.0 }, s.clips[i].image, v.style(ui.Style { radius: 8.0 })) } else {
+            v.row("i", ui.Box { w: .Fixed(36.0), h: .Fixed(36.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(white(0.07)) }) }) { mut v => sign(mut v, "s", if c.kind == 2u32 { "folder" } else { "doc.on.doc" }, 14.0, white(0.6)) }
+        }
+        v.row("t", ui.Box { w: .Fixed(196.0) }) { mut v => line(mut v, "l", s.clips[i].text, 13.0, 0u8, white(0.95)) }
+        v.space()
+        v.row("w", ui.Box { w: .Fixed(38.0), justify: .End }) { mut v => line(mut v, "l", ago(c.minutes), 11.0, 0u8, white(0.4)) }
+        glyph_in(mut v, "pin", if c.pinned != 0u32 { "pin.fill" } else { "pin" }, if c.pinned != 0u32 { "Unpin" } else { "Keep it" }, 24.0, 11.0, if c.pinned != 0u32 { 1.0 } else { 0.45 }, if c.pinned != 0u32 { accent(s) } else { white(1.0) }, .Clip { id, what: 2u32 })
+        glyph(mut v, "x", "xmark", "Remove", 24.0, 9.0, 0.45, .Clip { id, what: 3u32 })
+    }
+}
+
+fn copied(mut v: ui.View<Msg>, s: State, a: f32) {
+    let fade = v.style(ui.Style { opacity: a })
+    v.col("copied", ui.Box { w: .Fixed(LEFT_W), h: .Fixed(LIST_H), style: fade }) { mut v =>
+        if s.clips.len() == 0 {
+            if s.clip_query.len() > 0 { nothing(mut v, "doc.on.doc", "Not found", "Nothing you copied has that in it", LEFT_W, LIST_H) } else { nothing(mut v, "doc.on.doc", "Nothing here yet", "What you copy waits here for you", LEFT_W, LIST_H) }
+        } else {
+            v.scroll("list", ui.Box { w: .Fixed(LEFT_W), h: .Fixed(LIST_H) }) { mut v => for i in 0..s.clips.len() { clip_row(mut v, s, i) } }
+        }
+    }
+}
+
+fn todo(mut v: ui.View<Msg>, s: State, a: f32) {
+    let fade = v.style(ui.Style { opacity: a })
+    v.col("todo", ui.Box { w: .Fixed(LEFT_W), h: .Fixed(LIST_H), style: fade }) { mut v =>
+        if s.todo.len() == 0 { nothing(mut v, "checkmark", "All done", "Write down what you must not forget", LEFT_W, LIST_H) } else {
+            v.scroll("list", ui.Box { w: .Fixed(LEFT_W), h: .Fixed(LIST_H) }) { mut v =>
+                for i in 0..s.todo.len() {
+                    let done = s.todo[i].done
+                    let look = v.style(ui.Style { radius: 10.0, corners: .Squircle, hover_bg: .Some(white(0.07)), pressed_bg: .Some(white(0.12)) })
+                    v.row_ix(i, ui.Box { w: .Fixed(LEFT_W), h: .Fixed(38.0), gap: 11.0, align: .Center, pad: ui.Insets { left: 9.0, right: 6.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
+                        v.on_click(.TodoDone { ix: i })
+                        v.describe_click_label(s.todo[i].text)
+                        let dot = v.style(ui.Style { corners: .Circle, bg: .Some(if done { accent(s) } else { ui.Color.clear() }), border_w: if done { 0.0 } else { 1.5 }, border: .Some(white(0.45)) })
+                        v.row("dot", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center, style: dot }) { mut v => if done { sign(mut v, "c", "checkmark", 10.0, ink()) } }
+                        v.row("t", ui.Box { w: .Fixed(292.0) }) { mut v => line(mut v, "t", s.todo[i].text, 13.5, 0u8, white(if done { 0.4 } else { 0.95 })) }
+                        v.space()
+                        glyph(mut v, "x", "xmark", "Remove", 24.0, 9.0, 0.45, .TodoDrop { ix: i })
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn month(mut v: ui.View<Msg>, s: State, a: f32) {
+    let at = s.now.year.to_i64() * 12 + s.now.month.to_i64() - 1 + s.month
+    let y = at / 12
+    let m = (at % 12).to_u64() + 1
+    let late: u64 = if has(s, P_SUNDAY) { 6 } else { 0 }
+    let from = (weekday_of(y, m, 1) + 7 - late) % 7
+    let days = month_days(y.to_u64(), m)
+    let today = today_of(s)
+    let on_day = chosen_day(s)
+    card(mut v, "month", a, .Fixed(RIGHT_W), 244.0, 6.0, card_color()) { mut v =>
+        v.row("h", ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets { left: 11.0, right: 2.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+            line(mut v, "t", "${MONTHS[m - 1]} ${y}", 14.0, ui.FACE_SEMIBOLD, white(0.95))
+            v.space()
+            if s.month != 0 || on_day != today {
+                let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(white(0.07)), hover_bg: .Some(white(0.13)) })
+                v.row("now", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
+                    v.on_click(.Day { day: 0 })
+                    v.describe_click_label("Back to today")
+                    line(mut v, "t", "Today", 11.5, ui.FACE_MEDIUM, white(0.85))
+                }
+            }
+            glyph(mut v, "prev", "chevron.left", "Month before", 30.0, 11.0, 0.8, .MonthMove { by: -1 })
+            glyph(mut v, "next", "chevron.right", "Next month", 30.0, 11.0, 0.8, .MonthMove { by: 1 })
+        }
+        v.row("names", ui.Box { h: .Fixed(20.0), align: .Center }) { mut v =>
+            for i in 0..7u64 { v.row_ix(i, ui.Box { w: .Fixed(45.7), justify: .Center }) { mut v => line(mut v, "n", DAYS[(i + late) % 7], 11.0, ui.FACE_MEDIUM, white(0.4)) } }
+        }
+        for r in 0..6u64 {
+            v.row_at("r", r, ui.Box { h: .Fixed(29.5), align: .Center }) { mut v =>
+                for i in 0..7u64 {
+                    let n = r * 7 + i
+                    v.row_ix(i, ui.Box { w: .Fixed(45.7), h: .Fixed(29.5), align: .Center, justify: .Center }) { mut v =>
+                        if n >= from && n - from < days {
+                            let d = n - from + 1
+                            let day = day_number(y, m, d)
+                            let on = day == on_day
+                            let busy = events_on(s, day) > 0
+                            let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(if on { white(0.96) } else { ui.Color.clear() }), hover_bg: .Some(if on { white(1.0) } else { white(0.09) }), border_w: if day == today && !on { 1.5 } else { 0.0 }, border: .Some(accent(s)) })
+                            v.stack("d", ui.Box { w: .Fixed(36.0), h: .Fixed(27.0), style: look }) { mut v =>
+                                v.on_click(.Day { day })
+                                v.describe_click_label(day_name(day))
+                                v.row("n", ui.Box { w: .Fixed(36.0), h: .Fixed(if busy { 23.0 } else { 27.0 }), align: .Center, justify: .Center }) { mut v => line(mut v, "t", "${d}", 13.0, ui.FACE_MEDIUM, if on { ink() } else { white(if (i + late) % 7 > 4 { 0.6 } else { 0.92 }) }) }
+                                if busy { v.col("b", ui.Box { w: .Fixed(36.0), h: .Fixed(27.0), align: .Center, justify: .End, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: 3.0 } }) { mut v => v.rect("o", ui.Box { w: .Fixed(4.0), h: .Fixed(4.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(accent(s)) }) }) } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+const PLAN_H: f32 = 212.0
+fn plan(mut v: ui.View<Msg>, s: State, a: f32) {
+    let day = chosen_day(s)
+    let today = today_of(s)
+    let now = s.now.hour.to_i64() * 60 + s.now.minute.to_i64()
+    card(mut v, "plan", a, .Fixed(RIGHT_W), PLAN_H, 8.0, card_color()) { mut v =>
+        v.row("h", ui.Box { h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v => line(mut v, "t", if day == today { "Today" } else if day == day_after(today) { "Tomorrow" } else { day_name(day) }, 13.0, ui.FACE_SEMIBOLD, white(0.95)) }
+        let h = PLAN_H - 16.0 - 28.0 - 42.0
+        if events_on(s, day) == 0 {
+            v.row("none", ui.Box { w: .Fixed(RIGHT_W - 16.0), h: .Fixed(h), align: .Center, justify: .Center }) { mut v => line(mut v, "t", "Nothing planned", 12.5, 0u8, white(0.42)) }
+        } else {
+            v.scroll("list", ui.Box { w: .Fixed(RIGHT_W - 16.0), h: .Fixed(h) }) { mut v =>
+                for i in 0..s.events.len() {
+                    if s.events[i].day == day {
+                        let at = s.events[i].at
+                        let past = day < today || (day == today && at >= 0 && at < now)
+                        v.row_ix(i, ui.Box { w: .Fixed(RIGHT_W - 16.0), h: .Fixed(34.0), gap: 9.0, align: .Center, pad: ui.Insets { left: 8.0, right: 4.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+                            v.rect("c", ui.Box { w: .Fixed(3.0), h: .Fixed(18.0), style: v.style(ui.Style { radius: 1.5, bg: .Some(if past { white(0.25) } else { accent(s) }) }) })
+                            v.row("w", ui.Box { w: .Fixed(if has(s, P_H12) { 62.0 } else { 48.0 }) }) { mut v => line(mut v, "t", if at < 0 { "All day" } else { time_text(s, at) }, 12.0, ui.FACE_SEMIBOLD, white(0.55)) }
+                            v.row("t", ui.Box { w: .Fixed(if has(s, P_H12) { 186.0 } else { 200.0 }) }) { mut v => line(mut v, "t", s.events[i].text, 13.0, 0u8, white(if past { 0.5 } else { 0.95 })) }
+                            v.space()
+                            glyph(mut v, "x", "xmark", "Remove", 22.0, 9.0, 0.45, .EventDrop { ix: i })
+                        }
+                    }
+                }
+            }
+        }
+        v.col("add", ui.Box { h: .Fixed(42.0), justify: .End }) { mut v =>
+            let look = text_box(mut v, 1.0, s.event_draft.len() > 0)
+            v.field("new", "Add: lunch 13:00", s.event_draft, ui.FieldSpec { w: .Fixed(RIGHT_W - 16.0), h: .Fixed(36.0), style: look }) { move text => .EventDraft { text: move text } }
+            v.on_key(.Enter, ui.Mods {}, .EventAdd)
+        }
+    }
+}
+
+/// "Memory 50%", with a ring that says the same.
+fn share(mut v: ui.View<Msg>, key: str, used: f32, all: f32, color: ui.Color, text: str) {
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(24.0), gap: 8.0, align: .Center }) { mut v =>
+        ring(mut v, "r", 18.0, 3.0, used / std.num.max<f32>(all, 0.01), color)
+        line(mut v, "t", text, 12.0, 0u8, white(0.6))
+    }
+}
+
+fn home_panel(mut v: ui.View<Msg>, s: State, q: f32) {
+    let w = HOME_W - 32.0
+    v.col("in", ui.Box { w: .Fixed(HOME_W), gap: 10.0, pad: ui.Insets { left: 16.0, right: 16.0, top: 14.0, bottom: 0.0 } }) { mut v =>
+        let a0 = part(s, q, 0, 4)
+        v.row("head", ui.Box { w: .Fixed(w), h: .Fixed(52.0), align: .Center, gap: 14.0, pad: ui.Insets { left: 6.0, right: 0.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: a0 }) }) { mut v =>
+            line(mut v, "t", s.clock, if s.clock.len() > 5 { 31.0 } else { 40.0 }, ui.FACE_SEMIBOLD, white(1.0))
+            v.col("d", ui.Box { w: .Hug }) { mut v =>
+                line(mut v, "g", greeting(s.now.hour), 13.5, ui.FACE_SEMIBOLD, white(0.95))
+                line(mut v, "d", day_name(today_of(s)), 12.5, 0u8, white(0.55))
+            }
+            v.space()
+            timer_row(mut v, s, 1.0)
+        }
+        v.row("body", ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
+            let tab = tab_of(s)
+            let a1 = part(s, q, 1, 4)
+            v.col("left", ui.Box { w: .Fixed(LEFT_W), gap: 8.0 }) { mut v =>
+                let open: u64 = 0
+                for t in s.todo { if !t.done { open += 1 } }
+                let words = if open > 0 { "To do  ${open}" } else { "To do" }
+                v.row("tabs", ui.Box { w: .Fixed(LEFT_W), h: .Fixed(36.0), align: .Center, pad: ui.Insets.xy(3.0, 0.0), style: v.style(ui.Style { opacity: a1, radius: 13.0, corners: .Squircle, bg: .Some(card_color()) }) }) { mut v =>
+                    if has(s, P_CLIPS) {
+                        segment(mut v, "clips", "Clipboard", 183.0, tab == .Copied, .Tab { tab: .Copied })
+                        segment(mut v, "todo", words, 183.0, tab == .Todo, .Tab { tab: .Todo })
+                    } else { segment(mut v, "todo", words, 366.0, true, .Tab { tab: .Todo }) }
+                }
+                if tab == .Copied {
+                    copied(mut v, s, a1)
+                    let look = text_box(mut v, a1, s.clip_query.len() > 0)
+                    v.field("seek", "Search what you copied", s.clip_query, ui.FieldSpec { w: .Fixed(LEFT_W), h: .Fixed(36.0), style: look }) { move text => .ClipFind { text: move text } }
+                    v.on_key(.Enter, ui.Mods {}, .ClipRun)
+                    v.on_key(.Down, ui.Mods {}, .ClipMove { by: 1 })
+                    v.on_key(.Up, ui.Mods {}, .ClipMove { by: -1 })
+                } else {
+                    todo(mut v, s, a1)
+                    let look = text_box(mut v, a1, s.draft.len() > 0)
+                    v.field("new", "Add something to do", s.draft, ui.FieldSpec { w: .Fixed(LEFT_W), h: .Fixed(36.0), style: look }) { move text => .Draft { text: move text } }
+                    v.on_key(.Enter, ui.Mods {}, .TodoAdd)
+                }
+            }
+            v.col("right", ui.Box { w: .Fixed(RIGHT_W), gap: 8.0 }) { mut v =>
+                month(mut v, s, part(s, q, 1, 4))
+                plan(mut v, s, part(s, q, 2, 4))
+            }
+        }
+        v.row("foot", ui.Box { w: .Fixed(w), h: .Fixed(34.0), gap: 20.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { opacity: part(s, q, 3, 4) }) }) { mut v =>
+            share(mut v, "mem", s.shares[0], s.shares[1], accent(s), "${std.f32.round(100.0 * s.shares[0] / std.num.max<f32>(s.shares[1], 0.01)).to_u32()}% of memory used")
+            share(mut v, "disk", s.shares[2], s.shares[3], green(), "${std.f32.round(s.shares[3] - s.shares[2]).to_u32()} GB free on C:")
+            v.space()
+            if tab_of(s) == .Copied && s.clips.len() > 0 && s.clip_query.len() == 0 {
+                let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(white(0.09)) })
+                v.row("clear", ui.Box { w: .Hug, h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
+                    v.on_click(.Clip { id: 0u32, what: 4u32 })
+                    v.describe_click_label("Clear the clipboard history, except what is pinned")
+                    line(mut v, "t", "Clear the clipboard", 12.0, ui.FACE_MEDIUM, white(0.6))
+                }
+            }
+        }
+    }
+}

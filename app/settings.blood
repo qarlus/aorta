@@ -21,7 +21,9 @@ const P_SUNDAY: u32 = 15
 const P_ACCENT: u32 = 16
 const P_SHADE: u32 = 17
 const P_FOCUS: u32 = 18
-const PREFS: u64 = 19
+const P_CLIPS: u32 = 19
+const P_PEEK: u32 = 20
+const PREFS: u64 = 21
 
 const SET_W: f32 = 660.0
 const SET_H: f32 = 452.0
@@ -160,6 +162,8 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
     } else if s.page == 3 {
         flip(mut v, s, "win", "The Windows key opens Start here", "Ctrl+Esc too", P_WIN)
         flip(mut v, s, "keys", "Shortcuts", "Win+1 to 9: apps. Win+A, N, B, S: sound, bell, icons, search", P_KEYS)
+        flip(mut v, s, "clips", "Clipboard history", "Win+V. Forgotten when Aorta ends, except what you pin", P_CLIPS)
+        flip(mut v, s, "peek", "Window previews", "While the pointer rests on an app", P_PEEK)
         choice(mut v, s, "middle", "Middle click on an app", "", P_MIDDLE, ["New window", "Close it"], 92.0)
     } else {
         v.row("name", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(62.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => about(mut v, "Aorta ${VERSION}", "A bar for Windows 11, written in Blood. It sends nothing anywhere.", 420.0) }

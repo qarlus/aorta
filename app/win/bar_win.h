@@ -51,12 +51,12 @@ void bar_desk_start(void);
 uint32_t bar_bottom(void);
 
 // The settings, see prefs_win.c. Same order as the P_ constants in settings.blood.
-enum { P_BOTTOM, P_REPLACE, P_ROOM, P_HIDE, P_WIN, P_KEYS, P_MIDDLE, P_MUSIC, P_TRAY, P_CONTROLS, P_BELL, P_ICONS, P_H12, P_SECONDS, P_DATE, P_SUNDAY, P_ACCENT, P_SHADE, P_FOCUS, P_N };
+enum { P_BOTTOM, P_REPLACE, P_ROOM, P_HIDE, P_WIN, P_KEYS, P_MIDDLE, P_MUSIC, P_TRAY, P_CONTROLS, P_BELL, P_ICONS, P_H12, P_SECONDS, P_DATE, P_SUNDAY, P_ACCENT, P_SHADE, P_FOCUS, P_CLIPS, P_PEEK, P_N };
 uint32_t bar_pref(uint32_t i);
 void bar_desk_prefs(void);                        // Settings have changed: put the bar and the taskbar where they say.
 
 // What `bar_key` hands over. Same numbers as in main.blood.
-enum { KEY_START = 1, KEY_CONTROLS, KEY_NOTES, KEY_TRAY, KEY_APP = 10, KEY_NEW = 20 };
+enum { KEY_START = 1, KEY_CONTROLS, KEY_NOTES, KEY_TRAY, KEY_CLIPS, KEY_APP = 10, KEY_NEW = 20 };
 void bar_keys(bool on);
 
 // The bar out of sight: `bar_slide` says how far, 0 to 1. A panel, or a program that fills the screen, decides too.
@@ -65,3 +65,14 @@ int bar_lift(void);                               // Pixels of Windows taskbar b
 void bar_come(void);
 bool bar_panel_open(void);
 bool bar_under(void);
+
+// Same layout as `aorta.ClipInfo`: something that was copied. kind: 1 text, 2 files, 3 a picture.
+typedef struct BarClip { uint32_t id, kind, pinned, side, minutes; char text[176]; } BarClip;
+void bar_clips_start(void);
+void bar_clips_prefs(void);
+
+// The pictures of an app's windows below its button.
+HWND bar_window(void);
+HWND bar_task_window(uint32_t id, uint64_t i, uint32_t *count);
+void bar_show_window(HWND h);
+bool bar_peeking(void);

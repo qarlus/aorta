@@ -50,7 +50,7 @@ fn start_panel(mut v: ui.View<Msg>, s: State, q: f32) {
     v.col("in", ui.Box { w: .Fixed(START_W), gap: 8.0, pad: ui.Insets { left: 14.0, right: 14.0, top: 14.0, bottom: 12.0 } }) { mut v =>
         // Never quite invisible: what cannot be seen cannot take the keyboard.
         let field = v.style(ui.Style { opacity: std.num.max<f32>(part(s, q, 0, 3), 0.02), radius: 13.0, corners: .Squircle, bg: .Some(lifted()), hover_bg: .Some(lifted()), pressed_bg: .Some(lifted()), color: .Some(white(if s.query.len() > 0 { 0.97 } else { 0.5 })), font: ui.Font.sized(15.0, 0u8), pad: ui.Insets.xy(14.0, 9.0) })
-        v.field("find", "Search apps and the web", s.query, ui.FieldSpec { w: .Fixed(w), h: .Fixed(40.0), style: field }) { move text => .Find { text: move text } }
+        v.field("find", "Search apps, settings, sums and the web", s.query, ui.FieldSpec { w: .Fixed(w), h: .Fixed(40.0), style: field }) { move text => .Find { text: move text } }
         v.on_key(.Enter, ui.Mods {}, .FindRun { row: s.chosen })
         v.on_key(.Down, ui.Mods {}, .FindMove { by: 1 })
         v.on_key(.Up, ui.Mods {}, .FindMove { by: -1 })
@@ -60,7 +60,7 @@ fn start_panel(mut v: ui.View<Msg>, s: State, q: f32) {
         v.col("rows", ui.Box { w: .Fixed(w), h: .Fixed(9.0 * ROW_H) }) { mut v =>
             for i in 0..s.found.len() { start_row(mut v, i, a, i == s.chosen, s.found[i].image, "", s.found[i].name, "Open") }
             if s.query.len() > 0 {
-                start_row(mut v, s.found.len(), a, s.chosen >= s.found.len(), ui.ImageId.none(), "globe", "Search the web for \"${s.query}\"", "Browser")
+                if s.answer.len() > 0 { start_row(mut v, s.found.len(), a, s.chosen >= s.found.len(), ui.ImageId.none(), "plus", "= ${s.answer}", "Copy") } else { start_row(mut v, s.found.len(), a, s.chosen >= s.found.len(), ui.ImageId.none(), "globe", "Search the web for \"${s.query}\"", "Browser") }
             } else if s.found.len() == 0 {
                 v.row("wait", ui.Box { w: .Fixed(w), h: .Fixed(ROW_H), align: .Center, pad: ui.Insets.xy(9.0, 0.0) }) { mut v => line(mut v, "t", "Reading your apps...", 13.0, 0u8, white(0.5)) }
             }
@@ -101,7 +101,9 @@ fn task_button(mut v: ui.View<Msg>, s: State, i: u64) {
                     match ev.kind {
                         .Start => .None
                         .Move => if s.drag == id || ev.dx > 8.0 || ev.dx < -8.0 { .Some(.Drag { id, by: ev.dx, done: false }) } else { .None }
-                        _ => if s.drag == id { .Some(.Drag { id, by: ev.dx, done: true }) } else { .None }
+                        // Whatever can be dragged gets no click of its own: letting go without having moved it is one.
+                        .End => if s.drag == id { .Some(.Drag { id, by: ev.dx, done: true }) } else { .Some(.Task { id, what: 0u32, ix: 0 }) }
+                        .Cancel => if s.drag == id { .Some(.Drag { id, by: ev.dx, done: true }) } else { .None }
                     }
                 }
                 v.describe_click_label(s.tasks[i].name)
@@ -114,6 +116,8 @@ fn task_button(mut v: ui.View<Msg>, s: State, i: u64) {
                         .Middle => .Send(.Task { id, what: middle, ix: 0 })
                         .Left => .Pass
                     }
+                    .Move => if s.hover != id && s.open == .None && s.drag == 0u32 { .Send(.Hover { id, x: e.rect.x + e.rect.w / 2.0 }) } else { .Pass }
+                    .Leave => if s.hover == id { .Send(.Hover { id: 0u32, x: 0.0 }) } else { .Pass }
                     _ => .Pass
                 }
             }

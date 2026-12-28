@@ -51,6 +51,25 @@ pub extern service Apps {
     fn found_at(i: u64, mut out: Found, mut px: [u8]) -> u32 = "bar_found_at"
     fn start(app: u32) = "bar_found_start"
     fn web(text: [u8]) = "bar_web"
+    /// The pictures of the windows of app `id`, whose button has its middle at `x`: `win/peek_win.c`.
+    fn peek(id: u32, x: f32, now: u32) = "bar_peek"
+    /// The answer, if `text` is a sum: `win/sum_win.c`.
+    fn sum(text: [u8], mut out: [u8]) -> u64 = "bar_sum"
+}
+
+/// Same layout as `BarClip`.
+@repr(C) @derive(Copy)
+pub struct ClipInfo { id: u32 = 0, kind: u32 = 0, pinned: u32 = 0, side: u32 = 0, minutes: u32 = 0, text: [u8; 176] = [0u8; 176] }
+
+/// What was copied: `win/clips_win.c`.
+pub extern service Clips {
+    fn rev() -> u32 = "bar_clip_rev"
+    fn find(text: [u8]) = "bar_clip_find"
+    fn at(i: u64, mut out: ClipInfo) -> u32 = "bar_clip_at"
+    fn pixels(id: u32, mut out: [u8]) -> u64 = "bar_clip_pixels"
+    /// 0 copies it, 1 pastes it where the user was, 2 pins or unpins, 3 removes it, 4 removes all but the pinned.
+    fn act(id: u32, what: u32) = "bar_clip_do"
+    fn copy(text: [u8]) = "bar_copy"
 }
 
 /// Same layout as `BarNote`.
@@ -107,8 +126,9 @@ pub extern service Sys {
     fn dark() -> u32 = "bar_dark"
     /// Opens one of the pages in `win/panel_win.c`, or acts.
     fn act(what: u32) = "bar_do"
-    fn load(mut out: [u8]) -> u64 = "bar_load"
-    fn save(text: [u8]) = "bar_save"
+    /// 0: the to-do list. 1: the calendar.
+    fn load(which: u32, mut out: [u8]) -> u64 = "bar_load"
+    fn save(which: u32, text: [u8]) = "bar_save"
     fn tray_at(i: u64, mut icon: Icon) -> u32 = "bar_tray_at"
     fn tray_pixels(id: u32, mut out: [u8]) -> u64 = "bar_tray_pixels"
     fn tray_tip(id: u32, mut out: [u8]) -> u64 = "bar_tray_tip"
@@ -136,7 +156,6 @@ pub enum Msg {
     FindRun { row: u64 }
     /// Asks once more before it does it.
     Power { what: u32 }
-    Month
     MonthMove { by: i64 }
     /// For `Desk.note`.
     Note { id: u32, what: u32 }
@@ -149,6 +168,22 @@ pub enum Msg {
     Drag { id: u32, by: f32, done: bool }
     /// The keyboard goes to the search field, now that it is there.
     Focus
+    /// The pointer came to an app button, or left it for 0.
+    Hover { id: u32, x: f32 }
+    Tab { tab: Tab }
+    /// Home with what was copied; what is chosen there is pasted.
+    Clips
+    ClipFind { text: str }
+    ClipMove { by: i64 }
+    ClipRun
+    ClipUse { id: u32 }
+    /// For `Clips.act`.
+    Clip { id: u32, what: u32 }
+    /// A day of the calendar, or 0 for today.
+    Day { day: i64 }
+    EventDraft { text: str }
+    EventAdd
+    EventDrop { ix: u64 }
     Quit
     TimerRun, TimerReset
     TimerAdd { minutes: i64 }
@@ -163,6 +198,9 @@ pub struct Row { app: u32, image: ui.ImageId, side: u32, name: str }
 pub struct Note { info: NoteInfo, image: ui.ImageId, app: str, title: str, body: str }
 pub struct Player { id: u32, active: bool, volume: f32, name: str }
 pub struct Todo { text: str, done: bool }
+pub struct Clip { info: ClipInfo, image: ui.ImageId, text: str }
+/// `at`: minutes after midnight, or -1 for the whole day.
+pub struct Event { day: i64, at: i64, text: str }
 pub struct State {
     clock: str = ""
     now: Now = Now { year: 2026, month: 1, weekday: 0, day: 1, hour: 0, minute: 0, second: 0, ms: 0 }
@@ -218,7 +256,7 @@ pub struct State {
     /// How many came since the panel was last open, and the first one it shows.
     unseen: u64 = 0
     note_first: u64 = 0
-    set: [u32; 19] = [0u32; 19]
+    set: [u32; 21] = [0u32; 21]
     page: u64 = 0
     /// What the island of Start holds: Start, or the settings.
     first_is: Panel = .Start
@@ -231,13 +269,30 @@ pub struct State {
     starts: bool = false
     /// The power button that was pressed once.
     armed: u32 = 0
-    month_open: bool = false
+    hover: u32 = 0
+    /// The answer to a sum in Start.
+    answer: str = ""
+    tab: Tab = .Copied
+    clips: Vec<Clip> = []
+    clips_rev: u32 = 0
+    clip_query: str = ""
+    clip_at: u64 = 0
+    /// Opened with Win+V: what is chosen goes into the window the user was in.
+    clip_paste: bool = false
+    events: Vec<Event> = []
+    event_draft: str = ""
+    /// The chosen day, or 0 for today, and an appointment that has come, until Home is opened or a while has passed.
+    day: i64 = 0
+    due: str = ""
+    due_until: u64 = 0
+    /// The minute `due` was last looked at.
+    minute: i64 = -1
     /// Months from now that the calendar shows.
     month: i64 = 0
 }
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.2.0"
+const VERSION: str = "0.3.0"
 const WIDE: f32 = 2200.0
 /// Rows that fit in Start.
 const ROWS: u64 = 8
@@ -349,7 +404,49 @@ fn read_menu(mut s: State) needs { Apps } {
     if !here { s.open = .None }
 }
 
+/// The rows of the history, while Home is open.
+fn sync_clips(mut s: State, mut sh: ui.Window) needs { Clips, ui.WindowHost } {
+    let next: Vec<Clip> = []
+    let info = ClipInfo {}
+    while s.tall && Clips.at(next.len(), mut info) != 0u32 {
+        let image = ui.ImageId.none()
+        for o in s.clips { if o.info.id == info.id { image = o.image } }
+        if image.is_none() && info.side > 0u32 {
+            let px: Vec<u8> = Vec.filled(72 * 72 * 4, 0u8)
+            let n = Clips.pixels(info.id, mut px)
+            if n > 0 { image = sh.replace_image(image, px[0..n], info.side.to_u64(), info.side.to_u64()) }
+        }
+        next.push(Clip { info, image, text: name_of(info.text) })
+    }
+    for o in s.clips {
+        let kept = false
+        for n in next { if n.info.id == o.info.id { kept = true } }
+        if !kept && !o.image.is_none() { sh.release_image(o.image) }
+    }
+    s.clips = move next
+    if s.clip_at >= s.clips.len() { s.clip_at = if s.clips.len() > 0 { s.clips.len() - 1 } else { 0 } }
+}
+
+/// Once a minute: has an appointment come?
+fn look_ahead(mut s: State) needs { User32 } {
+    let minute = s.now.hour.to_i64() * 60 + s.now.minute.to_i64()
+    if s.due.len() > 0 && User32.ticks() > s.due_until { s.due = "" }
+    if minute == s.minute { return }
+    s.minute = minute
+    let today = today_of(s)
+    for i in 0..s.events.len() {
+        if s.events[i].day == today && s.events[i].at == minute {
+            s.due = s.events[i].text.clone()
+            s.due_until = User32.ticks() + 600000
+            let _ = User32.beep(0x40u32)
+        }
+    }
+}
+
 fn look_up(mut s: State) needs { Apps } {
+    let buf: [u8; 64] = [0u8; 64]
+    let n = Apps.sum(std.bytes.of_str(s.query), mut buf)
+    s.answer = std.text.from_utf8_lossy(buf[0..n])
     s.total = Apps.find(std.bytes.of_str(s.query), s.first.to_u32()).to_u64()
     s.stale = true
 }
@@ -430,7 +527,9 @@ fn sync_players(mut s: State) needs { Sys } {
 
 fn load(mut s: State) needs { Sys } {
     let buf: Vec<u8> = Vec.filled(65536, 0u8)
-    let n = Sys.load(mut buf)
+    let days = Sys.load(1u32, mut buf)
+    for l in std.text.from_utf8_lossy(buf[0..days]).lines() { if read_event(l.trim()) is .Some(e) { add_event(mut s, move e) } }
+    let n = Sys.load(0u32, mut buf)
     for l in std.text.from_utf8_lossy(buf[0..n]).lines() {
         let l = l.trim()
         let text = if l.starts_with("[x]") || l.starts_with("[ ]") { l[3..l.len()].trim() } else { l }
@@ -440,7 +539,12 @@ fn load(mut s: State) needs { Sys } {
 fn save(s: State) needs { Sys } {
     let out = ""
     for t in s.todo { out.push("${if t.done { "[x]" } else { "[ ]" }} ${t.text}\r\n") }
-    Sys.save(std.bytes.of_str(out))
+    Sys.save(0u32, std.bytes.of_str(out))
+}
+fn save_events(s: State) needs { Sys } {
+    let out = ""
+    for e in s.events { out.push(write_event(e)) }
+    Sys.save(1u32, std.bytes.of_str(out))
 }
 
 fn sync_tray(mut s: State, mut sh: ui.Window) needs { Sys, ui.WindowHost } {
@@ -475,15 +579,64 @@ fn pressed(s: State, key: u32) -> Msg {
     if key == 2u32 { return .Show { panel: .Controls } }
     if key == 3u32 { return .Show { panel: .Notes } }
     if key == 4u32 { return if s.tray.len() > 0 { .Show { panel: .Tray } } else { .None } }
+    if key == 5u32 { return .Clips }
     let at = (key % 10u32).to_u64()
     if key >= 10u32 && at < s.tasks.len() { return .Task { id: s.tasks[at].info.id, what: if key >= 20u32 { 1u32 } else { 0u32 }, ix: 0 } }
     .None
 }
 
-fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps, Desk } {
+fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps, Desk, Clips } {
     match m {
         .None => {}
-        .Focus => c.focus(search_id())
+        .Focus => c.focus(if s.open == .Home { seek_id() } else { search_id() })
+        .Hover { id, x } => {
+            s.hover = id
+            Apps.peek(id, x, 0u32)
+        }
+        .Tab { tab } => { s.tab = tab }
+        .Clips => {
+            s.open = if s.open == .Home && s.tab == .Copied { .None } else { .Home }
+            s.tab = .Copied
+            s.due = ""
+            s.clip_paste = true
+            s.clip_at = 0
+            s.clip_query = ""
+            Clips.find(std.bytes.of_str(""))
+            s.focus = true
+        }
+        .ClipFind { text } => {
+            s.clip_query = move text
+            s.clip_at = 0
+            Clips.find(std.bytes.of_str(s.clip_query))
+        }
+        .ClipMove { by } => { s.clip_at = std.num.clamp<i64>(s.clip_at.to_i64() + by, 0, std.num.max<i64>(s.clips.len().to_i64() - 1, 0)).to_u64() }
+        .ClipRun => if s.clip_at < s.clips.len() {
+            Clips.act(s.clips[s.clip_at].info.id, if s.clip_paste { 1u32 } else { 0u32 })
+            s.open = .None
+        }
+        .ClipUse { id } => {
+            Clips.act(id, if s.clip_paste { 1u32 } else { 0u32 })
+            s.open = .None
+        }
+        .Clip { id, what } => Clips.act(id, what)
+        .Day { day } => {
+            s.day = day
+            if day == 0 { s.month = 0 }
+        }
+        .EventDraft { text } => { s.event_draft = move text }
+        .EventAdd => {
+            let e = event_of(s.event_draft, chosen_day(s), today_of(s))
+            if e.text.len() > 0 {
+                s.day = e.day
+                add_event(mut s, move e)
+                save_events(s)
+                s.event_draft = ""
+            }
+        }
+        .EventDrop { ix } => if ix < s.events.len() {
+            let _ = try s.events.remove(ix)
+            save_events(s)
+        }
         .Set { which, to } => {
             Desk.set_pref(which, to)
             read_prefs(mut s)
@@ -508,6 +661,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
         }
         .Tick => {
             look(mut s)
+            look_ahead(mut s)
             Sys.make_way()
             if s.open == .Home { Sys.shares(mut s.shares) }
         }
@@ -522,6 +676,13 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
                 s.starts = Desk.starts() != 0u32
             }
             if s.open == .Notes { s.unseen = 0; s.note_first = 0 }
+            if s.open == .Home {
+                s.due = ""
+                s.day = 0
+                s.clip_paste = false
+                s.clip_query = ""
+                Clips.find(std.bytes.of_str(""))
+            }
             if s.open == .Start {
                 s.query = ""
                 s.total = 0
@@ -562,6 +723,8 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
         .Media { button } => Sys.media(button)
         .Tray { id, button, again, x, y, w, h } => Sys.tray_click(id, button, again, x, y, w, h)
         .Task { id, what, ix } => {
+            Apps.peek(0u32, 0.0, 1u32)
+            s.hover = 0u32
             if what != 5u32 && s.open != .None { s.open = .None }
             Apps.act(id, what, ix)
         }
@@ -586,7 +749,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
             look_up(mut s)
         }
         .FindRun { row } => {
-            if row < s.found.len() { Apps.start(s.found[row].app) } else if s.query.len() > 0 { Apps.web(std.bytes.of_str(s.query)) }
+            if row < s.found.len() { Apps.start(s.found[row].app) } else if s.answer.len() > 0 { Clips.copy(std.bytes.of_str(s.answer)) } else if s.query.len() > 0 { Apps.web(std.bytes.of_str(s.query)) }
             s.open = .None
         }
         .Power { what } => {
@@ -595,10 +758,6 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
                 Sys.act(what)
                 s.open = .None
             }
-        }
-        .Month => {
-            s.month_open = !s.month_open
-            s.month = 0
         }
         .MonthMove { by } => { s.month += by }
         .Note { id, what } => {
@@ -658,7 +817,11 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
 fn follow(mut s: State, host: u64) needs { Sys, Apps } {
     if Sys.left() != 0u32 { s.open = .None }
     if s.open != s.was_open {
-        if s.open != .None { s.tall = true }
+        if s.open != .None {
+            s.tall = true
+            s.hover = 0u32
+            Apps.peek(0u32, 0.0, 1u32)
+        }
         if (s.open == .Music) != (s.was_open == .Music) { Sys.want_big(if s.open == .Music { 1u32 } else { 0u32 }) }
         if (s.open == .Start) != (s.was_open == .Start) { Apps.open(if s.open == .Start { 1u32 } else { 0u32 }) }
         if (s.open == .Controls) != (s.was_open == .Controls) { Sys.want_apps(if s.open == .Controls { 1u32 } else { 0u32 }) }
@@ -672,7 +835,7 @@ fn follow(mut s: State, host: u64) needs { Sys, Apps } {
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, User32, Sys, Apps, Desk } {
+    provide { ui.WindowHost, User32, Sys, Apps, Desk, Clips } {
         if Desk.helper() != 0u32 { return 0u8 }
         let r = ui.app.Runner.open<Win, Msg>()
         defer r.close()
@@ -714,7 +877,7 @@ pub fn main() -> u8 {
                 r.invalidate(.Bar)
             }
             if s.open != before { r.invalidate(.Bar) }
-            if s.focus && s.open == .Start {
+            if s.focus && (s.open == .Start || s.open == .Home) {
                 // After a key there was no field yet to give the keyboard to.
                 s.focus = false
                 let _ = r.send(mut s, .Bar, .Focus, { mut s, move m, mut c => on(mut s, move m, mut c) })
@@ -751,6 +914,13 @@ pub fn main() -> u8 {
             }
             if s.stale {
                 r.with_window(.Bar, |mut sh| sync_found(mut s, mut sh))
+                r.invalidate(.Bar)
+            }
+            // Only while Home is there to show them.
+            let clips = Clips.rev()
+            if (s.open == .Home && clips != s.clips_rev) || (!s.tall && s.clips.len() > 0) {
+                s.clips_rev = if s.tall { clips } else { 0u32 }
+                r.with_window(.Bar, |mut sh| sync_clips(mut s, mut sh))
                 r.invalidate(.Bar)
             }
             // Start has closed and the window is small again: its pictures go too.
