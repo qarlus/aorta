@@ -1,0 +1,181 @@
+/// Other computers: the Tailscale network, servers to sign in to, and machines rented from boxd.
+namespace aorta
+
+/// Same layout as `BarFar` in `win/bar_win.h`, which says what the numbers mean.
+@repr(C) @derive(Copy)
+pub struct FarInfo { tail: u32 = 0, busy: u32 = 0, there: u32 = 0, rents: u32 = 0, boxd: u32 = 0, rev: u32 = 0 }
+/// Same layout as `BarFarRow`.
+@repr(C) @derive(Copy)
+pub struct FarRow { id: u32 = 0, online: u32 = 0, ago: u32 = 0, slow: u32 = 0, kind: u32 = 0, ready: u32 = 0, site: u32 = 0, name: [u8; 72] = [0u8; 72], more: [u8; 72] = [0u8; 72], user: [u8; 40] = [0u8; 40] }
+pub struct Away { info: FarRow, name: str, more: str, user: str }
+
+/// `win/far_win.c`: asks Tailscale now and then, and boxd only while the servers are on screen.
+pub extern service Far {
+    /// 0 only the signs in the bar, 1 the devices, 2 the servers.
+    fn want(what: u32) = "bar_far_want"
+    fn rev() -> u32 = "bar_far_rev"
+    fn read(mut out: FarInfo) = "bar_far_read"
+    fn text(which: u32, mut out: [u8]) -> u64 = "bar_far_text"
+    fn at(list: u32, i: u64, mut out: FarRow) -> u32 = "bar_far_at"
+    fn act(what: u32, id: u32) = "bar_far_do"
+}
+/// For `Far.act`. 0 and 1 switch Tailscale off and on.
+const FAR_COPY: u32 = 2
+const FAR_GO: u32 = 3
+const FAR_EDIT: u32 = 4
+const FAR_SIGN_IN: u32 = 5
+const FAR_BOXD_IN: u32 = 6
+const FAR_SITE: u32 = 7
+const FAR_ADMIN: u32 = 8
+
+const TAIL_OFF: u32 = 1
+const TAIL_SILENT: u32 = 2
+const TAIL_SIGNED_OUT: u32 = 3
+const TAIL_ON: u32 = 4
+
+fn sync_far(mut s: State) needs { Far } {
+    Far.read(mut s.info)
+    let buf: [u8; 160] = [0u8; 160]
+    for i in 0..3 {
+        let n = Far.text(i.to_u32(), mut buf)
+        s.said[i] = std.text.from_utf8_lossy(buf[0..n])
+    }
+    s.devices = far_list(0u32)
+    s.servers = far_list(1u32)
+    s.clouds = far_list(2u32)
+}
+fn far_list(which: u32) -> Vec<Away> needs { Far } {
+    let out: Vec<Away> = []
+    let r = FarRow {}
+    while Far.at(which, out.len(), mut r) != 0u32 { out.push(Away { info: r, name: name_of(r.name), more: name_of(r.more), user: name_of(r.user) }) }
+    out
+}
+
+fn tail_sign(s: State) -> bool { has(s, P_FAR) && s.info.tail != 0u32 }
+fn far_sign(s: State) -> bool { has(s, P_FAR) && (s.servers.len() > 0 || s.info.rents != 0u32) }
+
+/// Three rows of dots, four of them lit while Tailscale is connected.
+fn dots(mut v: ui.View<Msg>, s: State) {
+    let ill = s.info.tail == TAIL_SILENT || s.info.tail == TAIL_SIGNED_OUT
+    let on = s.info.tail == TAIL_ON
+    v.col("dots", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), gap: 2.0 }) { mut v =>
+        for y in 0..3 {
+            v.row_ix(y, ui.Box { w: .Fixed(16.0), h: .Fixed(4.0), gap: 2.0 }) { mut v =>
+                for x in 0..3 {
+                    let lit = y == 1 || (y == 2 && x == 1)
+                    let color = if ill { orange().with_alpha(if lit { 1.0 } else { 0.4 }) } else { white(if on && lit { 0.95 } else { 0.32 }) }
+                    v.row_ix(x, ui.Box { w: .Fixed(4.0), h: .Fixed(4.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(color) }) }) { mut _v => }
+                }
+            }
+        }
+    }
+}
+/// Two servers on top of each other.
+fn rack(mut v: ui.View<Msg>, w: f32, color: ui.Color) {
+    v.col("rack", ui.Box { w: .Fixed(w), h: .Fixed(15.0), gap: 1.0 }) { mut v =>
+        for i in 0..2 {
+            let shell = v.style(ui.Style { radius: 2.0, border_w: 1.2, border: .Some(color) })
+            v.row_ix(i, ui.Box { w: .Fixed(w), h: .Fixed(7.0), align: .Center, pad: ui.Insets.xy(3.0, 0.0), style: shell }) { mut v => v.rect("led", ui.Box { w: .Fixed(2.0), h: .Fixed(2.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(color) }) }) }
+        }
+    }
+}
+fn phone(mut v: ui.View<Msg>, color: ui.Color) {
+    v.rect("phone", ui.Box { w: .Fixed(10.0), h: .Fixed(16.0), style: v.style(ui.Style { radius: 2.5, border_w: 1.3, border: .Some(color) }) })
+}
+
+/// "3 days ago"
+fn long_ago(minutes: u32) -> str {
+    let (n, unit) = if minutes < 60u32 { (minutes, "minute") } else if minutes < 1440u32 { (minutes / 60u32, "hour") } else { (minutes / 1440u32, "day") }
+    "${n} ${unit}${if n == 1u32 { "" } else { "s" }} ago"
+}
+fn presence(a: Away) -> str {
+    if a.info.online == 1u32 { if a.info.slow != 0u32 { "Online through a relay" } else { "Online" } } else if a.info.online == 2u32 { a.more.clone() } else if a.info.ago > 0u32 { "Last seen ${long_ago(a.info.ago)}" } else { "Offline" }
+}
+
+fn copy_button(mut v: ui.View<Msg>, s: State, a: Away) {
+    glyph(mut v, "copy", if s.copied == a.info.id { "checkmark" } else { "doc.on.clipboard" }, "Copy the address of ${a.name}", 30.0, 13.0, 0.7, .Far { what: FAR_COPY, id: a.info.id })
+}
+fn device_row(mut v: ui.View<Msg>, s: State, i: u64) {
+    let a = s.devices[i]
+    let under = if s.copied == a.info.id { "Copied ${a.more}" } else { presence(a) }
+    net_row(mut v, s, a.info.id, a.info.online == 1u32, a.name, under, 214.0, false, { mut v, color =>
+        if a.info.kind == 3u32 { rack(mut v, 15.0, color) } else if a.info.kind == 4u32 { phone(mut v, color) } else { sign(mut v, "i", "display", 15.0, color) }
+    }, { mut v => copy_button(mut v, s, a) }, .None)
+}
+fn server_row(mut v: ui.View<Msg>, s: State, i: u64) {
+    let a = s.servers[i]
+    let open = a.info.online != 0u32
+    let under = if s.copied == a.info.id { "Copied ${a.more}" } else if open && a.info.ready == 0u32 { "Click to say who signs in" } else if a.user.len() > 0 { "${presence(a)}, ${a.user}" } else { presence(a) }
+    net_row(mut v, s, a.info.id, a.info.online == 1u32, a.name, under, 214.0, false, { mut v, color => rack(mut v, 15.0, color) }, { mut v => copy_button(mut v, s, a) }, if open { .Some(.Far { what: FAR_GO, id: a.info.id }) } else { .None })
+}
+fn cloud_row(mut v: ui.View<Msg>, s: State, i: u64) {
+    let a = s.clouds[i]
+    let k = a.info.kind
+    let state = if k == 0u32 { "Running" } else if k == 1u32 { "On standby, wakes when you open it" } else if k == 2u32 { "Asleep, wakes when you open it" } else if k == 3u32 { "Stopped" } else { "Changing" }
+    net_row(mut v, s, a.info.id, k == 0u32, a.name, if k == 0u32 && a.more.len() > 0 { "${state}, ${a.more}" } else { state }, 214.0, false, { mut v, color => rack(mut v, 15.0, color) }, { mut v =>
+        if a.info.site != 0u32 { glyph(mut v, "site", "globe", "Website of ${a.name}", 30.0, 13.0, 0.7, .Far { what: FAR_SITE, id: a.info.id }) }
+    }, if a.info.ready != 0u32 { .Some(.Far { what: FAR_GO, id: a.info.id }) } else { .None })
+}
+
+const FAR_HEAD: f32 = 30.0
+/// The part of the list that is boxd's: a title, and its machines or why there are none.
+fn cloud_height(s: State) -> f32 { if s.info.rents == 0u32 { 0.0 } else { FAR_HEAD + std.num.max<u64>(s.clouds.len(), 1).to_f32() * NET_ROW } }
+fn far_height(s: State) -> f32 {
+    if s.sub_is == .Tail { return std.num.clamp<f32>((if s.info.tail == TAIL_ON { s.devices.len().to_f32() } else { 0.0 }) * NET_ROW, NET_ROW * 3.0, NET_ROW * 8.0) }
+    let own: f32 = if s.servers.len() > 0 { s.servers.len().to_f32() * NET_ROW } else { NET_ROW * 3.0 }
+    std.num.clamp<f32>(own + cloud_height(s), NET_ROW * 3.0, NET_ROW * 9.0)
+}
+
+fn clouds(mut v: ui.View<Msg>, s: State) {
+    v.row("boxd", ui.Box { w: .Fixed(SUB_W - 16.0), h: .Fixed(FAR_HEAD), align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        line(mut v, "t", "boxd", 12.0, ui.FACE_SEMIBOLD, white(0.55))
+        v.space()
+        if s.info.boxd == 3u32 && s.clouds.len() > 0 { line(mut v, "ill", "No answer just now", 11.5, 0u8, orange()) }
+    }
+    if s.clouds.len() > 0 { for i in 0..s.clouds.len() { cloud_row(mut v, s, i) } } else {
+        let st = s.info.boxd
+        let (what, more) = if st == 0u32 { ("Asking boxd…", "") } else if st == 2u32 { ("Signed out", "Sign in to see your machines") } else if st == 3u32 { ("boxd doesn't answer", s.said[2].clone()) } else if st == 1u32 { ("boxd isn't on this PC", "") } else { ("No machines yet", "") }
+        net_row(mut v, s, 1u32, false, what, more, if st == 2u32 { 180.0 } else { 250.0 }, false, { mut v, color => rack(mut v, 15.0, color) }, { mut v => if st == 2u32 { words_button(mut v, "in", "Sign in", true, .Far { what: FAR_BOXD_IN, id: 0u32 }) } }, .None)
+    }
+}
+
+fn far_panel(mut v: ui.View<Msg>, s: State, a: f32) {
+    let tail = s.sub_is == .Tail
+    let st = s.info.tail
+    let h = list_height(s)
+    let w = SUB_W - 16.0
+    sub_box(mut v, if tail { "tail" } else { "far" }, a) { mut v =>
+        sub_head(mut v, s, if tail { "Tailscale" } else { "Servers" }) { mut v =>
+            if tail && (st == TAIL_ON || st == TAIL_OFF) {
+                // While it is being switched it shows where it is going.
+                let on = (st == TAIL_ON) != (s.info.busy != 0u32)
+                if s.info.busy != 0u32 { line(mut v, "of", if on { "Connecting…" } else { "Switching off…" }, 12.5, ui.FACE_MEDIUM, white(0.6)) }
+                v.row("power", ui.Box { w: .Fixed(42.0), h: .Fixed(24.0) }) { mut v =>
+                    if s.info.busy == 0u32 { v.on_click(.Far { what: if on { 0u32 } else { 1u32 }, id: 0u32 }) }
+                    v.describe_click_label("Tailscale: ${if on { "on" } else { "off" }}")
+                    switch(mut v, s, "tail", on)
+                }
+            }
+        }
+        v.col("card", ui.Box { w: .Fixed(SUB_W), h: .Fixed(h + 16.0), pad: ui.Insets.all(8.0), style: v.style(ui.Style { radius: 18.0, corners: .Squircle, bg: .Some(card_color()) }) }) { mut v =>
+            if tail {
+                if st == TAIL_OFF { nothing(mut v, "globe", "Tailscale is off", "Switch it on to see your devices", w, h) } else if st == TAIL_SIGNED_OUT { nothing(mut v, "lock", "Signed out", "Sign in to see your devices", w, h) } else if st != TAIL_ON { nothing(mut v, "globe", "Tailscale doesn't answer", "It may still be starting", w, h) } else if s.devices.len() == 0 { nothing(mut v, "globe", "No other devices", "Add them on the admin page", w, h) } else {
+                    v.scroll("list", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v => for i in 0..s.devices.len() { device_row(mut v, s, i) } }
+                }
+            } else {
+                v.scroll("list", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+                    for i in 0..s.servers.len() { server_row(mut v, s, i) }
+                    if s.servers.len() == 0 { nothing(mut v, "globe", "No servers", if st == TAIL_OFF { "Switch Tailscale on to see them" } else { "Those in Tailscale or .ssh/config show up here" }, w, NET_ROW * 3.0) }
+                    if s.info.rents != 0u32 { clouds(mut v, s) }
+                }
+            }
+        }
+        v.row("foot", ui.Box { w: .Fixed(SUB_W), h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            let ill = tail && s.said[1].len() > 0
+            let say = if tail { if ill { s.said[1] } else { s.said[0] } } else if st == TAIL_OFF { "Tailscale is off" } else { "Click one for a terminal" }
+            v.row("say", ui.Box { w: .Fixed(212.0) }) { mut v => line(mut v, "t", say, 12.0, 0u8, if ill { orange() } else { white(0.45) }) }
+            v.space()
+            if !tail { words_button(mut v, "more", "Edit sign-ins", false, .Far { what: FAR_EDIT, id: 0u32 }) } else if st == TAIL_SIGNED_OUT { words_button(mut v, "more", "Sign in", true, .Far { what: FAR_SIGN_IN, id: 0u32 }) } else { words_button(mut v, "more", "Admin page", false, .Far { what: FAR_ADMIN, id: 0u32 }) }
+        }
+    }
+}

@@ -10,7 +10,12 @@ Each pill grows into a panel when you click it:
 - **Apps:** what is pinned and what is open. Point at one to see its windows, right-click it for its menu.
 - **Music:** what is playing, with its cover, a seek bar and the buttons.
 - **Tray:** the icons of programs that run in the background. Clicks go on to the program.
-- **Controls:** volume, also of each app, Wi-Fi networks to join, and Bluetooth devices with their battery; headphones and speakers connect from here.
+- **Controls:** each sign opens a panel of its own, the arrow opens all controls.
+  - *Tailscale:* switch it on and off, see who is online, copy an address.
+  - *Servers:* those of your Tailscale network and `.ssh/config`, and your [boxd](https://boxd.sh) machines. Click one for a terminal.
+  - *Network:* the cable, and Wi-Fi networks to join.
+  - *Sound:* the volume, also of each app.
+  - Bluetooth devices with their battery are behind the arrow; headphones and speakers connect from there.
 - **Bell:** the notifications Windows keeps.
 - **Home:** what you copied, a to-do list, a calendar with your plans (`lunch 13:00`, `gym tomorrow 7am`), a focus timer, memory and free space.
 
@@ -53,7 +58,9 @@ Right-click the bar for its **settings**: top or bottom, whether it hides by its
 
 The settings, pins, plans and the to-do list are text files in `%LOCALAPPDATA%\Aorta`. `AORTA_DATA` names another folder.
 
-Aorta sends nothing anywhere. A Wi-Fi password goes to Windows, which keeps it; Aorta forgets it at once. Notifications are read from Windows to show them, and never stored. What you copy is kept in memory until Aorta ends, 60 things at most; only what you pin is saved, encrypted for your Windows account. What a password manager marks as secret is left out, and a switch under *Keys and mouse* turns the history off. To answer the Windows key it sees which keys are pressed; it keeps none of them, and the two keyboard switches on the same page turn that off.
+Who signs in to which server is in `servers.toml` in the same folder. Aorta fills it in from the `ssh` commands in your PowerShell and Git Bash history, looks at nothing else there, and never changes what the file already says. Keys and passphrases stay with `ssh`; with Git installed, its key agent remembers an unlocked key until you sign out of Windows.
+
+Aorta itself sends nothing anywhere. Tailscale is asked on this PC; the list of boxd machines comes from the `boxd` program, which asks its service, and only while the servers are on screen. A Wi-Fi password goes to Windows, which keeps it; Aorta forgets it at once. Notifications are read from Windows to show them, and never stored. What you copy is kept in memory until Aorta ends, 60 things at most; only what you pin is saved, encrypted for your Windows account. What a password manager marks as secret is left out, and a switch under *Keys and mouse* turns the history off. To answer the Windows key it sees which keys are pressed; it keeps none of them, and the two keyboard switches on the same page turn that off.
 
 ## How it is made
 

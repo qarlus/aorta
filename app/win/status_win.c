@@ -549,7 +549,7 @@ static DWORD WINAPI run(void *arg) {
         if (vol && (what & SET_VOLUME)) (void)IAudioEndpointVolume_SetMasterVolumeLevelScalar(vol, (float)g_want_volume / 10000.0f, NULL);
         if (vol && (what & SET_MUTE)) (void)IAudioEndpointVolume_SetMute(vol, g_want_mute != 0, NULL);
         if (what & (DEVICE | VOLUME | SET_VOLUME | SET_MUTE)) read_sound(vol, &s);
-        if (what & NET) read_net(net, &s, name);
+        if (what & NET) { read_net(net, &s, name); bar_far_news(); }
         if ((what & PLAY) && at.other && !alive(at.s)) what |= SESSION;
         if ((what & SESSION) && watch(&at, media)) {
             if (at.s) (void)at.s->lpVtbl->AddRef(at.s);

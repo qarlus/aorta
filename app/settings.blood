@@ -24,7 +24,8 @@ const P_FOCUS: u32 = 18
 const P_CLIPS: u32 = 19
 const P_PEEK: u32 = 20
 const P_CENTER: u32 = 21
-const PREFS: u64 = 22
+const P_FAR: u32 = 22
+const PREFS: u64 = 23
 
 const SET_W: f32 = 660.0
 const SET_H: f32 = 452.0
@@ -177,6 +178,7 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
     } else if s.page == 2 {
         colours(mut v, s, "shade", "Background", "Charcoal, black, midnight or see-through", P_SHADE, 4)
         colours(mut v, s, "accent", "Colour", "For switches and what is on", P_ACCENT, 6)
+        flip(mut v, s, "far", "Tailscale and servers", "Small signs beside network and sound", P_FAR)
         if has(s, P_TRAY) { count(mut v, s, "icons", "Icons in the bar", "Of background programs. The rest are behind the arrow", P_ICONS, 0u32, 8u32, 1u32, "") }
     } else if s.page == 3 {
         choice(mut v, s, "h12", "Clock", "", P_H12, ["24 hours", "12 hours"], 84.0)
@@ -191,7 +193,7 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
         flip(mut v, s, "peek", "Window previews", "While the pointer rests on an app", P_PEEK)
         choice(mut v, s, "middle", "Middle click on an app", "", P_MIDDLE, ["New window", "Close it"], 92.0)
     } else {
-        v.row("name", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(62.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => about(mut v, "Aorta ${VERSION}", "A bar for Windows 11, written in Blood. It sends nothing anywhere.", 420.0) }
+        v.row("name", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(62.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => about(mut v, "Aorta ${VERSION}", "A bar for Windows 11, written in Blood.", 420.0) }
         toggle(mut v, s, "starts", "Start with Windows", "From where the program is now", s.starts, .Starts)
         v.row("a", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(56.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
             button(mut v, "code", "globe", "Code on GitHub", .Act { what: 10u32 })

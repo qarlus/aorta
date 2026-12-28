@@ -25,8 +25,8 @@ pub extern service Net {
     fn act(what: u32, id: u32, key: [u8]) = "bar_net_do"
 }
 
-/// What the controls show: all of them, or one of the lists.
-@derive(Copy, Eq) pub enum Sub { All, Wifi, Blue }
+/// What the controls show: all of them, or one thing.
+@derive(Copy, Eq) pub enum Sub { All, Wifi, Blue, Sound, Tail, Far }
 
 const SUB_W: f32 = 332.0
 const NET_ROW: f32 = 46.0
@@ -69,10 +69,14 @@ fn drop_ask(mut s: State) {
 fn by_cable(s: State) -> bool { s.sys.wireless == 0u32 && s.network.len() > 0 }
 
 fn list_height(s: State) -> f32 {
-    let rows = if s.sub_is == .Blue { if s.net.blue == 2u32 { s.blues.len() } else { 0 } } else { (if s.net.wifi == 2u32 { s.nets.len() } else { 0 }) + (if by_cable(s) && s.nets.len() > 0 && s.net.wifi == 2u32 { 1 } else { 0 }) }
+    if s.sub_is == .Tail || s.sub_is == .Far { return far_height(s) }
+    let near = if s.net.wifi == 2u32 { s.nets.len() } else { 0 }
+    // The cable has a row of its own, above the networks or the reason why there are none.
+    let rows = if s.sub_is == .Blue { if s.net.blue == 2u32 { s.blues.len() } else { 0 } } else if by_cable(s) { 1 + (if near == 0 { 3 } else { near }) } else { near }
     std.num.clamp<f32>(rows.to_f32() * NET_ROW, NET_ROW * 3.0, NET_ROW * 8.0)
 }
 fn sub_height(s: State) -> f32 {
+    if s.sub_is == .Sound { return 12.0 + 40.0 + 8.0 + 46.0 + apps_height(s) + 8.0 + 34.0 + 12.0 }
     12.0 + 40.0 + 8.0 + list_height(s) + 16.0 + (if s.ask != 0u32 { ASK_H + 8.0 } else { 0.0 }) + 8.0 + 34.0 + 12.0
 }
 
@@ -116,6 +120,9 @@ fn net_row(mut v: ui.View<Msg>, s: State, id: u32, lit: bool, name: str, under: 
     }
 }
 
+fn cable_row(mut v: ui.View<Msg>, s: State) {
+    net_row(mut v, s, 0u32, true, s.network, if s.sys.online != 0u32 { "Connected by cable" } else { "Cable, no internet" }, 224.0, false, { mut v, color => sign(mut v, "i", "cable.connector", 15.0, color) }, { mut _v => }, .None)
+}
 fn wifi_row(mut v: ui.View<Msg>, s: State, i: u64) {
     let n = s.nets[i].info
     let on = n.connected != 0u32
@@ -165,17 +172,42 @@ fn pass_field(mut v: ui.View<Msg>, s: State, w: f32) {
     }
 }
 
-/// A list of the controls, with the way back on the left and the radio's switch on the right.
+/// The way back to all controls, unless this was opened by itself, and what it is.
+fn sub_head(mut v: ui.View<Msg>, s: State, name: str, end: |mut ui.View<Msg>| -> ()) {
+    v.row("head", ui.Box { w: .Fixed(SUB_W), h: .Fixed(40.0), gap: 6.0, align: .Center, pad: ui.Insets { left: if s.direct { 6.0 } else { 0.0 }, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+        if !s.direct { glyph(mut v, "back", "chevron.left", "Back to the controls", 32.0, 13.0, 0.9, .Sub { to: .All }) }
+        line(mut v, "t", name, 19.0, ui.FACE_SEMIBOLD, white(1.0))
+        v.space()
+        end(mut v)
+    }
+}
 fn sub_panel(mut v: ui.View<Msg>, s: State, a: f32) {
+    if s.sub_is == .Sound { sound_panel(mut v, s, a) } else if s.sub_is == .Tail || s.sub_is == .Far { far_panel(mut v, s, a) } else { net_panel(mut v, s, a) }
+}
+fn sub_box(mut v: ui.View<Msg>, key: str, a: f32, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { w: .Fixed(SUB_W + 28.0), gap: 8.0, pad: ui.Insets { left: 14.0, right: 14.0, top: 12.0, bottom: 12.0 }, style: v.style(ui.Style { opacity: std.num.max<f32>(a, 0.02) }) }) { mut v => body(mut v) }
+}
+fn sound_panel(mut v: ui.View<Msg>, s: State, a: f32) {
+    sub_box(mut v, "volume", a) { mut v =>
+        sub_head(mut v, s, "Sound", { mut _v => })
+        volume_row(mut v, s, 1.0)
+        app_volumes(mut v, s, 1.0)
+        v.row("foot", ui.Box { w: .Fixed(SUB_W), h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            v.space()
+            words_button(mut v, "more", "Sound settings", false, .Act { what: 1u32 })
+        }
+    }
+}
+
+/// Networks or Bluetooth devices, with the radio's switch on the right.
+fn net_panel(mut v: ui.View<Msg>, s: State, a: f32) {
     let blue = s.sub_is == .Blue
     let radio = if blue { s.net.blue } else { s.net.wifi }
     let h = list_height(s)
-    v.col("net", ui.Box { w: .Fixed(SUB_W + 28.0), gap: 8.0, pad: ui.Insets { left: 14.0, right: 14.0, top: 12.0, bottom: 12.0 }, style: v.style(ui.Style { opacity: std.num.max<f32>(a, 0.02) }) }) { mut v =>
-        v.row("head", ui.Box { w: .Fixed(SUB_W), h: .Fixed(40.0), gap: 6.0, align: .Center }) { mut v =>
-            glyph(mut v, "back", "chevron.left", "Back to the controls", 32.0, 13.0, 0.9, .Sub { to: .All })
-            line(mut v, "t", if blue { "Bluetooth" } else { "Wi-Fi" }, 19.0, ui.FACE_SEMIBOLD, white(1.0))
-            v.space()
+    sub_box(mut v, "net", a) { mut v =>
+        sub_head(mut v, s, if blue { "Bluetooth" } else { "Network" }) { mut v =>
             if radio != 0u32 {
+                if !blue { line(mut v, "of", "Wi-Fi", 12.5, ui.FACE_MEDIUM, white(0.6)) }
                 v.row("power", ui.Box { w: .Fixed(42.0), h: .Fixed(24.0) }) { mut v =>
                     v.on_click(.Radio { blue, on: radio != 2u32 })
                     v.describe_click_label("${if blue { "Bluetooth" } else { "Wi-Fi" }}: ${if radio == 2u32 { "on" } else { "off" }}")
@@ -185,17 +217,22 @@ fn sub_panel(mut v: ui.View<Msg>, s: State, a: f32) {
         }
         v.col("card", ui.Box { w: .Fixed(SUB_W), h: .Fixed(h + 16.0), pad: ui.Insets.all(8.0), style: v.style(ui.Style { radius: 18.0, corners: .Squircle, bg: .Some(card_color()) }) }) { mut v =>
             let w = SUB_W - 16.0
+            let cable = !blue && by_cable(s)
+            // With networks to see it scrolls along with them.
+            let alone = cable && (radio != 2u32 || s.net.blocked != 0u32 || s.nets.len() == 0)
+            let h = if alone { h - NET_ROW } else { h }
+            if alone { cable_row(mut v, s) }
             if blue {
                 if radio == 0u32 { nothing(mut v, "bluetooth", "No Bluetooth", "This PC has none", w, h) } else if radio == 1u32 { nothing(mut v, "bluetooth", "Bluetooth is off", "Switch it on to see your devices", w, h) } else if s.blues.len() == 0 { nothing(mut v, "bluetooth", "No devices yet", "Add one in the Windows settings", w, h) } else {
                     v.scroll("list", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v => for i in 0..s.blues.len() { blue_row(mut v, s, i) } }
                 }
             } else if radio == 0u32 { nothing(mut v, "wifi.slash", "No Wi-Fi", "This PC has none", w, h) } else if radio == 1u32 {
-                nothing(mut v, "wifi.slash", "Wi-Fi is off", if by_cable(s) { "You are online by cable" } else { "Switch it on to see networks" }, w, h)
+                nothing(mut v, "wifi.slash", "Wi-Fi is off", "Switch it on to see networks", w, h)
             } else if s.net.blocked != 0u32 { nothing(mut v, "lock", "Windows hides the networks", "It shows them once location is on", w, h) } else if s.nets.len() == 0 {
                 nothing(mut v, "wifi", if s.net.scanning != 0u32 { "Looking for networks…" } else { "No networks near you" }, " ", w, h)
             } else {
                 v.scroll("list", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
-                    if by_cable(s) { net_row(mut v, s, 0u32, true, s.network, if s.sys.online != 0u32 { "Connected by cable" } else { "Cable, no internet" }, 224.0, false, { mut v, color => sign(mut v, "i", "cable.connector", 15.0, color) }, { mut _v => }, .None) }
+                    if cable { cable_row(mut v, s) }
                     for i in 0..s.nets.len() { wifi_row(mut v, s, i) }
                 }
             }

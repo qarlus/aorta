@@ -86,17 +86,55 @@ fn tile(mut v: ui.View<Msg>, key: str, icon: str, label: str, lit: bool, move ms
     }
 }
 
+/// The volume of each app, with the gap above it.
+fn apps_height(s: State) -> f32 { if s.players.len() > 0 { 48.0 + s.players.len().to_f32() * 42.0 } else { 0.0 } }
 fn controls_height(s: State) -> f32 {
     if s.sub != .All { return sub_height(s) }
-    let n = s.players.len().to_f32()
-    let apps: f32 = if n > 0.0 { 8.0 + 40.0 + n * 42.0 } else { 0.0 }
-    12.0 + 40.0 + 8.0 + 62.0 + 8.0 + 46.0 + apps + 8.0 + 136.0 + 14.0
+    12.0 + 40.0 + 8.0 + 62.0 + 8.0 + 46.0 + apps_height(s) + 8.0 + 136.0 + 14.0
+}
+
+/// The volume, and the button that mutes it.
+fn volume_row(mut v: ui.View<Msg>, s: State, a: f32) {
+    let w = SUB_W
+    v.row("sound", ui.Box { w: .Fixed(w), h: .Fixed(46.0), gap: 8.0, style: v.style(ui.Style { opacity: a }) }) { mut v =>
+        if s.sys.fixed == 0u32 {
+            slider(mut v, "vol", speaker(s.sys), "", s.sys.volume, w - 54.0, 46.0, if s.sys.muted != 0u32 { 0.35 } else { 0.96 }) { to => .Volume { to } }
+        } else {
+            // A device that sets its own volume: a slider would do nothing.
+            let note = v.style(ui.Style { radius: 16.0, corners: .Squircle, bg: .Some(card_color()), pad: ui.Insets.xy(14.0, 0.0) })
+            v.row("note", ui.Box { w: .Fixed(w - 54.0), h: .Fixed(46.0), align: .Center, style: note }) { mut v => line(mut v, "t", "Volume is set on the headset", 13.0, ui.FACE_MEDIUM, white(0.6)) }
+        }
+        let muted = s.sys.muted != 0u32
+        let look = v.style(ui.Style { radius: 16.0, corners: .Squircle, bg: .Some(if muted { white(0.95) } else { card_color() }), color: .Some(if muted { ink() } else { white(0.92) }), hover_bg: .Some(if muted { white(1.0) } else { lifted() }) })
+        v.row("mute", ui.Box { w: .Fixed(46.0), h: .Fixed(46.0), align: .Center, justify: .Center, style: look }) { mut v =>
+            v.on_click(.Mute)
+            v.describe_click_label("Mute")
+            sign(mut v, "i", if muted { "speaker.slash" } else { speaker(s.sys) }, 18.0, if muted { ink() } else { white(0.92) })
+        }
+    }
+}
+fn app_volumes(mut v: ui.View<Msg>, s: State, a: f32) {
+    let w = SUB_W
+    if s.players.len() > 0 {
+        card(mut v, "apps", a, .Fixed(w), 40.0 + s.players.len().to_f32() * 42.0, 0.0, card_color()) { mut v =>
+            v.row("h", ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v => line(mut v, "t", "Volume of each app", 12.0, ui.FACE_MEDIUM, white(0.55)) }
+            v.col("list", ui.Box { gap: 6.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                for i in 0..s.players.len() {
+                    let id = s.players[i].id
+                    v.row_at("app", id.to_u64(), ui.Box { h: .Fixed(36.0) }) { mut v =>
+                        slider(mut v, "s", "", s.players[i].name, s.players[i].volume, w - 20.0, 36.0, if s.players[i].active { 0.92 } else { 0.22 }) { to => .AppVolume { id, to } }
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn controls_panel(mut v: ui.View<Msg>, s: State, q: f32) {
     // One fades out before the other fades in.
     let t = v.spring("sub", if s.sub == .All { 0.0 } else { 1.0 }, motion.REFLOW)
-    if t > 0.5 { sub_panel(mut v, s, ui.clamp01(t * 2.0 - 1.0) * part(s, q, 0, 2)) } else { all_controls(mut v, s, q * ui.clamp01(1.0 - t * 2.0)) }
+    // Opened by its own sign, a list is there at once.
+    if s.direct || t > 0.5 { let t: f32 = if s.direct { 1.0 } else { t }; sub_panel(mut v, s, ui.clamp01(t * 2.0 - 1.0) * part(s, q, 0, 2)) } else { all_controls(mut v, s, q * ui.clamp01(1.0 - t * 2.0)) }
 }
 fn all_controls(mut v: ui.View<Msg>, s: State, q: f32) {
     let w: f32 = 332.0
@@ -111,37 +149,8 @@ fn all_controls(mut v: ui.View<Msg>, s: State, q: f32) {
         v.row("cards", ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
             radio_cards(mut v, s, a1)
         }
-        let a2 = part(s, q, 2, 5)
-        v.row("sound", ui.Box { w: .Fixed(w), h: .Fixed(46.0), gap: 8.0, style: v.style(ui.Style { opacity: a2 }) }) { mut v =>
-            if s.sys.fixed == 0u32 {
-                slider(mut v, "vol", speaker(s.sys), "", s.sys.volume, w - 54.0, 46.0, if s.sys.muted != 0u32 { 0.35 } else { 0.96 }) { to => .Volume { to } }
-            } else {
-                // A device that sets its own volume: a slider would do nothing.
-                let note = v.style(ui.Style { radius: 16.0, corners: .Squircle, bg: .Some(card_color()), pad: ui.Insets.xy(14.0, 0.0) })
-                v.row("note", ui.Box { w: .Fixed(w - 54.0), h: .Fixed(46.0), align: .Center, style: note }) { mut v => line(mut v, "t", "Volume is set on the headset", 13.0, ui.FACE_MEDIUM, white(0.6)) }
-            }
-            let muted = s.sys.muted != 0u32
-            let look = v.style(ui.Style { radius: 16.0, corners: .Squircle, bg: .Some(if muted { white(0.95) } else { card_color() }), color: .Some(if muted { ink() } else { white(0.92) }), hover_bg: .Some(if muted { white(1.0) } else { lifted() }) })
-            v.row("mute", ui.Box { w: .Fixed(46.0), h: .Fixed(46.0), align: .Center, justify: .Center, style: look }) { mut v =>
-                v.on_click(.Mute)
-                v.describe_click_label("Mute")
-                sign(mut v, "i", if muted { "speaker.slash" } else { speaker(s.sys) }, 18.0, if muted { ink() } else { white(0.92) })
-            }
-        }
-        if s.players.len() > 0 {
-            let a3 = part(s, q, 3, 5)
-            card(mut v, "apps", a3, .Fixed(w), 40.0 + s.players.len().to_f32() * 42.0, 0.0, card_color()) { mut v =>
-                v.row("h", ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v => line(mut v, "t", "Volume of each app", 12.0, ui.FACE_MEDIUM, white(0.55)) }
-                v.col("list", ui.Box { gap: 6.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-                    for i in 0..s.players.len() {
-                        let id = s.players[i].id
-                        v.row_at("app", id.to_u64(), ui.Box { h: .Fixed(36.0) }) { mut v =>
-                            slider(mut v, "s", "", s.players[i].name, s.players[i].volume, w - 20.0, 36.0, if s.players[i].active { 0.92 } else { 0.22 }) { to => .AppVolume { id, to } }
-                        }
-                    }
-                }
-            }
-        }
+        volume_row(mut v, s, part(s, q, 2, 5))
+        app_volumes(mut v, s, part(s, q, 3, 5))
         let a4 = part(s, q, 4, 5)
         v.col("tiles", ui.Box { w: .Fixed(w), gap: 8.0, style: v.style(ui.Style { opacity: a4 }) }) { mut v =>
             v.row("a", ui.Box { gap: 8.0 }) { mut v =>
@@ -216,12 +225,20 @@ fn tray_panel(mut v: ui.View<Msg>, s: State, q: f32) {
 }
 
 /// The first few icons, and an arrow to all of them.
-fn few_icons(s: State) -> u64 { std.num.min<u64>(s.tray.len(), pref(s, P_ICONS).to_u64()) }
+/// Tailscale has a sign among the controls, so its icon is only in the list.
+fn few_icons(s: State) -> u64 {
+    let n: u64 = 0
+    for t in s.tray { if t.icon.tail == 0u32 || !tail_sign(s) { n += 1 } }
+    std.num.min<u64>(n, pref(s, P_ICONS).to_u64())
+}
 fn tray(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape) {
     let few = few_icons(s)
     island(mut v, s, p, sh, base(s), { mut v =>
         v.row("few", ui.Box { w: .Hug, h: .Fixed(PILL), gap: 4.0, align: .Center }) { mut v =>
-            for i in 0..few {
+            let n: u64 = 0
+            for i in 0..s.tray.len() {
+                if n == few || (s.tray[i].icon.tail != 0u32 && tail_sign(s)) { continue }
+                n += 1
                 let spot = v.style(ui.Style { radius: 7.0, hover_bg: .Some(white(0.16)) })
                 v.row_at("icon", s.tray[i].icon.id.to_u64(), ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: spot }) { mut v =>
                     v.image("i", ui.Size { w: 16.0, h: 16.0 }, s.tray[i].image)
@@ -234,7 +251,7 @@ fn tray(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape) {
         let look = v.style(ui.Style { opacity: 0.8, corners: .Circle, hover_bg: .Some(white(0.16)), pressed_bg: .Some(white(0.26)) })
         v.row("more", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center, style: look }) { mut v =>
             v.on_click(.Show { panel: .Tray })
-            grab(mut v, s, p, .Tray)
+            grab(mut v, s, p, .Show { panel: .Tray })
             v.describe_click_label("All icons")
             sign(mut v, "i", if s.bottom { "chevron.up" } else { "chevron.down" }, 10.0, white(1.0))
         }

@@ -26,7 +26,7 @@ typedef struct BarStatus {
 } BarStatus;
 
 typedef struct BarApp { uint32_t id, active; float volume; char name[64]; } BarApp;
-typedef struct BarIcon { uint32_t id, rev, w, h; } BarIcon;
+typedef struct BarIcon { uint32_t id, rev, w, h, tail; } BarIcon;   // tail: it is Tailscale's
 
 void bar_changed(void);                           // Wake the UI thread: something above is new.
 void bar_tray_start(void);
@@ -51,7 +51,7 @@ void bar_desk_start(void);
 uint32_t bar_bottom(void);
 
 // The settings, see prefs_win.c. Same order as the P_ constants in settings.blood.
-enum { P_BOTTOM, P_REPLACE, P_ROOM, P_HIDE, P_WIN, P_KEYS, P_MIDDLE, P_MUSIC, P_TRAY, P_CONTROLS, P_BELL, P_ICONS, P_H12, P_SECONDS, P_DATE, P_SUNDAY, P_ACCENT, P_SHADE, P_FOCUS, P_CLIPS, P_PEEK, P_CENTER, P_N };
+enum { P_BOTTOM, P_REPLACE, P_ROOM, P_HIDE, P_WIN, P_KEYS, P_MIDDLE, P_MUSIC, P_TRAY, P_CONTROLS, P_BELL, P_ICONS, P_H12, P_SECONDS, P_DATE, P_SUNDAY, P_ACCENT, P_SHADE, P_FOCUS, P_CLIPS, P_PEEK, P_CENTER, P_FAR, P_N };
 uint32_t bar_pref(uint32_t i);
 void bar_desk_prefs(void);                        // Settings have changed: put the bar and the taskbar where they say.
 
@@ -83,4 +83,12 @@ typedef struct BarNet { uint32_t wifi, blue, scanning, blocked, rev; } BarNet;
 typedef struct BarNear { uint32_t id, bars, lock, known, connected, state; char name[36]; } BarNear;
 // Same layout as `aorta.BlueInfo`: a paired Bluetooth device. battery: 101 for unknown. sound: Windows can connect it.
 typedef struct BarBlue { uint32_t id, kind, connected, battery, sound, state; char name[96]; } BarBlue;
+// Same layout as `aorta.FarInfo`. tail: 0 there is no Tailscale, 1 off, 2 no answer, 3 signed out, 4 on. busy: it is being
+// switched. there: servers online. rents: boxd is on this PC. boxd: 0 not asked yet, 1 missing, 2 signed out, 3 no answer, 4 it told.
+typedef struct BarFar { uint32_t tail, busy, there, rents, boxd, rev; } BarFar;
+// Same layout as `aorta.FarRow`: another computer. online: 0 no, 1 yes, 2 nobody knows. ago: minutes since it was, or 0.
+// kind: 1 Windows, 2 Mac, 3 Linux, 4 a phone; of a boxd machine 0 running, 1 standby, 2 asleep, 3 stopped, 4 something else.
+typedef struct BarFarRow { uint32_t id, online, ago, slow, kind, ready, site; char name[72], more[72], user[40]; } BarFarRow;
+void bar_far_news(void);
+void bar_copy(const uint8_t *text, size_t len);
 enum { BLUE_OTHER, BLUE_HEADPHONES, BLUE_SPEAKER, BLUE_KEYBOARD, BLUE_MOUSE, BLUE_PHONE, BLUE_PC };

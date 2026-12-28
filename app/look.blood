@@ -145,10 +145,10 @@ fn island(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape, bg: ui.Color, pill
             let fade = v.style(ui.Style { opacity: ui.clamp01(1.0 - sh.q * 2.5) })
             v.col("pill", ui.Box { w: .Fixed(sh.w), h: .Fixed(sh.h), justify: if s.bottom { .End } else { .Start }, style: fade }) { mut v =>
                 v.row("in", ui.Box { w: .Fixed(sh.w), h: .Fixed(PILL), align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
-                    // A button takes left presses before the icons inside it, so that pill has one of its own.
-                    if which != .Tray {
+                    // A button takes left presses before the icons inside it, so the tray has one of its own. The controls have one for each sign.
+                    if which == .Controls { grab(mut v, s, p, .None) } else if which != .Tray {
                         v.on_click(.Show { panel: which })
-                        grab(mut v, s, p, which)
+                        grab(mut v, s, p, .Show { panel: which })
                     }
                     pill(mut v)
                 }

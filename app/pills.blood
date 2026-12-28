@@ -50,7 +50,7 @@ fn rest_of(mut v: ui.View<Msg>, s: State, k: u64) -> f32 {
         let few = few_icons(s)
         return if few > 0 { few.to_f32() * 28.0 + 44.0 } else { PILL }
     }
-    if k == B_CONTROLS { return if s.sys.has_sound != 0u32 { 78.0 } else { 48.0 } }
+    if k == B_CONTROLS { return signs(s).to_f32() * 27.0 + 13.0 }
     if k == B_BELL { return if s.notes.len() > 0 { 58.0 } else { 40.0 } }
     PILL
 }
@@ -84,13 +84,13 @@ fn pull(s: State, p: Place, e: ui.DragEvent, done: bool) -> Msg {
     .Pull { pill: p.pill, from: p.x, by: e.dx, past, done }
 }
 
-/// Lets the node it is called in move its pill, or open `panel` when it was only pressed.
-fn grab(mut v: ui.View<Msg>, s: State, p: Place, panel: Panel) {
+/// Lets the node it is called in move its pill, or send `msg` when it was only pressed.
+fn grab(mut v: ui.View<Msg>, s: State, p: Place, move msg: Msg) {
     v.on_drag { ev =>
         match ev.kind {
             .Start => .None
             .Move => if s.pull == p.pill || ev.dx > 8.0 || ev.dx < -8.0 { .Some(pull(s, p, ev, false)) } else { .None }
-            .End => if s.pull == p.pill { .Some(pull(s, p, ev, true)) } else { .Some(.Show { panel }) }
+            .End => if s.pull == p.pill { .Some(pull(s, p, ev, true)) } else { .Some(msg.clone()) }
             .Cancel => if s.pull == p.pill { .Some(pull(s, p, ev, true)) } else { .None }
         }
     }
@@ -167,8 +167,13 @@ fn pill(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape) {
         }, { mut v, q => music_panel(mut v, s, q) })
     } else if p.pill == B_TRAY { tray(mut v, s, p, sh) } else if p.pill == B_CONTROLS {
         island(mut v, s, p, sh, base(s), { mut v =>
-            sign(mut v, "net", net_icon(s), 15.0, white(0.95))
-            if s.sys.has_sound != 0u32 { sign(mut v, "vol", speaker(s.sys), 15.0, white(0.95)) }
+            v.row("signs", ui.Box { w: .Hug, h: .Fixed(PILL), gap: 1.0, align: .Center }) { mut v =>
+                if tail_sign(s) { door(mut v, s, p, "tail", "Tailscale", .Open { to: .Tail }) { mut v => dots(mut v, s) } }
+                if far_sign(s) { door(mut v, s, p, "far", "Servers", .Open { to: .Far }) { mut v => rack(mut v, 16.0, white(if s.info.there > 0u32 { 0.95 } else { 0.5 })) } }
+                door(mut v, s, p, "net", "Network", .Open { to: .Wifi }) { mut v => sign(mut v, "i", net_icon(s), 15.0, white(0.95)) }
+                if s.sys.has_sound != 0u32 { door(mut v, s, p, "vol", "Sound", .Open { to: .Sound }) { mut v => sign(mut v, "i", speaker(s.sys), 15.0, white(0.95)) } }
+                door(mut v, s, p, "more", "All controls", .Show { panel: .Controls }) { mut v => sign(mut v, "i", if s.bottom { "chevron.up" } else { "chevron.down" }, 10.0, white(0.8)) }
+            }
         }, { mut v, q => controls_panel(mut v, s, q) })
     } else if p.pill == B_BELL {
         let count = s.notes.len()
@@ -187,6 +192,19 @@ fn pill(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape) {
             v.row("clock", ui.Box { w: .Fixed(clock) }) { mut v => line(mut v, "t", s.clock, 13.0, ui.FACE_SEMIBOLD, white(0.95)) }
             if date > 0.0 { v.row("date", ui.Box { w: .Fixed(date) }) { mut v => line(mut v, "t", date_text(s), 13.0, 0u8, if due { orange() } else { white(0.55) }) } }
         }, { mut v, q => home_panel(mut v, s, q) })
+    }
+}
+
+/// How many signs the controls have in the bar, the arrow to all of them included.
+fn signs(s: State) -> u64 { 2 + (if s.sys.has_sound != 0u32 { 1 } else { 0 }) + (if tail_sign(s) { 1 } else { 0 }) + (if far_sign(s) { 1 } else { 0 }) }
+/// A sign in the bar that opens a panel of its own.
+fn door(mut v: ui.View<Msg>, s: State, p: Place, key: str, label: str, move msg: Msg, body: |mut ui.View<Msg>| -> ()) {
+    let look = v.style(ui.Style { corners: .Circle, hover_bg: .Some(white(0.16)), pressed_bg: .Some(white(0.26)) })
+    v.row(key, ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center, style: look }) { mut v =>
+        v.on_click(msg.clone())
+        grab(mut v, s, p, msg.clone())
+        v.describe_click_label(label)
+        body(mut v)
     }
 }
 

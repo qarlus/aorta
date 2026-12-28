@@ -209,6 +209,17 @@ static void remove_at(uint32_t i) {
 // Volume, network, battery and notifications, which Windows itself puts there: the bar has its own.
 static bool of_windows(const GUID *g) { return g->Data1 >= 0x7820AE73u && g->Data1 <= 0x7820AE76u; }
 
+static bool of_tailscale(HWND owner) {
+    wchar_t path[MAX_PATH] = L"";
+    static const wchar_t k_end[] = L"\\tailscale-ipn.exe";
+    DWORD pid = 0, n = MAX_PATH;
+    (void)GetWindowThreadProcessId(owner, &pid);
+    HANDLE p = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : NULL;
+    bool ok = p && QueryFullProcessImageNameW(p, 0, path, &n) && n >= ARRAYSIZE(k_end) - 1 && _wcsicmp(path + n - (ARRAYSIZE(k_end) - 1), k_end) == 0;
+    if (p) (void)CloseHandle(p);
+    return ok;
+}
+
 // 1: done, 0: there is no such icon.
 static LRESULT apply(const Wire *r) {
     GUID id = r->guid;
@@ -227,6 +238,7 @@ static LRESULT apply(const Wire *r) {
         g_icons[at].owner = owner;
         g_icons[at].uid = r->uid;
         if (guid) g_icons[at].guid = *guid;
+        g_icons[at].pub.tail = of_tailscale(owner);
         news = true;
     }
     if (at < 0) ok = 0;
