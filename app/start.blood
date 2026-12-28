@@ -1,0 +1,189 @@
+/// Start: search over the installed apps, and the menus of the app buttons.
+namespace valance
+
+const START_W: f32 = 400.0
+const ROW_H: f32 = 40.0
+
+/// Where the text field of Start is in the tree, so that opening Start can give it the keyboard.
+fn search_id() -> ui.Id {
+    ui.Id.root().child("root").child("all").child("bar").child("start").child("panel").child("in").child("find")
+}
+
+fn start_height() -> f32 { 14.0 + 40.0 + 8.0 + 9.0 * ROW_H + 8.0 + 44.0 + 12.0 }
+
+/// Four small squares: the sign of Start.
+fn squares(mut v: ui.View<Msg>) {
+    let look = v.style(ui.Style { radius: 2.0, bg: .Some(white(0.95)) })
+    v.col("i", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), gap: 2.0 }) { mut v =>
+        for r in 0..2u64 { v.row_ix(r, ui.Box { h: .Fixed(7.0), gap: 2.0 }) { mut v => for i in 0..2u64 { v.col_ix(i, ui.Box { w: .Fixed(7.0), h: .Fixed(7.0), style: look }) { mut _v => } } } }
+    }
+}
+
+fn start_row(mut v: ui.View<Msg>, i: u64, a: f32, on: bool, image: ui.ImageId, icon: str, name: str, side: str) {
+    let look = v.style(ui.Style { opacity: a, radius: 11.0, corners: .Squircle, bg: .Some(if on { white(0.13) } else { ui.Color.clear() }), hover_bg: .Some(white(0.09)), pressed_bg: .Some(white(0.16)) })
+    v.row_at("row", i, ui.Box { w: .Fixed(START_W - 28.0), h: .Fixed(ROW_H), gap: 11.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: look }) { mut v =>
+        v.on_click(.FindRun { row: i })
+        v.describe_click_label(name)
+        v.row("i", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center }) { mut v =>
+            if !image.is_none() { v.image("p", ui.Size { w: 26.0, h: 26.0 }, image) } else if icon.len() > 0 { sign(mut v, "s", icon, 16.0, white(0.8)) }
+        }
+        v.row("n", ui.Box { w: .Fixed(START_W - 160.0) }) { mut v => line(mut v, "t", name, 13.5, ui.FACE_MEDIUM, white(0.95)) }
+        v.space()
+        if on { line(mut v, "k", side, 11.5, 0u8, white(0.45)) }
+    }
+}
+
+fn power(mut v: ui.View<Msg>, s: State, key: str, icon: str, label: str, what: u32) {
+    let hot = s.armed == what
+    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(if hot { red() } else { card_color() }), hover_bg: .Some(if hot { red() } else { lifted() }), pressed_bg: .Some(rim()) })
+    let w = v.spring("power.${key}", if hot { 128.0 } else { 44.0 }, motion.REFLOW)
+    v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(40.0), gap: 7.0, align: .Center, justify: .Center, style: look }) { mut v =>
+        v.on_click(.Power { what })
+        v.describe_click_label(label)
+        sign(mut v, "i", icon, 15.0, white(0.95))
+        if hot && w > 120.0 { line(mut v, "t", "${label}?", 12.5, ui.FACE_SEMIBOLD, white(1.0)) }
+    }
+}
+
+fn start_panel(mut v: ui.View<Msg>, s: State, q: f32) {
+    let w = START_W - 28.0
+    v.col("in", ui.Box { w: .Fixed(START_W), gap: 8.0, pad: ui.Insets { left: 14.0, right: 14.0, top: 14.0, bottom: 12.0 } }) { mut v =>
+        // Never quite invisible: what cannot be seen cannot take the keyboard.
+        let field = v.style(ui.Style { opacity: std.num.max<f32>(part(s, q, 0, 3), 0.02), radius: 13.0, corners: .Squircle, bg: .Some(lifted()), hover_bg: .Some(lifted()), pressed_bg: .Some(lifted()), color: .Some(white(if s.query.len() > 0 { 0.97 } else { 0.5 })), font: ui.Font.sized(15.0, 0u8), pad: ui.Insets.xy(14.0, 9.0) })
+        v.field("find", "Search apps and the web", s.query, ui.FieldSpec { w: .Fixed(w), h: .Fixed(40.0), style: field }) { move text => .Find { text: move text } }
+        v.on_key(.Enter, ui.Mods {}, .FindRun { row: s.chosen })
+        v.on_key(.Down, ui.Mods {}, .FindMove { by: 1 })
+        v.on_key(.Up, ui.Mods {}, .FindMove { by: -1 })
+        v.on_key(.PageDown, ui.Mods {}, .FindMove { by: 8 })
+        v.on_key(.PageUp, ui.Mods {}, .FindMove { by: -8 })
+        let a = part(s, q, 1, 3)
+        v.col("rows", ui.Box { w: .Fixed(w), h: .Fixed(9.0 * ROW_H) }) { mut v =>
+            for i in 0..s.found.len() { start_row(mut v, i, a, i == s.chosen, s.found[i].image, "", s.found[i].name, "Open") }
+            if s.query.len() > 0 {
+                start_row(mut v, s.found.len(), a, s.chosen >= s.found.len(), ui.ImageId.none(), "globe", "Search the web for \"${s.query}\"", "Browser")
+            } else if s.found.len() == 0 {
+                v.row("wait", ui.Box { w: .Fixed(w), h: .Fixed(ROW_H), align: .Center, pad: ui.Insets.xy(9.0, 0.0) }) { mut v => line(mut v, "t", "Reading your apps...", 13.0, 0u8, white(0.5)) }
+            }
+        }
+        v.on_input { move e =>
+            match e.kind {
+                .Wheel { dy, .. } => if dy == 0.0 { .Pass } else { .Send(.FindMove { by: if dy > 0.0 { 3i64 } else { -3i64 } }) }
+                _ => .Pass
+            }
+        }
+        v.row("low", ui.Box { w: .Fixed(w), h: .Fixed(44.0), gap: 8.0, align: .Center, style: v.style(ui.Style { opacity: part(s, q, 2, 3) }) }) { mut v =>
+            line(mut v, "n", if s.query.len() > 0 { "${s.total} found" } else { "${s.total} apps" }, 12.0, 0u8, white(0.45))
+            v.space()
+            power(mut v, s, "lock", "lock", "Lock", 101u32)
+            power(mut v, s, "sleep", "moon", "Sleep", 102u32)
+            power(mut v, s, "again", "arrow.clockwise", "Restart", 103u32)
+            power(mut v, s, "off", "power", "Shut down", 104u32)
+        }
+    }
+}
+
+// ---- App buttons ----
+
+const TASK: f32 = 38.0
+fn tasks_width(s: State) -> f32 { s.tasks.len().to_f32() * TASK + 8.0 }
+
+fn task_button(mut v: ui.View<Msg>, s: State, i: u64) {
+    let t = s.tasks[i].info
+    let id = t.id
+    let on = t.active != 0u32
+    let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(if on { white(0.12) } else { ui.Color.clear() }), hover_bg: .Some(white(0.17)), pressed_bg: .Some(white(0.26)) })
+    // The mark: none for a pin that isn't running, a dot for an open app, a line for the one in use.
+    let mark = v.spring("mark.${id}", if on { 14.0 } else if t.windows > 1u32 { 9.0 } else if t.windows > 0u32 { 4.0 } else { 0.0 }, motion.REFLOW)
+    v.stack_at("task", id.to_u64(), ui.Box { w: .Fixed(TASK), h: .Fixed(36.0) }) { mut v =>
+        v.row("b", ui.Box { w: .Fixed(TASK), h: .Fixed(36.0), align: .Center, justify: .Center }) { mut v =>
+            v.row("in", ui.Box { w: .Fixed(35.0), h: .Fixed(36.0), justify: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: 4.0, bottom: 0.0 }, style: look }) { mut v =>
+                v.on_click(.Task { id, what: 0u32, ix: 0 })
+                v.describe_click_label(s.tasks[i].name)
+                if !s.tasks[i].image.is_none() { v.image("i", ui.Size { w: 26.0, h: 26.0 }, s.tasks[i].image) } else { sign(mut v, "s", "doc", 18.0, white(0.8)) }
+            }
+            v.on_input { move e =>
+                match e.kind {
+                    .Down { button, .. } => match button {
+                        .Right => .Send(.Menu { id, x: e.rect.x })
+                        .Middle => .Send(.Task { id, what: 1u32, ix: 0 })
+                        .Left => .Pass
+                    }
+                    _ => .Pass
+                }
+            }
+        }
+        v.col("m", ui.Box { w: .Fixed(TASK), h: .Fixed(36.0), align: .Center, justify: .End, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: 1.5 } }) { mut v =>
+            v.rect("d", ui.Box { w: .Fixed(mark), h: .Fixed(3.0), style: v.style(ui.Style { radius: 1.5, bg: .Some(if t.asks != 0u32 { orange() } else if on { white(0.95) } else { white(0.5) }) }) })
+        }
+    }
+}
+
+fn tasks(mut v: ui.View<Msg>, s: State) {
+    let w = points(mut v, "tasks", tasks_width(s))
+    let look = v.style(ui.Style { radius: 20.0, corners: .Squircle, bg: .Some(ink()), color: .Some(white(1.0)), border_w: 1.0, border: .Some(rim()), clip_children: true, pad: ui.Insets.xy(4.0, 0.0) })
+    v.row("tasks", ui.Box { w: .Fixed(w), h: .Fixed(PILL), align: .Center, style: look }) { mut v =>
+        for i in 0..s.tasks.len() { task_button(mut v, s, i) }
+    }
+}
+
+// ---- Menus ----
+
+const MENU_W: f32 = 270.0
+const ITEM: f32 = 34.0
+
+fn menu_item(mut v: ui.View<Msg>, key: str, icon: str, text: str, move msg: Msg) {
+    let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(white(0.11)), pressed_bg: .Some(white(0.18)) })
+    v.row(key, ui.Box { w: .Fixed(MENU_W - 12.0), h: .Fixed(ITEM), gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
+        v.on_click(msg.clone())
+        v.describe_click_label(text)
+        sign(mut v, "i", icon, 14.0, white(0.8))
+        v.row("t", ui.Box { w: .Fixed(MENU_W - 70.0) }) { mut v => line(mut v, "l", text, 13.0, ui.FACE_MEDIUM, white(0.95)) }
+    }
+}
+
+fn rule(mut v: ui.View<Msg>, key: str) {
+    v.col(key, ui.Box { w: .Fixed(MENU_W - 12.0), h: .Fixed(9.0), justify: .Center }) { mut v => v.rect("l", ui.Box { w: .Fixed(MENU_W - 12.0), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(white(0.1)) }) }) }
+}
+
+/// The menu below (or above) an app button: its windows, then what can be done with the app.
+fn menu(mut v: ui.View<Msg>, s: State) {
+    let target: f32 = if s.open == .Menu { 1.0 } else { 0.0 }
+    let q = v.spring("menu", target * 0.03, SHOW) / 0.03
+    if q < 0.01 { return }
+    let at: u64 = s.tasks.len()
+    for i in 0..s.tasks.len() { if s.tasks[i].info.id == s.menu_id { at = i } }
+    if s.menu_id != 0u32 && at == s.tasks.len() { return }
+    let a = ui.clamp01(q * 1.6)
+    let slip = std.f32.round((1.0 - a) * 10.0)
+    let x = std.num.clamp<f32>(s.menu_x - 8.0, 4.0, s.wide - MENU_W - 4.0)
+    let place = ui.Insets { left: x, right: 0.0, top: if s.bottom { 0.0 } else { 48.0 - slip }, bottom: if s.bottom { 48.0 - slip } else { 0.0 } }
+    v.col("place", ui.Box { w: .Fixed(s.wide), h: .Fill, justify: if s.bottom { .End } else { .Start }, pad: place }) { mut v =>
+        let look = v.style(ui.Style { opacity: a, radius: 17.0, corners: .Squircle, bg: .Some(ink()), color: .Some(white(1.0)), border_w: 1.0, border: .Some(rim()), pad: ui.Insets.all(6.0) })
+        v.col("menu", ui.Box { w: .Fixed(MENU_W), h: .Hug, style: look }) { mut v =>
+            if s.menu_id == 0u32 {
+                menu_item(mut v, "set", "gear", "Windows settings", .Act { what: 6u32 })
+                menu_item(mut v, "task", "waveform.path.ecg", "Task Manager", .Act { what: 8u32 })
+                rule(mut v, "o")
+                menu_item(mut v, "place", if s.replacing == 1u32 { "checkmark" } else { "" }, if s.replacing == 2u32 { "Smooth has the taskbar" } else { "Replace the Windows taskbar" }, .Replace)
+                menu_item(mut v, "auto", if s.starts { "checkmark" } else { "" }, "Start with Windows", .Starts)
+                rule(mut v, "r")
+                menu_item(mut v, "quit", "xmark", "Quit Valance", .Quit)
+            } else {
+                let id = s.menu_id
+                v.row("name", ui.Box { w: .Fixed(MENU_W - 12.0), h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => v.row("t", ui.Box { w: .Fixed(MENU_W - 36.0) }) { mut v => line(mut v, "l", s.tasks[at].name, 12.0, ui.FACE_SEMIBOLD, white(0.5)) } }
+                for i in 0..s.menu.len() {
+                    let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(white(0.11)), pressed_bg: .Some(white(0.18)) })
+                    v.row_at("w", i, ui.Box { w: .Fixed(MENU_W - 12.0), h: .Fixed(ITEM), gap: 4.0, align: .Center, pad: ui.Insets { left: 10.0, right: 5.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
+                        v.on_click(.Task { id, what: 4u32, ix: i })
+                        v.row("t", ui.Box { w: .Fixed(MENU_W - 58.0) }) { mut v => line(mut v, "l", s.menu[i], 13.0, 0u8, white(0.95)) }
+                        glyph(mut v, "x", "xmark", "Close this window", 24.0, 10.0, 0.7, .Task { id, what: 5u32, ix: i })
+                    }
+                }
+                if s.menu.len() > 0 { rule(mut v, "r") }
+                menu_item(mut v, "new", "plus", if s.menu.len() > 0 { "Open another" } else { "Open" }, .Task { id, what: 1u32, ix: 0 })
+                menu_item(mut v, "pin", if s.tasks[at].info.pinned != 0u32 { "pin.fill" } else { "pin" }, if s.tasks[at].info.pinned != 0u32 { "Unpin" } else { "Pin to the bar" }, .Task { id, what: 2u32, ix: 0 })
+                if s.menu.len() > 1 { menu_item(mut v, "all", "xmark", "Close all ${s.menu.len()} windows", .Task { id, what: 3u32, ix: 0 }) }
+            }
+        }
+    }
+}

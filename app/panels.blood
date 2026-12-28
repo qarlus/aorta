@@ -1,0 +1,476 @@
+/// The bar, and the three panels its islands open into: controls, music and home.
+namespace valance
+
+fn speaker(s: Status) -> str {
+    if s.muted != 0u32 { "speaker.slash" } else if s.volume < 0.01 { "speaker" } else if s.volume < 0.34 { "speaker.wave.1" } else if s.volume < 0.67 { "speaker.wave.2" } else { "speaker.wave.3" }
+}
+fn net_icon(s: State) -> str {
+    if s.sys.online == 0u32 && s.network.len() == 0 { "wifi.slash" } else if s.sys.wireless != 0u32 { "wifi" } else { "cable.connector" }
+}
+/// "3:07"
+fn minutes(seconds: f32) -> str {
+    let n = std.num.max<f32>(seconds, 0.0).to_u64()
+    "${n / 60}:${two(n % 60)}"
+}
+fn countdown(s: State) -> str {
+    let n = (s.left + 999) / 1000
+    "${n / 60}:${two(n % 60)}"
+}
+
+// ---- Music ----
+
+fn song_bar(mut v: ui.View<Msg>, s: State, w: f32) {
+    let at = if s.song[1] > 0.0 { ui.clamp01(s.song[0] / s.song[1]) } else { 0.0 }
+    let can = s.sys.can_seek != 0u32
+    v.row("bar", ui.Box { w: .Fixed(w), h: .Fixed(14.0), align: .Center }) { mut v =>
+        if can {
+            v.on_drag { ev =>
+                if ev.kind is .Cancel { .None } else { .Some(.Seek { to: ev.ratio_x(), done: ev.kind is .End }) }
+            }
+        }
+        let track = v.style(ui.Style { radius: 2.5, bg: .Some(white(0.22)), clip_children: true })
+        let fill = v.style(ui.Style { radius: 2.5, bg: .Some(white(0.95)) })
+        v.row("track", ui.Box { w: .Fixed(w), h: .Fixed(5.0), style: track }) { mut v =>
+            v.row("fill", ui.Box { w: .Fixed(w * at), h: .Fixed(5.0), style: fill }) { mut _v => }
+        }
+    }
+}
+
+fn music_panel(mut v: ui.View<Msg>, s: State, q: f32) {
+    let w: f32 = 340.0
+    let body = tint(s.sys.accent, 0.3)
+    let art = part(s, q, 0, 3)
+    let words = part(s, q, 1, 3)
+    let keys = part(s, q, 2, 3)
+    v.stack("art", ui.Box { w: .Fixed(w), h: .Fixed(w), style: v.style(ui.Style { opacity: art }) }) { mut v =>
+        let image = if s.big.is_none() { s.cover } else { s.big }
+        if !image.is_none() { v.image("i", ui.Size { w, h: w }, image) } else {
+            v.row("none", ui.Box { w: .Fixed(w), h: .Fixed(w), align: .Center, justify: .Center, style: v.style(ui.Style { color: .Some(white(0.3)) }) }) { mut v => sign(mut v, "n", "music.note", 80.0, white(0.3)) }
+        }
+        v.col("low", ui.Box { w: .Fixed(w), h: .Fixed(w), justify: .End }) { mut v =>
+            v.rect("fade", ui.Box { w: .Fixed(w), h: .Fixed(150.0), style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: body.with_alpha(0.0), to: body, vertical: true }) }) })
+        }
+    }
+    v.col("words", ui.Box { w: .Fixed(w), gap: 2.0, pad: ui.Insets.xy(22.0, 0.0), style: v.style(ui.Style { opacity: words }) }) { mut v =>
+        line(mut v, "t", s.title, 21.0, ui.FACE_SEMIBOLD, white(1.0))
+        line(mut v, "a", if s.artist.len() > 0 { s.artist } else { " " }, 14.0, 0u8, white(0.65))
+        v.spacer("s", .Fill, .Fixed(8.0))
+        if s.song[1] > 0.0 {
+            song_bar(mut v, s, w - 44.0)
+            v.row("times", ui.Box { w: .Fixed(w - 44.0) }) { mut v =>
+                line(mut v, "at", minutes(s.song[0]), 11.5, ui.FACE_MEDIUM, white(0.6))
+                v.space()
+                line(mut v, "to", "-${minutes(s.song[1] - s.song[0])}", 11.5, ui.FACE_MEDIUM, white(0.6))
+            }
+        }
+    }
+    v.row("keys", ui.Box { w: .Fixed(w), h: .Fixed(88.0), gap: 26.0, align: .Center, justify: .Center, style: v.style(ui.Style { opacity: keys }) }) { mut v =>
+        glyph(mut v, "prev", "backward.fill", "Previous", 48.0, 22.0, if s.sys.can_prev != 0u32 { 1.0 } else { 0.35 }, .Media { button: 0u32 })
+        round(mut v, "play", if s.sys.playing != 0u32 { "pause.fill" } else { "play.fill" }, "Play or pause", 60.0, 25.0, white(1.0), .Media { button: 1u32 })
+        glyph(mut v, "next", "forward.fill", "Next", 48.0, 22.0, if s.sys.can_next != 0u32 { 1.0 } else { 0.35 }, .Media { button: 2u32 })
+    }
+}
+
+// ---- Controls ----
+
+fn wide_card(mut v: ui.View<Msg>, key: str, a: f32, icon: str, title: str, under: str, lit: bool, move msg: Msg) {
+    card(mut v, key, a, .Fixed(162.0), 62.0, 11.0, card_color()) { mut v =>
+        v.on_click(msg.clone())
+        v.row("in", ui.Box { h: .Fill, gap: 10.0, align: .Center }) { mut v =>
+            let dot = v.style(ui.Style { corners: .Circle, bg: .Some(if lit { blue() } else { white(0.14) }), color: .Some(white(1.0)) })
+            v.row("dot", ui.Box { w: .Fixed(38.0), h: .Fixed(38.0), align: .Center, justify: .Center, style: dot }) { mut v => sign(mut v, "i", icon, 17.0, white(1.0)) }
+            v.col("text", ui.Box { w: .Fixed(90.0) }) { mut v =>
+                line(mut v, "t", title, 13.0, ui.FACE_SEMIBOLD, white(1.0))
+                line(mut v, "u", under, 12.0, 0u8, white(0.55))
+            }
+        }
+    }
+}
+
+fn tile(mut v: ui.View<Msg>, key: str, icon: str, label: str, lit: bool, move msg: Msg) {
+    let look = v.style(ui.Style {
+        radius: 16.0, corners: .Squircle, bg: .Some(if lit { white(0.95) } else { card_color() }), color: .Some(if lit { ink() } else { white(0.92) })
+        hover_bg: .Some(if lit { white(1.0) } else { lifted() }), pressed_bg: .Some(ui.Color.srgb(58u8, 58u8, 64u8, 1.0))
+    })
+    v.col(key, ui.Box { w: .Fixed(77.0), h: .Fixed(64.0), gap: 5.0, align: .Center, justify: .Center, style: look }) { mut v =>
+        v.on_click(msg.clone())
+        v.describe_click_label(label)
+        sign(mut v, "i", icon, 18.0, if lit { ink() } else { white(0.92) })
+        line(mut v, "l", label, 11.5, ui.FACE_MEDIUM, if lit { ink() } else { white(0.7) })
+    }
+}
+
+fn controls_height(s: State) -> f32 {
+    let n = s.players.len().to_f32()
+    let apps: f32 = if n > 0.0 { 8.0 + 40.0 + n * 42.0 } else { 0.0 }
+    12.0 + 40.0 + 8.0 + 62.0 + 8.0 + 46.0 + apps + 8.0 + 136.0 + 14.0
+}
+
+fn controls_panel(mut v: ui.View<Msg>, s: State, q: f32) {
+    let w: f32 = 332.0
+    v.col("all", ui.Box { w: .Fixed(w + 28.0), gap: 8.0, pad: ui.Insets { left: 14.0, right: 14.0, top: 12.0, bottom: 14.0 } }) { mut v =>
+        let a0 = part(s, q, 0, 5)
+        v.row("head", ui.Box { w: .Fixed(w), h: .Fixed(40.0), align: .Center, pad: ui.Insets { left: 6.0, right: 0.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: a0 }) }) { mut v =>
+            line(mut v, "t", "Controls", 19.0, ui.FACE_SEMIBOLD, white(1.0))
+            v.space()
+            glyph(mut v, "all", "gear", "All settings", 34.0, 17.0, 0.85, .Act { what: 6u32 })
+        }
+        let a1 = part(s, q, 1, 5)
+        v.row("cards", ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
+            wide_card(mut v, "net", a1, net_icon(s), if s.network.len() > 0 { s.network } else { "Network" }, if s.sys.online != 0u32 { "Connected" } else { "No internet" }, s.sys.online != 0u32, .Act { what: 0u32 })
+            wide_card(mut v, "blue", a1, "bluetooth", "Bluetooth", "Devices", false, .Act { what: 2u32 })
+        }
+        let a2 = part(s, q, 2, 5)
+        v.row("sound", ui.Box { w: .Fixed(w), h: .Fixed(46.0), gap: 8.0, style: v.style(ui.Style { opacity: a2 }) }) { mut v =>
+            if s.sys.fixed == 0u32 {
+                slider(mut v, "vol", speaker(s.sys), "", s.sys.volume, w - 54.0, 46.0, if s.sys.muted != 0u32 { 0.35 } else { 0.96 }) { to => .Volume { to } }
+            } else {
+                // A device that sets its own volume: a slider would do nothing.
+                let note = v.style(ui.Style { radius: 16.0, corners: .Squircle, bg: .Some(card_color()), pad: ui.Insets.xy(14.0, 0.0) })
+                v.row("note", ui.Box { w: .Fixed(w - 54.0), h: .Fixed(46.0), align: .Center, style: note }) { mut v => line(mut v, "t", "Volume is set on the headset", 13.0, ui.FACE_MEDIUM, white(0.6)) }
+            }
+            let muted = s.sys.muted != 0u32
+            let look = v.style(ui.Style { radius: 16.0, corners: .Squircle, bg: .Some(if muted { white(0.95) } else { card_color() }), color: .Some(if muted { ink() } else { white(0.92) }), hover_bg: .Some(if muted { white(1.0) } else { lifted() }) })
+            v.row("mute", ui.Box { w: .Fixed(46.0), h: .Fixed(46.0), align: .Center, justify: .Center, style: look }) { mut v =>
+                v.on_click(.Mute)
+                v.describe_click_label("Mute")
+                sign(mut v, "i", if muted { "speaker.slash" } else { speaker(s.sys) }, 18.0, if muted { ink() } else { white(0.92) })
+            }
+        }
+        if s.players.len() > 0 {
+            let a3 = part(s, q, 3, 5)
+            card(mut v, "apps", a3, .Fixed(w), 40.0 + s.players.len().to_f32() * 42.0, 0.0, card_color()) { mut v =>
+                v.row("h", ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v => line(mut v, "t", "Volume of each app", 12.0, ui.FACE_MEDIUM, white(0.55)) }
+                v.col("list", ui.Box { gap: 6.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                    for i in 0..s.players.len() {
+                        let id = s.players[i].id
+                        v.row_at("app", id.to_u64(), ui.Box { h: .Fixed(36.0) }) { mut v =>
+                            slider(mut v, "s", "", s.players[i].name, s.players[i].volume, w - 20.0, 36.0, if s.players[i].active { 0.92 } else { 0.22 }) { to => .AppVolume { id, to } }
+                        }
+                    }
+                }
+            }
+        }
+        let a4 = part(s, q, 4, 5)
+        v.col("tiles", ui.Box { w: .Fixed(w), gap: 8.0, style: v.style(ui.Style { opacity: a4 }) }) { mut v =>
+            v.row("a", ui.Box { gap: 8.0 }) { mut v =>
+                tile(mut v, "dark", "circle.lefthalf.filled", "Dark", s.dark, .Act { what: DARK })
+                tile(mut v, "night", "moon", "Night light", false, .Act { what: 7u32 })
+                tile(mut v, "snip", "camera.viewfinder", "Snip", false, .Act { what: 4u32 })
+                tile(mut v, "lock", "lock", "Lock", false, .Act { what: 101u32 })
+            }
+            v.row("b", ui.Box { gap: 8.0 }) { mut v =>
+                tile(mut v, "out", "speaker.wave.2", "Sound", false, .Act { what: 1u32 })
+                tile(mut v, "disp", "display", "Displays", false, .Act { what: 3u32 })
+                tile(mut v, "pow", "power", "Power", false, .Act { what: 5u32 })
+                tile(mut v, "task", "waveform.path.ecg", "Tasks", false, .Act { what: 8u32 })
+            }
+        }
+    }
+}
+
+// ---- Home ----
+
+const DAYS: [str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+const LONG_DAYS: [str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+
+fn month_days(y: u64, m: u64) -> u64 {
+    if m == 2 { if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) { 29 } else { 28 } } else if m == 4 || m == 6 || m == 9 || m == 11 { 30 } else { 31 }
+}
+/// The day of the month `i` days after the Monday of this week.
+fn week_day(t: Now, i: u64) -> u64 {
+    let today = (t.weekday.to_u64() + 6) % 7
+    let d = t.day.to_u64()
+    let m = t.month.to_u64()
+    if i >= today {
+        let n = d + (i - today)
+        let most = month_days(t.year.to_u64(), m)
+        if n > most { n - most } else { n }
+    } else {
+        let back = today - i
+        if d > back { d - back } else { month_days(t.year.to_u64(), if m == 1 { 12 } else { m - 1 }) + d - back }
+    }
+}
+
+/// 0 for Monday.
+fn weekday_of(y: i64, m: u64, d: i64) -> u64 {
+    let shift: [i64; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4]
+    let y = if m < 3 { y - 1 } else { y }
+    ((y + y / 4 - y / 100 + y / 400 + shift[m - 1] + d + 6) % 7).to_u64()
+}
+
+const MONTH_H: f32 = 262.0
+fn month_card(mut v: ui.View<Msg>, s: State, a: f32) {
+    let at = s.now.year.to_i64() * 12 + s.now.month.to_i64() - 1 + s.month
+    let y = at / 12
+    let m = (at % 12).to_u64() + 1
+    let from = weekday_of(y, m, 1)
+    let days = month_days(y.to_u64(), m)
+    card(mut v, "month", a, .Fixed(332.0), MONTH_H, 6.0, card_color()) { mut v =>
+        v.row("h", ui.Box { h: .Fixed(36.0), align: .Center, pad: ui.Insets { left: 11.0, right: 2.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+            line(mut v, "t", "${MONTHS[m - 1]} ${y}", 14.0, ui.FACE_SEMIBOLD, white(0.95))
+            v.space()
+            glyph(mut v, "prev", "chevron.left", "Month before", 30.0, 11.0, 0.8, .MonthMove { by: -1 })
+            glyph(mut v, "next", "chevron.right", "Next month", 30.0, 11.0, 0.8, .MonthMove { by: 1 })
+            glyph(mut v, "less", "chevron.up", "Show only this week", 30.0, 11.0, 0.8, .Month)
+        }
+        v.row("names", ui.Box { h: .Fixed(22.0), align: .Center }) { mut v =>
+            for i in 0..7u64 { v.row_ix(i, ui.Box { w: .Fixed(45.7), justify: .Center }) { mut v => line(mut v, "n", DAYS[i], 11.0, ui.FACE_MEDIUM, white(0.45)) } }
+        }
+        for r in 0..6u64 {
+            v.row_at("r", r, ui.Box { h: .Fixed(32.0), align: .Center }) { mut v =>
+                for i in 0..7u64 {
+                    let n = r * 7 + i
+                    v.row_ix(i, ui.Box { w: .Fixed(45.7), h: .Fixed(32.0), align: .Center, justify: .Center }) { mut v =>
+                        if n >= from && n - from < days {
+                            let d = n - from + 1
+                            let on = s.month == 0 && d == s.now.day.to_u64()
+                            let look = v.style(ui.Style { radius: 10.0, corners: .Squircle, bg: .Some(if on { white(0.96) } else { ui.Color.clear() }) })
+                            v.row("d", ui.Box { w: .Fixed(34.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: look }) { mut v => line(mut v, "t", "${d}", 13.5, ui.FACE_MEDIUM, if on { ink() } else { white(if i > 4 { 0.6 } else { 0.92 }) }) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn greeting(hour: u16) -> str { if hour < 5u16 { "Good night" } else if hour < 12u16 { "Good morning" } else if hour < 18u16 { "Good afternoon" } else { "Good evening" } }
+
+fn share(mut v: ui.View<Msg>, key: str, a: f32, used: f32, all: f32, color: ui.Color, big: str, small: str) {
+    card(mut v, key, a, .Fixed(162.0), 60.0, 10.0, card_color()) { mut v =>
+        v.row("in", ui.Box { h: .Fill, gap: 10.0, align: .Center }) { mut v =>
+            // The ring fills as its card arrives.
+            ring(mut v, "r", 38.0, 5.0, a * used / std.num.max<f32>(all, 0.01), color)
+            v.col("t", ui.Box {}) { mut v =>
+                line(mut v, "b", big, 14.0, ui.FACE_SEMIBOLD, white(1.0))
+                line(mut v, "s", small, 11.5, 0u8, white(0.55))
+            }
+        }
+    }
+}
+
+const TODO_ROWS: u64 = 3
+const TODO_MOST: u64 = 6
+fn todo_rows(s: State) -> u64 { std.num.clamp<u64>(s.todo.len(), TODO_ROWS, TODO_MOST) }
+fn pair_height(s: State) -> f32 { 38.0 + todo_rows(s).to_f32() * 27.0 + 46.0 }
+
+fn home_height(s: State) -> f32 {
+    12.0 + 58.0 + 8.0 + pair_height(s) + 8.0 + 60.0 + 8.0 + (if s.month_open { MONTH_H } else { 62.0 }) + 14.0
+}
+
+fn timer_card(mut v: ui.View<Msg>, s: State, a: f32) {
+    let run = s.ends != 0
+    card(mut v, "timer", a, .Fixed(162.0), pair_height(s), 12.0, card_color()) { mut v =>
+        v.row("h", ui.Box { h: .Fixed(20.0), align: .Center, gap: 6.0 }) { mut v =>
+            sign(mut v, "i", "timer", 13.0, orange())
+            line(mut v, "t", "Focus", 12.5, ui.FACE_SEMIBOLD, white(0.75))
+            v.space()
+            if s.left != s.whole { glyph(mut v, "again", "arrow.counterclockwise", "Start over", 22.0, 11.0, 0.7, .TimerReset) }
+        }
+        v.col("mid", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.stack("clock", ui.Box { w: .Fixed(112.0), h: .Fixed(112.0) }) { mut v =>
+                ring(mut v, "r", 112.0, 7.0, a * s.left.to_f32() / s.whole.to_f32(), orange())
+                v.col("in", ui.Box { w: .Fixed(112.0), h: .Fixed(112.0), align: .Center, justify: .Center, gap: 3.0 }) { mut v =>
+                    line(mut v, "t", countdown(s), 21.0, ui.FACE_SEMIBOLD, white(1.0))
+                    v.row("k", ui.Box { w: .Hug, gap: 3.0, align: .Center }) { mut v =>
+                        if !run { glyph(mut v, "less", "minus", "Five minutes less", 22.0, 10.0, 0.7, .TimerAdd { minutes: -5 }) }
+                        round(mut v, "go", if run { "pause.fill" } else { "play.fill" }, "Start or pause the timer", 28.0, 12.0, orange(), .TimerRun)
+                        if !run { glyph(mut v, "add", "plus", "Five minutes more", 22.0, 10.0, 0.7, .TimerAdd { minutes: 5 }) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn todo_card(mut v: ui.View<Msg>, s: State, a: f32) {
+    let open: u64 = 0
+    for t in s.todo { if !t.done { open += 1 } }
+    card(mut v, "todo", a, .Fixed(162.0), pair_height(s), 10.0, card_color()) { mut v =>
+        v.row("h", ui.Box { h: .Fixed(24.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
+            sign(mut v, "i", "list.bullet", 13.0, green())
+            line(mut v, "t", "To do", 12.5, ui.FACE_SEMIBOLD, white(0.75))
+            v.space()
+            if open > 0 { line(mut v, "n", "${open}", 12.5, ui.FACE_SEMIBOLD, white(0.5)) }
+        }
+        v.col("list", ui.Box { h: .Fill }) { mut v =>
+            if s.todo.len() == 0 { v.row("none", ui.Box { h: .Fixed(27.0), align: .Center, pad: ui.Insets.xy(2.0, 0.0) }) { mut v => line(mut v, "t", "Nothing yet", 12.5, 0u8, white(0.4)) } }
+            // Newest last, and the end of a long list is what shows.
+            let from = if s.todo.len() > TODO_MOST { s.todo.len() - TODO_MOST } else { 0 }
+            for i in from..s.todo.len() {
+                let done = s.todo[i].done
+                let look = v.style(ui.Style { radius: 7.0, hover_bg: .Some(white(0.07)) })
+                v.row_ix(i, ui.Box { w: .Fixed(142.0), h: .Fixed(27.0), gap: 7.0, align: .Center, pad: ui.Insets.xy(2.0, 0.0), style: look }) { mut v =>
+                    v.on_click(.TodoDone { ix: i })
+                    let dot = v.style(ui.Style { corners: .Circle, bg: .Some(if done { green() } else { ui.Color.clear() }), color: .Some(ink()), border_w: if done { 0.0 } else { 1.5 }, border: .Some(white(0.45)) })
+                    v.row("dot", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, justify: .Center, style: dot }) { mut v => if done { sign(mut v, "c", "checkmark", 9.0, ink()) } }
+                    v.row("t", ui.Box { w: .Fixed(if done { 92.0 } else { 112.0 }) }) { mut v => line(mut v, "t", s.todo[i].text, 12.5, 0u8, white(if done { 0.4 } else { 0.92 })) }
+                    if done { glyph(mut v, "x", "xmark", "Remove", 20.0, 9.0, 0.6, .TodoDrop { ix: i }) }
+                }
+            }
+        }
+        let field = v.style(ui.Style { radius: 9.0, bg: .Some(lifted()), hover_bg: .Some(lifted()), pressed_bg: .Some(lifted()), color: .Some(white(0.95)), font: ui.Font.sized(12.5, 0u8), pad: ui.Insets.xy(9.0, 5.0) })
+        v.field("new", "Add a task", s.draft, ui.FieldSpec { w: .Fixed(142.0), h: .Fixed(28.0), style: field }) { move text => .Draft { text: move text } }
+        v.on_key(.Enter, ui.Mods {}, .TodoAdd)
+    }
+}
+
+fn home_panel(mut v: ui.View<Msg>, s: State, q: f32) {
+    let w: f32 = 332.0
+    v.col("all", ui.Box { w: .Fixed(w + 28.0), gap: 8.0, pad: ui.Insets { left: 14.0, right: 14.0, top: 12.0, bottom: 14.0 } }) { mut v =>
+        v.row("head", ui.Box { w: .Fixed(w), h: .Fixed(58.0), align: .Center, gap: 14.0, pad: ui.Insets.xy(6.0, 0.0), style: v.style(ui.Style { opacity: part(s, q, 0, 4) }) }) { mut v =>
+            line(mut v, "t", s.clock, 40.0, ui.FACE_SEMIBOLD, white(1.0))
+            v.col("d", ui.Box { w: .Hug }) { mut v =>
+                line(mut v, "g", greeting(s.now.hour), 13.5, ui.FACE_SEMIBOLD, white(0.95))
+                line(mut v, "d", "${LONG_DAYS[(s.now.weekday.to_u64() + 6) % 7]}, ${s.now.day} ${MONTHS[(s.now.month.to_u64() + 11) % 12]}", 12.5, 0u8, white(0.55))
+            }
+        }
+        let a2 = part(s, q, 1, 4)
+        v.row("pair", ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
+            timer_card(mut v, s, a2)
+            todo_card(mut v, s, a2)
+        }
+        let a3 = part(s, q, 2, 4)
+        v.row("shares", ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
+            let pct = std.f32.round(100.0 * s.shares[0] / std.num.max<f32>(s.shares[1], 0.01)).to_u32()
+            share(mut v, "mem", a3, s.shares[0], s.shares[1], blue(), "${pct}%", "Memory used")
+            share(mut v, "disk", a3, s.shares[2], s.shares[3], green(), "${std.f32.round(s.shares[3] - s.shares[2]).to_u32()} GB", "Free on C:")
+        }
+        if s.month_open { month_card(mut v, s, part(s, q, 3, 4)) } else {
+        card(mut v, "week", part(s, q, 3, 4), .Fixed(w), 62.0, 6.0, card_color()) { mut v =>
+            v.on_click(.Month)
+            v.describe_click_label("Show the month")
+            v.row("in", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                let today = (s.now.weekday.to_u64() + 6) % 7
+                for i in 0..7u64 {
+                    let on = i == today
+                    let look = v.style(ui.Style { radius: 13.0, corners: .Squircle, bg: .Some(if on { white(0.96) } else { ui.Color.clear() }) })
+                    v.col_ix(i, ui.Box { w: .Fixed(45.7), h: .Fixed(50.0), align: .Center, justify: .Center, style: look }) { mut v =>
+                        line(mut v, "n", DAYS[i], 11.0, ui.FACE_MEDIUM, if on { ink().with_alpha(0.6) } else { white(0.5) })
+                        line(mut v, "d", "${week_day(s.now, i)}", 14.5, ui.FACE_SEMIBOLD, if on { ink() } else { white(0.95) })
+                    }
+                }
+            }
+        }
+        }
+    }
+}
+
+// ---- The bar ----
+
+const TRAY_ROW: f32 = 40.0
+/// Icons that show without opening the panel, and rows that fit in it.
+const FEW: u64 = 3
+const MANY: u64 = 16
+
+fn tray_height(s: State) -> f32 { 14.0 + 26.0 + 8.0 + std.num.min<u64>(s.tray.len(), MANY).to_f32() * TRAY_ROW + 12.0 }
+
+/// Clicks go on to the program the icon belongs to: what they do is up to that.
+fn tray_input(mut v: ui.View<Msg>, id: u32) {
+    v.on_input { move e =>
+        match e.kind {
+            .Down { button, clicks } => {
+                let b = match button { .Left => 0u32, .Right => 1u32, .Middle => 2u32 }
+                .Send(.Tray { id, button: b, again: if clicks % 2u32 == 0u32 { 1u32 } else { 0u32 }, x: e.x, y: e.y, w: e.rect.w, h: e.rect.h })
+            }
+            _ => .Pass
+        }
+    }
+}
+
+fn tray_panel(mut v: ui.View<Msg>, s: State, q: f32) {
+    v.col("all", ui.Box { w: .Fixed(320.0), pad: ui.Insets { left: 10.0, right: 10.0, top: 14.0, bottom: 12.0 } }) { mut v =>
+        v.row("head", ui.Box { w: .Fixed(300.0), h: .Fixed(34.0), pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { opacity: part(s, q, 0, 4) }) }) { mut v => line(mut v, "t", "Running in the background", 14.5, ui.FACE_SEMIBOLD, white(0.95)) }
+        for i in 0..std.num.min<u64>(s.tray.len(), MANY) {
+            let look = v.style(ui.Style { opacity: part(s, q, std.num.min<u64>(1 + i / 3, 3), 4), radius: 11.0, corners: .Squircle, hover_bg: .Some(white(0.11)), pressed_bg: .Some(white(0.18)) })
+            v.row_at("icon", s.tray[i].icon.id.to_u64(), ui.Box { w: .Fixed(300.0), h: .Fixed(TRAY_ROW), gap: 12.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
+                v.image("i", ui.Size { w: 20.0, h: 20.0 }, s.tray[i].image)
+                v.describe_image(s.tray[i].tip)
+                v.row("t", ui.Box { w: .Fixed(246.0) }) { mut v => line(mut v, "t", if s.tray[i].tip.len() > 0 { s.tray[i].tip } else { "No name" }, 13.0, ui.FACE_MEDIUM, white(if s.tray[i].tip.len() > 0 { 0.95 } else { 0.5 })) }
+            }
+            tray_input(mut v, s.tray[i].icon.id)
+        }
+    }
+}
+
+/// The first few icons, and an arrow to all of them.
+fn tray(mut v: ui.View<Msg>, s: State) {
+    let few = std.num.min<u64>(s.tray.len(), FEW)
+    island(mut v, s, "tray", .Tray, few.to_f32() * 28.0 + 44.0, ui.Size { w: 320.0, h: tray_height(s) }, ink(), { mut v =>
+        v.row("few", ui.Box { w: .Hug, h: .Fixed(PILL), gap: 4.0, align: .Center }) { mut v =>
+            for i in 0..few {
+                let spot = v.style(ui.Style { radius: 7.0, hover_bg: .Some(white(0.16)) })
+                v.row_at("icon", s.tray[i].icon.id.to_u64(), ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: spot }) { mut v =>
+                    v.image("i", ui.Size { w: 16.0, h: 16.0 }, s.tray[i].image)
+                    v.describe_image(s.tray[i].tip)
+                }
+                tray_input(mut v, s.tray[i].icon.id)
+            }
+        }
+        glyph(mut v, "more", if s.bottom { "chevron.up" } else { "chevron.down" }, "All icons", 26.0, 10.0, 0.8, .Show { panel: .Tray })
+    }, { mut v, q => tray_panel(mut v, s, q) })
+}
+
+/// How wide `text` is in the bar's type, at most `most`.
+fn wide(mut v: ui.View<Msg>, text: str, most: f32) -> f32 {
+    std.num.min<f32>(std.f32.ceil(v.measure_text(text, ui.Font.sized(13.0, ui.FACE_SEMIBOLD))) + 1.0, most)
+}
+
+fn draw(_w: Win, s: State, mut v: ui.View<Msg>) {
+    if s.open != .None { v.key(.Escape, ui.Mods {}, .Close) }
+    v.stack("root", ui.Box { h: .Fill }) { mut v =>
+    v.col("all", ui.Box { h: .Fill, justify: if s.bottom { .End } else { .Start }, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
+        v.row("bar", ui.Box { gap: 8.0, align: if s.bottom { .End } else { .Start }, justify: .Center }) { mut v =>
+            if s.rev > 0u32 {
+                island(mut v, s, "start", .Start, PILL, ui.Size { w: START_W, h: start_height() }, ink(), { mut v => squares(mut v) }, { mut v, q => start_panel(mut v, s, q) })
+                v.on_input { move e => match e.kind { .Down { button, .. } => if button is .Right { .Send(.Menu { id: 0u32, x: e.rect.x }) } else { .Pass }, _ => .Pass } }
+            }
+            if s.tasks.len() > 0 { tasks(mut v, s) }
+            if s.sys.has_media != 0u32 {
+                let title = wide(mut v, s.title, 190.0)
+                let artist: f32 = if s.artist.len() > 0 { wide(mut v, s.artist, 130.0) + 8.0 } else { 0.0 }
+                let art: f32 = if s.cover.is_none() { 0.0 } else { 34.0 }
+                let has_time: f32 = if s.song[1] > 0.0 { 0.0 } else { 40.0 }
+                let bg = if s.open == .Music { tint(s.sys.accent, 0.3) } else { ink() }
+                island(mut v, s, "music", .Music, title + artist + art + 60.0, ui.Size { w: 340.0, h: 526.0 - has_time }, bg, { mut v =>
+                    if !s.cover.is_none() { v.image_styled("cover", ui.Size { w: 26.0, h: 26.0 }, s.cover, v.style(ui.Style { radius: 8.0 })) }
+                    v.row("title", ui.Box { w: .Fixed(title) }) { mut v => line(mut v, "t", s.title, 13.0, ui.FACE_SEMIBOLD, white(0.95)) }
+                    if s.artist.len() > 0 { v.row("artist", ui.Box { w: .Fixed(artist - 8.0) }) { mut v => line(mut v, "t", s.artist, 13.0, 0u8, white(0.55)) } }
+                    glyph(mut v, "play", if s.sys.playing != 0u32 { "pause.fill" } else { "play.fill" }, "Play or pause", 26.0, 13.0, 1.0, .Media { button: 1u32 })
+                }, { mut v, q => music_panel(mut v, s, q) })
+            }
+            if s.tray.len() > 0 { tray(mut v, s) }
+            if s.rev > 0u32 {
+                island(mut v, s, "controls", .Controls, if s.sys.has_sound != 0u32 { 78.0 } else { 48.0 }, ui.Size { w: 360.0, h: controls_height(s) }, ink(), { mut v =>
+                    sign(mut v, "net", net_icon(s), 15.0, white(0.95))
+                    if s.sys.has_sound != 0u32 { sign(mut v, "vol", speaker(s.sys), 15.0, white(0.95)) }
+                }, { mut v, q => controls_panel(mut v, s, q) })
+            }
+            if s.notes_rev > 0u32 {
+                let count = s.notes.len()
+                island(mut v, s, "notes", .Notes, if count > 0 { 58.0 } else { 40.0 }, ui.Size { w: 360.0, h: notes_height(s) }, ink(), { mut v =>
+                    sign(mut v, "bell", "bell", 15.0, if s.unseen > 0 { orange() } else { white(0.95) })
+                    if count > 0 { line(mut v, "n", if count > 9 { "9+" } else { "${count}" }, 13.0, ui.FACE_SEMIBOLD, if s.unseen > 0 { orange() } else { white(0.6) }) }
+                }, { mut v, q => notes_panel(mut v, s, q) })
+            }
+            let timing = s.ends != 0 || s.left != s.whole
+            let left = countdown(s)
+            let date = "${DAYS[(s.now.weekday.to_u64() + 6) % 7]} ${s.now.day}"
+            let clock_w = wide(mut v, s.clock, 90.0)
+            let date_w = wide(mut v, date, 90.0)
+            let left_w: f32 = if timing { wide(mut v, left, 90.0) + 34.0 } else { 0.0 }
+            island(mut v, s, "home", .Home, clock_w + date_w + left_w + 38.0, ui.Size { w: 360.0, h: home_height(s) }, ink(), { mut v =>
+                if timing {
+                    ring(mut v, "ring", 18.0, 3.0, s.left.to_f32() / s.whole.to_f32(), orange())
+                    v.row("left", ui.Box { w: .Fixed(left_w - 34.0) }) { mut v => line(mut v, "t", left, 13.0, ui.FACE_SEMIBOLD, orange()) }
+                }
+                v.row("clock", ui.Box { w: .Fixed(clock_w) }) { mut v => line(mut v, "t", s.clock, 13.0, ui.FACE_SEMIBOLD, white(0.95)) }
+                v.row("date", ui.Box { w: .Fixed(date_w) }) { mut v => line(mut v, "t", date, 13.0, 0u8, white(0.55)) }
+            }, { mut v, q => home_panel(mut v, s, q) })
+        }
+    }
+    menu(mut v, s)
+    }
+}

@@ -1,0 +1,51 @@
+// What the bar's C side offers its Blood side. Everything here may be called from the UI thread.
+#pragma once
+#define WIN32_LEAN_AND_MEAN
+#define COBJMACROS
+#define INITGUID
+#include <windows.h>
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+#include <stdint.h>
+#include <stdbool.h>
+
+// Same layout as `valance.Status`.
+typedef struct BarStatus {
+    float    volume;                              // 0 to 1
+    uint32_t has_sound, muted, fixed;                // fixed: only the device itself can change its volume
+    uint32_t online, wireless, bars;              // bars: 0 to 4
+    uint32_t has_media, playing, can_prev, can_next;
+    uint32_t cover_rev;                           // 0: no cover
+    uint32_t tray_rev;
+    uint32_t accent;                              // 0xRRGGBB from the cover
+    uint32_t big_rev;                             // The large cover, only while someone asked for it
+    uint32_t apps_rev;                            // Programs playing sound, likewise
+    uint32_t can_seek;
+} BarStatus;
+
+typedef struct BarApp { uint32_t id, active; float volume; char name[64]; } BarApp;
+typedef struct BarIcon { uint32_t id, rev, w, h; } BarIcon;
+
+void bar_changed(void);                           // Wake the UI thread: something above is new.
+void bar_tray_start(void);
+void bar_front_start(void);
+uint32_t bar_tray_rev(void);
+
+// Same layout as `valance.TaskInfo`: an app with a button in the bar.
+typedef struct BarTask { uint32_t id, side, windows, pinned, active, asks; char name[96]; } BarTask;
+// Same layout as `valance.Found`: a row of what Start shows.
+typedef struct BarFound { uint32_t app, side; char name[96]; } BarFound;
+void bar_apps_start(void);
+bool bar_data_path(const wchar_t *file, wchar_t out[MAX_PATH + 40], bool make);
+void bar_write(const wchar_t *path, const void *text, size_t len);
+void bar_open(const wchar_t *what, bool link);
+void bar_name_of(const wchar_t *id, char *out, int cap);
+uint8_t *bar_icon_of(const wchar_t *id, uint32_t *side);
+
+// Same layout as `valance.NoteInfo`: a notification. minutes: how long ago it came.
+typedef struct BarNote { uint32_t id, side, minutes; char app[64], title[128], body[256]; } BarNote;
+void bar_notes_start(void);
+void bar_desk_start(void);
+uint32_t bar_bottom(void);

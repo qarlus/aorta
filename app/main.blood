@@ -1,0 +1,682 @@
+namespace valance
+
+@repr(C) @derive(Copy)
+pub struct Now { year: u16, month: u16, weekday: u16, day: u16, hour: u16, minute: u16, second: u16, ms: u16 }
+
+/// Straight from Windows, without a line of C.
+pub extern service User32 {
+    fn metric(which: i32) -> i32 = "GetSystemMetrics"
+    fn now(mut t: Now) = "GetLocalTime"
+    /// Milliseconds since the PC started.
+    fn ticks() -> u64 = "GetTickCount64"
+    fn beep(kind: u32) -> i32 = "MessageBeep"
+}
+
+/// Same layout as `BarStatus` in `win/bar_win.h`.
+@repr(C) @derive(Copy)
+pub struct Status {
+    volume: f32 = 0.0, has_sound: u32 = 0, muted: u32 = 0, fixed: u32 = 0
+    online: u32 = 0, wireless: u32 = 0, bars: u32 = 0
+    has_media: u32 = 0, playing: u32 = 0, can_prev: u32 = 0, can_next: u32 = 0
+    cover_rev: u32 = 0
+    tray_rev: u32 = 0
+    accent: u32 = 0
+    big_rev: u32 = 0
+    apps_rev: u32 = 0
+    can_seek: u32 = 0
+}
+@repr(C) @derive(Copy)
+pub struct Icon { id: u32 = 0, rev: u32 = 0, w: u32 = 0, h: u32 = 0 }
+
+@repr(C) @derive(Copy)
+pub struct App { id: u32 = 0, active: u32 = 0, volume: f32 = 0.0, name: [u8; 64] = [0u8; 64] }
+
+/// Same layout as `BarTask` in `win/bar_win.h`.
+@repr(C) @derive(Copy)
+pub struct TaskInfo { id: u32 = 0, side: u32 = 0, windows: u32 = 0, pinned: u32 = 0, active: u32 = 0, asks: u32 = 0, name: [u8; 96] = [0u8; 96] }
+/// Same layout as `BarFound`.
+@repr(C) @derive(Copy)
+pub struct Found { app: u32 = 0, side: u32 = 0, name: [u8; 96] = [0u8; 96] }
+
+/// Pinned and open apps, and the installed ones: `win/apps_win.c`.
+pub extern service Apps {
+    fn rev() -> u32 = "bar_task_rev"
+    fn at(i: u64, mut out: TaskInfo) -> u32 = "bar_task_at"
+    fn pixels(id: u32, mut out: [u8]) -> u64 = "bar_task_pixels"
+    fn title(id: u32, i: u64, mut out: [u8]) -> u64 = "bar_task_title"
+    fn act(id: u32, what: u32, i: u64) = "bar_task_do"
+    fn open(on: u32) = "bar_find_open"
+    fn find(text: [u8], first: u32) -> u32 = "bar_find"
+    fn found_rev() -> u32 = "bar_found_rev"
+    fn found_at(i: u64, mut out: Found, mut px: [u8]) -> u32 = "bar_found_at"
+    fn start(app: u32) = "bar_found_start"
+    fn web(text: [u8]) = "bar_web"
+}
+
+/// Same layout as `BarNote`.
+@repr(C) @derive(Copy)
+pub struct NoteInfo { id: u32 = 0, side: u32 = 0, minutes: u32 = 0, app: [u8; 64] = [0u8; 64], title: [u8; 128] = [0u8; 128], body: [u8; 256] = [0u8; 256] }
+
+/// Notifications, `win/notes_win.c`, and the bar's place on the desktop, `win/desk_win.c`.
+pub extern service Desk {
+    fn note_rev() -> u32 = "bar_note_rev"
+    fn note_at(i: u64, mut out: NoteInfo) -> u32 = "bar_note_at"
+    fn note_pixels(id: u32, mut out: [u8]) -> u64 = "bar_note_pixels"
+    /// 0 opens it, 1 removes it, 2 removes all.
+    fn note(id: u32, what: u32) = "bar_note_do"
+    /// Not 0: this copy only had an errand, or there is a bar already.
+    fn helper() -> u32 = "bar_helper"
+    fn replacing() -> u32 = "bar_replacing"
+    fn replace(on: u32) = "bar_replace"
+    fn leave() = "bar_leave"
+    fn starts() -> u32 = "bar_starts"
+    fn set_starts(on: u32) = "bar_set_starts"
+}
+
+/// Sound, network, media and tray icons: `win/status_win.c` and `win/tray_win.c`. Two threads there sleep
+/// until Windows has news, then wake the window.
+pub extern service Sys {
+    fn start() = "bar_start"
+    fn rev() -> u32 = "bar_rev"
+    fn read(mut s: Status) = "bar_read"
+    fn text(which: u32, mut out: [u8]) -> u64 = "bar_text"
+    fn cover(mut out: [u8]) -> u32 = "bar_cover"
+    fn set_volume(v: f32) = "bar_set_volume"
+    fn set_mute(on: u32) = "bar_set_mute"
+    fn media(button: u32) = "bar_media"
+    fn networks() = "bar_networks"
+    fn time(@ptr mut out: [f32]) = "bar_time"
+    fn seek(seconds: f32) = "bar_seek"
+    fn want_big(on: u32) = "bar_want_big"
+    fn big(mut out: [u8]) -> u32 = "bar_big"
+    fn want_apps(on: u32) = "bar_want_apps"
+    fn app_at(i: u64, mut out: App) -> u32 = "bar_app_at"
+    fn app_volume(id: u32, v: f32) = "bar_app_volume"
+    fn front_rev() -> u32 = "bar_front_rev"
+    fn left() -> u32 = "bar_left"
+    fn host(host: u64) = "bar_host"
+    fn make_way() = "bar_make_way"
+    fn frame(host: u64, w: f32, h: f32, bottom: u32) = "bar_frame"
+    fn keyboard(on: u32) = "bar_keyboard"
+    fn shares(@ptr mut out: [f32]) = "bar_shares"
+    fn dark() -> u32 = "bar_dark"
+    /// Started with `--bottom`: sit at the bottom of the screen.
+    fn bottom() -> u32 = "bar_bottom"
+    /// Opens one of the pages in `win/panel_win.c`, or acts.
+    fn act(what: u32) = "bar_do"
+    fn load(mut out: [u8]) -> u64 = "bar_load"
+    fn save(text: [u8]) = "bar_save"
+    fn tray_at(i: u64, mut icon: Icon) -> u32 = "bar_tray_at"
+    fn tray_pixels(id: u32, mut out: [u8]) -> u64 = "bar_tray_pixels"
+    fn tray_tip(id: u32, mut out: [u8]) -> u64 = "bar_tray_tip"
+    fn tray_click(id: u32, button: u32, again: u32, x: f32, y: f32, w: f32, h: f32) = "bar_tray_click"
+}
+
+@derive(Copy, Eq) pub enum Win { Bar }
+/// The island that is open as a panel, if any.
+@derive(Copy, Eq) pub enum Panel { None, Start, Menu, Controls, Music, Home, Notes, Tray }
+pub enum Msg {
+    Tick, Song, Mute, Close, Shrink
+    Show { panel: Panel }
+    Act { what: u32 }
+    Volume { to: f32 }
+    AppVolume { id: u32, to: f32 }
+    Seek { to: f32, done: bool }
+    Media { button: u32 }
+    Tray { id: u32, button: u32, again: u32, x: f32, y: f32, w: f32, h: f32 }
+    /// A button for `Apps.act`, on window `ix` of app `id`.
+    Task { id: u32, what: u32, ix: u64 }
+    /// The menu of an app, or of Start itself for 0, below `x`.
+    Menu { id: u32, x: f32 }
+    Find { text: str }
+    FindMove { by: i64 }
+    FindRun { row: u64 }
+    /// Asks once more before it does it.
+    Power { what: u32 }
+    Month
+    MonthMove { by: i64 }
+    /// For `Desk.note`.
+    Note { id: u32, what: u32 }
+    NotesMove { by: i64 }
+    Replace, Starts
+    Quit
+    TimerRun, TimerReset
+    TimerAdd { minutes: i64 }
+    Draft { text: str }
+    TodoAdd
+    TodoDone { ix: u64 }
+    TodoDrop { ix: u64 }
+}
+pub struct Shown { icon: Icon, image: ui.ImageId, tip: str }
+pub struct Task { info: TaskInfo, image: ui.ImageId, name: str }
+pub struct Row { app: u32, image: ui.ImageId, side: u32, name: str }
+pub struct Note { info: NoteInfo, image: ui.ImageId, app: str, title: str, body: str }
+pub struct Player { id: u32, active: bool, volume: f32, name: str }
+pub struct Todo { text: str, done: bool }
+pub struct State {
+    clock: str = ""
+    now: Now = Now { year: 2026, month: 1, weekday: 0, day: 1, hour: 0, minute: 0, second: 0, ms: 0 }
+    bottom: bool = false
+    open: Panel = .None
+    /// What the window was last told about: see `follow`.
+    was_open: Panel = .None
+    /// The window has room for a panel. It keeps it until a closing one has finished.
+    tall: bool = false
+    was_tall: bool = false
+    rev: u32 = 0
+    front_rev: u32 = 0
+    sys: Status = Status {}
+    network: str = ""
+    title: str = ""
+    artist: str = ""
+    cover: ui.ImageId = ui.ImageId.none()
+    big: ui.ImageId = ui.ImageId.none()
+    tray: Vec<Shown> = []
+    players: Vec<Player> = []
+    /// Seconds into the song, and its length.
+    song: [f32; 2] = [0.0, 0.0]
+    /// Where the pointer holds the song, or below zero.
+    held: f32 = -1.0
+    /// Memory used and there, the drive used and there, in GB.
+    shares: [f32; 4] = [0.0, 1.0, 0.0, 1.0]
+    dark: bool = true
+    /// Focus timer, in milliseconds. `ends` is a tick count, or 0 while it stands still.
+    whole: u64 = 1500000
+    left: u64 = 1500000
+    ends: u64 = 0
+    todo: Vec<Todo> = []
+    draft: str = ""
+    /// How wide the window is, in points.
+    wide: f32 = 1720.0
+    tasks: Vec<Task> = []
+    tasks_rev: u32 = 0
+    /// Whose menu is open, where, and the titles of its windows.
+    menu_id: u32 = 0
+    menu_x: f32 = 0.0
+    menu: Vec<str> = []
+    /// Start: what is typed, the rows on screen, the first of them, the chosen one and how many there are in all.
+    query: str = ""
+    found: Vec<Row> = []
+    found_rev: u32 = 0
+    first: u64 = 0
+    chosen: u64 = 0
+    total: u64 = 0
+    /// Something else was looked for since `found` was filled.
+    stale: bool = false
+    notes: Vec<Note> = []
+    notes_rev: u32 = 0
+    /// How many came since the panel was last open, and the first one it shows.
+    unseen: u64 = 0
+    note_first: u64 = 0
+    /// `Desk.replacing` and `Desk.starts`, for the menu of Start.
+    replacing: u32 = 0
+    starts: bool = false
+    /// The power button that was pressed once.
+    armed: u32 = 0
+    month_open: bool = false
+    /// Months from now that the calendar shows.
+    month: i64 = 0
+}
+
+const STEP: f32 = 0.02
+const WIDE: f32 = 2200.0
+/// Rows that fit in Start.
+const ROWS: u64 = 8
+/// Notifications shown at once.
+const NOTES: u64 = 7
+const SHORT: f32 = 60.0
+const TALL: f32 = 780.0
+/// `Sys.act`: turns Windows light or dark.
+const DARK: u32 = 100
+
+fn two(n: u64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
+
+fn look(mut s: State) needs { User32 } {
+    User32.now(mut s.now)
+    s.clock = "${s.now.hour}:${two(s.now.minute.to_u64())}"
+    if s.ends != 0 {
+        let t = User32.ticks()
+        s.left = if s.ends > t { s.ends - t } else { 0 }
+        if s.left == 0 {
+            s.ends = 0
+            s.left = s.whole
+            let _ = User32.beep(0x40u32)
+        }
+    }
+}
+
+fn name_of(name: [u8]) -> str {
+    let n: u64 = 0
+    while n < name.len() && name[n] != 0u8 { n += 1 }
+    std.text.from_utf8_lossy(name[0..n])
+}
+
+fn sync_tasks(mut s: State, mut sh: ui.Window) needs { Apps, ui.WindowHost } {
+    let px: Vec<u8> = Vec.filled(64 * 64 * 4, 0u8)
+    let next: Vec<Task> = []
+    let t = TaskInfo {}
+    let i: u64 = 0
+    while Apps.at(i, mut t) != 0u32 {
+        i += 1
+        let image = ui.ImageId.none()
+        for o in s.tasks { if o.info.id == t.id { image = o.image } }
+        if image.is_none() {
+            let n = Apps.pixels(t.id, mut px)
+            if n > 0 { image = sh.replace_image(image, px[0..n], t.side.to_u64(), t.side.to_u64()) }
+        }
+        next.push(Task { info: t, image, name: name_of(t.name) })
+    }
+    for o in s.tasks {
+        let kept = false
+        for n in next { if n.info.id == o.info.id { kept = true } }
+        if !kept { sh.release_image(o.image) }
+    }
+    s.tasks = move next
+    if s.open == .Menu { read_menu(mut s) }
+}
+
+fn sync_notes(mut s: State, mut sh: ui.Window) needs { Desk, ui.WindowHost } {
+    let next: Vec<Note> = []
+    let info = NoteInfo {}
+    let first = s.notes_rev == 0u32
+    while Desk.note_at(next.len(), mut info) != 0u32 {
+        let image = ui.ImageId.none()
+        let known = false
+        for o in s.notes { if o.info.id == info.id { image = o.image; known = true } }
+        if !known {
+            if !first { s.unseen += 1 }
+            let px: Vec<u8> = Vec.filled(64 * 64 * 4, 0u8)
+            let n = Desk.note_pixels(info.id, mut px)
+            if n > 0 { image = sh.replace_image(image, px[0..n], info.side.to_u64(), info.side.to_u64()) }
+        }
+        next.push(Note { info, image, app: name_of(info.app), title: name_of(info.title), body: name_of(info.body) })
+    }
+    for o in s.notes {
+        let kept = false
+        for n in next { if n.info.id == o.info.id { kept = true } }
+        if !kept { sh.release_image(o.image) }
+    }
+    s.notes = move next
+    s.unseen = if s.open == .Notes { 0 } else { std.num.min<u64>(s.unseen, s.notes.len()) }
+    if s.note_first >= s.notes.len() { s.note_first = 0 }
+}
+
+/// The titles of the windows of the app whose menu is open.
+fn read_menu(mut s: State) needs { Apps } {
+    s.menu.clear()
+    if s.menu_id == 0u32 { return }
+    let here = false
+    for t in s.tasks {
+        if t.info.id == s.menu_id {
+            here = true
+            let buf: [u8; 512] = [0u8; 512]
+            for i in 0..std.num.min<u64>(t.info.windows.to_u64(), 10) {
+                let n = Apps.title(s.menu_id, i, mut buf)
+                s.menu.push(std.text.from_utf8_lossy(buf[0..n]))
+            }
+        }
+    }
+    if !here { s.open = .None }
+}
+
+fn look_up(mut s: State) needs { Apps } {
+    s.total = Apps.find(std.bytes.of_str(s.query), s.first.to_u32()).to_u64()
+    s.stale = true
+}
+/// The rows of Start, with the pictures that are ready.
+fn sync_found(mut s: State, mut sh: ui.Window) needs { Apps, ui.WindowHost } {
+    s.stale = false
+    let px: Vec<u8> = Vec.filled(64 * 64 * 4, 0u8)
+    let f = Found {}
+    let n: u64 = 0
+    while n < ROWS && Apps.found_at(n, mut f, mut px) != 0u32 {
+        if n == s.found.len() { s.found.push(Row { app: 0u32, image: ui.ImageId.none(), side: 0u32, name: "" }) }
+        if s.found[n].app != f.app {
+            s.found[n].app = f.app
+            s.found[n].side = 0u32
+            s.found[n].name = name_of(f.name)
+        }
+        if s.found[n].side != f.side {
+            let side = f.side.to_u64()
+            s.found[n].image = sh.replace_image(s.found[n].image, px[0..side * side * 4], side, side)
+            s.found[n].side = f.side
+        }
+        n += 1
+    }
+    while s.found.len() > n {
+        let last = s.found.len() - 1
+        sh.release_image(s.found[last].image)
+        let _ = try s.found.pop()
+    }
+}
+
+fn words(which: u32) -> str needs { Sys } {
+    let buf: [u8; 256] = [0u8; 256]
+    let n = Sys.text(which, mut buf)
+    std.text.from_utf8_lossy(buf[0..n])
+}
+
+/// Copies what changed since the last look, pictures included.
+fn sync(mut s: State, mut sh: ui.Window) needs { Sys, ui.WindowHost } {
+    let was = s.sys
+    Sys.read(mut s.sys)
+    s.network = words(0u32)
+    s.title = words(1u32)
+    s.artist = words(2u32)
+    if s.sys.cover_rev == 0u32 {
+        sh.release_image(s.cover)
+        s.cover = ui.ImageId.none()
+    } else if s.sys.cover_rev != was.cover_rev {
+        let px: Vec<u8> = Vec.filled(56 * 56 * 4, 0u8)
+        let side = Sys.cover(mut px).to_u64()
+        if side > 0 { s.cover = sh.replace_image(s.cover, px[0..side * side * 4], side, side) }
+    }
+    if s.sys.big_rev != was.big_rev && s.sys.big_rev != 0u32 && s.open == .Music {
+        let px: Vec<u8> = Vec.filled(340 * 340 * 4, 0u8)
+        let side = Sys.big(mut px).to_u64()
+        if side > 0 { s.big = sh.replace_image(s.big, px[0..side * side * 4], side, side) }
+    }
+    if s.sys.big_rev == 0u32 || s.open != .Music {
+        sh.release_image(s.big)
+        s.big = ui.ImageId.none()
+    }
+    if s.sys.apps_rev != was.apps_rev { sync_players(mut s) }
+    if s.sys.tray_rev != was.tray_rev { sync_tray(mut s, mut sh) }
+    if s.held < 0.0 { Sys.time(mut s.song) }
+    s.dark = Sys.dark() != 0u32
+}
+
+fn sync_players(mut s: State) needs { Sys } {
+    s.players.clear()
+    let a = App {}
+    let i: u64 = 0
+    while Sys.app_at(i, mut a) != 0u32 {
+        i += 1
+        let n: u64 = 0
+        while n < 64 && a.name[n] != 0u8 { n += 1 }
+        s.players.push(Player { id: a.id, active: a.active != 0u32, volume: a.volume, name: std.text.from_utf8_lossy(a.name[0..n]) })
+    }
+}
+
+fn load(mut s: State) needs { Sys } {
+    let buf: Vec<u8> = Vec.filled(65536, 0u8)
+    let n = Sys.load(mut buf)
+    for l in std.text.from_utf8_lossy(buf[0..n]).lines() {
+        let l = l.trim()
+        let text = if l.starts_with("[x]") || l.starts_with("[ ]") { l[3..l.len()].trim() } else { l }
+        if text.len() > 0 { s.todo.push(Todo { text: text.clone(), done: l.starts_with("[x]") }) }
+    }
+}
+fn save(s: State) needs { Sys } {
+    let out = ""
+    for t in s.todo { out.push("${if t.done { "[x]" } else { "[ ]" }} ${t.text}\r\n") }
+    Sys.save(std.bytes.of_str(out))
+}
+
+fn sync_tray(mut s: State, mut sh: ui.Window) needs { Sys, ui.WindowHost } {
+    let px: Vec<u8> = Vec.filled(64 * 64 * 4, 0u8)
+    let tip: [u8; 512] = [0u8; 512]
+    let next: Vec<Shown> = []
+    let icon = Icon {}
+    let i: u64 = 0
+    while Sys.tray_at(i, mut icon) != 0u32 {
+        i += 1
+        let image = ui.ImageId.none()
+        let have = false
+        for o in s.tray { if o.icon.id == icon.id { image = o.image; have = o.icon.rev == icon.rev } }
+        if !have {
+            let n = Sys.tray_pixels(icon.id, mut px)
+            if n > 0 && n == (icon.w * icon.h * 4u32).to_u64() { image = sh.replace_image(image, px[0..n], icon.w.to_u64(), icon.h.to_u64()) }
+        }
+        let len = Sys.tray_tip(icon.id, mut tip)
+        next.push(Shown { icon, image, tip: std.text.from_utf8_lossy(tip[0..len]) })
+    }
+    for o in s.tray {
+        let kept = false
+        for n in next { if n.icon.id == o.icon.id { kept = true } }
+        if !kept { sh.release_image(o.image) }
+    }
+    s.tray = move next
+}
+
+fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps, Desk } {
+    match m {
+        .Tick => {
+            look(mut s)
+            Sys.make_way()
+            if s.open == .Home { Sys.shares(mut s.shares) }
+        }
+        .Song => if s.held < 0.0 { Sys.time(mut s.song) }
+        .Show { panel } => {
+            s.open = if s.open == panel { .None } else { panel }
+            s.armed = 0u32
+            s.month = 0
+            if s.open == .Notes { s.unseen = 0; s.note_first = 0 }
+            if s.open == .Start {
+                s.query = ""
+                s.total = 0
+                s.first = 0
+                s.chosen = 0
+                c.focus(search_id())
+            }
+        }
+        .Close => { s.open = .None }
+        .Shrink => { s.tall = false }
+        .Act { what } => {
+            Sys.act(what)
+            // Whatever opens now belongs in front.
+            if what != DARK { s.open = .None }
+        }
+        .Mute => {
+            s.sys.muted = if s.sys.muted == 0u32 { 1u32 } else { 0u32 }
+            Sys.set_mute(s.sys.muted)
+        }
+        .Volume { to } => {
+            s.sys.volume = ui.clamp01(to)
+            Sys.set_volume(s.sys.volume)
+            if s.sys.muted != 0u32 && s.sys.volume > 0.0 {
+                s.sys.muted = 0u32
+                Sys.set_mute(0u32)
+            }
+        }
+        .AppVolume { id, to } => {
+            for i in 0..s.players.len() { if s.players[i].id == id { s.players[i].volume = ui.clamp01(to) } }
+            Sys.app_volume(id, to)
+        }
+        .Seek { to, done } => {
+            s.held = if done { -1.0 } else { ui.clamp01(to) * s.song[1] }
+            s.song[0] = ui.clamp01(to) * s.song[1]
+            if done { Sys.seek(s.song[0]) }
+        }
+        .Media { button } => Sys.media(button)
+        .Tray { id, button, again, x, y, w, h } => Sys.tray_click(id, button, again, x, y, w, h)
+        .Task { id, what, ix } => {
+            if what != 5u32 && s.open != .None { s.open = .None }
+            Apps.act(id, what, ix)
+        }
+        .Menu { id, x } => {
+            s.open = if s.open == .Menu && s.menu_id == id { .None } else { .Menu }
+            s.menu_id = id
+            s.menu_x = x
+            s.replacing = Desk.replacing()
+            s.starts = Desk.starts() != 0u32
+            read_menu(mut s)
+        }
+        .Find { text } => {
+            s.query = move text
+            s.first = 0
+            s.chosen = 0
+            look_up(mut s)
+        }
+        .FindMove { by } => {
+            // The row after the last app is the web.
+            let most = s.total.to_i64() - 1 + (if s.query.len() > 0 { 1i64 } else { 0i64 })
+            let to = std.num.clamp<i64>((s.first + s.chosen).to_i64() + by, 0, std.num.max<i64>(most, 0)).to_u64()
+            if to < s.first { s.first = to } else if to >= s.first + ROWS && to < s.total { s.first = to + 1 - ROWS }
+            s.chosen = to - s.first
+            look_up(mut s)
+        }
+        .FindRun { row } => {
+            if row < s.found.len() { Apps.start(s.found[row].app) } else if s.query.len() > 0 { Apps.web(std.bytes.of_str(s.query)) }
+            s.open = .None
+        }
+        .Power { what } => {
+            // Locking and sleeping lose nothing; the others ask again.
+            if what > 102u32 && s.armed != what { s.armed = what } else {
+                Sys.act(what)
+                s.open = .None
+            }
+        }
+        .Month => {
+            s.month_open = !s.month_open
+            s.month = 0
+        }
+        .MonthMove { by } => { s.month += by }
+        .Note { id, what } => {
+            Desk.note(id, what)
+            if what == 0u32 { s.open = .None }
+        }
+        .NotesMove { by } => {
+            let most = std.num.max<i64>(s.notes.len().to_i64() - NOTES.to_i64(), 0)
+            s.note_first = std.num.clamp<i64>(s.note_first.to_i64() + by, 0, most).to_u64()
+        }
+        .Replace => {
+            if s.replacing != 2u32 { Desk.replace(if s.replacing == 0u32 { 1u32 } else { 0u32 }) }
+            s.open = .None
+        }
+        .Starts => {
+            s.starts = !s.starts
+            Desk.set_starts(if s.starts { 1u32 } else { 0u32 })
+        }
+        .Quit => {
+            Desk.leave()
+            c.quit()
+        }
+        .TimerRun => {
+            if s.ends == 0 { s.ends = User32.ticks() + s.left } else {
+                look(mut s)
+                s.ends = 0
+            }
+        }
+        .TimerReset => {
+            s.ends = 0
+            s.left = s.whole
+        }
+        .TimerAdd { minutes } => {
+            let next = s.whole.to_i64() + minutes * 60000
+            if next >= 60000 && next <= 10800000 && s.ends == 0 {
+                s.whole = next.to_u64()
+                s.left = s.whole
+            }
+        }
+        .Draft { text } => { s.draft = move text }
+        .TodoAdd => {
+            let text = s.draft.trim().clone()
+            if text.len() > 0 {
+                s.todo.push(Todo { text: move text, done: false })
+                save(s)
+            }
+            s.draft = ""
+        }
+        .TodoDone { ix } => if ix < s.todo.len() {
+            s.todo[ix].done = !s.todo[ix].done
+            save(s)
+        }
+        .TodoDrop { ix } => if ix < s.todo.len() {
+            let _ = try s.todo.remove(ix)
+            save(s)
+        }
+    }
+}
+
+/// Tells the window and the C side what the open panel needs. Runs between turns.
+fn follow(mut s: State, host: u64) needs { Sys, Apps } {
+    if Sys.left() != 0u32 { s.open = .None }
+    if s.open != s.was_open {
+        if s.open != .None { s.tall = true }
+        if (s.open == .Music) != (s.was_open == .Music) { Sys.want_big(if s.open == .Music { 1u32 } else { 0u32 }) }
+        if (s.open == .Start) != (s.was_open == .Start) { Apps.open(if s.open == .Start { 1u32 } else { 0u32 }) }
+        if (s.open == .Controls) != (s.was_open == .Controls) { Sys.want_apps(if s.open == .Controls { 1u32 } else { 0u32 }) }
+        if s.open == .Home { Sys.shares(mut s.shares) }
+    }
+    if s.tall != s.was_tall { Sys.frame(host, s.wide, if s.tall { TALL } else { SHORT }, if s.bottom { 1u32 } else { 0u32 }) }
+    if (s.open == .None) != (s.was_open == .None) { Sys.keyboard(if s.open == .None { 0u32 } else { 1u32 }) }
+    s.was_open = s.open
+    s.was_tall = s.tall
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, User32, Sys, Apps, Desk } {
+        if Desk.helper() != 0u32 { return 0u8 }
+        let r = ui.app.Runner.open<Win, Msg>()
+        defer r.close()
+        let s = State {}
+        s.bottom = Sys.bottom() != 0u32
+        look(mut s)
+        s.wide = std.num.min<f32>(User32.metric(0i32).to_f32(), WIDE)
+        let x = (User32.metric(0i32).to_f32() - s.wide) / 2.0
+        let y = if s.bottom { User32.metric(1i32).to_f32() - SHORT } else { 0.0 }
+        // The first turn only puts the window up; what takes longer starts once it is on screen.
+        r.wake_now()
+        let started = false
+        while r.next(
+            mut s,
+            { s, mut sh =>
+                sh.window_with(.Bar, "Valance", ui.app.WindowSpec { kind: .OverlayHud { size: ui.app.Size { w: s.wide, h: SHORT }, origin: .Some(ui.app.Point { x, y }) }, capacity: 128u64 })
+                sh.every("tick", std.time.millis(1000), .Tick)
+                if s.sys.playing != 0u32 && s.open == .Music { sh.every("song", std.time.millis(250), .Song) }
+                if s.tall && s.open == .None { sh.every("shrink", std.time.millis(700), .Shrink) }
+            },
+            draw,
+            { mut s, move m, mut c => on(mut s, move m, mut c) },
+        ) {
+            if !started {
+                started = true
+                load(mut s)
+            }
+            Sys.start()
+            Sys.host(r.window_handle(.Bar))
+            let before = s.open
+            follow(mut s, r.window_handle(.Bar))
+            let front = Sys.front_rev()
+            if front != s.front_rev {
+                s.front_rev = front
+                Sys.make_way()
+                look(mut s)
+                r.invalidate(.Bar)
+            }
+            if s.open != before { r.invalidate(.Bar) }
+            let rev = Sys.rev()
+            if rev != s.rev {
+                s.rev = rev
+                r.with_window(.Bar, |mut sh| {
+                    sync(mut s, mut sh)
+                    let tasks = Apps.rev()
+                    if tasks != s.tasks_rev {
+                        s.tasks_rev = tasks
+                        sync_tasks(mut s, mut sh)
+                    }
+                    let notes = Desk.note_rev()
+                    if notes != s.notes_rev {
+                        sync_notes(mut s, mut sh)
+                        s.notes_rev = notes
+                    }
+                    let found = Apps.found_rev()
+                    if found != s.found_rev {
+                        s.found_rev = found
+                        if s.total == 0 && s.open == .Start { look_up(mut s) }
+                        sync_found(mut s, mut sh)
+                    }
+                })
+                r.invalidate(.Bar)
+            }
+            if s.stale {
+                r.with_window(.Bar, |mut sh| sync_found(mut s, mut sh))
+                r.invalidate(.Bar)
+            }
+            // Start has closed and the window is small again: its pictures go too.
+            if !s.tall && s.found.len() > 0 { r.with_window(.Bar, |mut sh| sync_found(mut s, mut sh)) }
+        }
+        0u8
+    }
+}
