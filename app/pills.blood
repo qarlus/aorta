@@ -30,20 +30,22 @@ fn rest_of(mut v: ui.View<Msg>, s: State, k: u64) -> f32 {
     if k == B_CLOCK {
         let (clock, date) = clock_widths(mut v, s)
         let n = signs(s)
-        return clock + date + z(s, 38.0) + (if n > 0 { n.to_f32() * (z(s, 26.0) + 1.0) - z(s, 5.0) } else { 0.0 })
+        let words = clock + date + z(s, 8.0)
+        return if n > 0 { n.to_f32() * (even(s, 26.0) + 1.0) - 1.0 + z(s, 8.0) + words + z(s, 5.0) + 2.0 * z(s, 9.0) } else { words + 2.0 * z(s, 15.0) }
     }
     if k == B_HOME {
         let (left, words) = home_widths(mut v, s)
         let more = bell_width(s)
-        return left + words + z(s, 45.0) + (if more > 0.0 { more - 2.0 } else { 0.0 })
+        let first = if left > 0.0 { even(s, 18.0) + z(s, 8.0) + left } else { even(s, 8.0) }
+        return first + z(s, 8.0) + words + (if more > 0.0 { z(s, 4.0) + z(s, 8.0) + more + 2.0 * z(s, 10.0) } else { 2.0 * z(s, 15.0) })
     }
     if k == B_MUSIC {
         let (title, artist, art) = song_widths(mut v, s)
-        return title + artist + art + z(s, 60.0)
+        return art + title + artist + z(s, 8.0) + even(s, 26.0) + 2.0 * z(s, if art > 0.0 { 10.0 } else { 14.0 })
     }
     if k == B_TRAY {
         let few = few_icons(s)
-        return if few > 0 { few.to_f32() * (z(s, 24.0) + z(s, 4.0)) + z(s, 44.0) } else { pill_high(s) }
+        return if few > 0 { few.to_f32() * (even(s, 24.0) + z(s, 4.0)) - z(s, 4.0) + z(s, 8.0) + even(s, 26.0) + 2.0 * z(s, 9.0) } else { pill_high(s) }
     }
     pill_high(s)
 }
@@ -112,7 +114,8 @@ fn pills(mut v: ui.View<Msg>, s: State) {
     // being moved, the row as a whole is in the middle.
     if !has(s, P_CENTER) || mid == 0 || mid + 1 >= n || s.pull == B_HOME { mid = PILLS }
     let at = if mid < PILLS { s.wide / 2.0 - to[mid] / 2.0 - before } else { (s.wide - total) / 2.0 }
-    at = std.num.max<f32>(std.num.min<f32>(at, s.wide - total - GAP), GAP)
+    // On a whole point: between two of them everything in the bar would blur.
+    at = std.f32.round(std.num.max<f32>(std.num.min<f32>(at, s.wide - total - GAP), GAP))
     for i in 0..n {
         goal[i] = at
         x[i] = points(mut v, "${PILL_KEYS[ids[i]]}.x", at)
@@ -122,7 +125,8 @@ fn pills(mut v: ui.View<Msg>, s: State) {
     for j in 0..n {
         let more = shapes[j].w - shapes[j].rest
         if more == 0.0 { continue }
-        let left: f32 = if mid == PILLS || j == mid { 0.5 } else if j < mid { 1.0 } else { 0.0 }
+        let room = shapes[j].full - shapes[j].rest
+        let left: f32 = if mid == PILLS || j == mid { if room == 0.0 { 0.5 } else { std.f32.round(room / 2.0) / room } } else if j < mid { 1.0 } else { 0.0 }
         for i in 0..n { x[i] += if i <= j { -more * left } else { more * (1.0 - left) } }
     }
     for j in 0..n {
@@ -160,33 +164,35 @@ fn pill(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape) {
     } else if p.pill == B_APPS { tasks(mut v, s, sh.w) } else if p.pill == B_MUSIC {
         let (title, artist, _art) = song_widths(mut v, s)
         island(mut v, s, p, sh, if s.open == .Music { tint(s.sys.accent, 0.3) } else { base(s) }, { mut v =>
-            if !s.cover.is_none() { v.image_styled("cover", ui.Size { w: z(s, 26.0), h: z(s, 26.0) }, s.cover, v.style(ui.Style { radius: 8.0 })) }
+            if !s.cover.is_none() { v.image_styled("cover", ui.Size { w: even(s, 26.0), h: even(s, 26.0) }, s.cover, v.style(ui.Style { radius: 8.0 })) }
             v.row("title", ui.Box { w: .Fixed(title) }) { mut v => line(mut v, "t", s.title, type_pt(s), ui.FACE_SEMIBOLD, white(0.95)) }
             if s.artist.len() > 0 { v.row("artist", ui.Box { w: .Fixed(artist - z(s, 8.0)) }) { mut v => line(mut v, "t", s.artist, type_pt(s), 0u8, white(0.55)) } }
-            glyph(mut v, "play", if s.sys.playing != 0u32 { "pause.fill" } else { "play.fill" }, "Play or pause", z(s, 26.0), z(s, 13.0), 1.0, .Media { button: 1u32 })
+            glyph(mut v, "play", if s.sys.playing != 0u32 { "pause.fill" } else { "play.fill" }, "Play or pause", even(s, 26.0), even(s, 13.0), 1.0, .Media { button: 1u32 })
         }, { mut v, q => music_panel(mut v, s, q) })
     } else if p.pill == B_TRAY { tray(mut v, s, p, sh) } else if p.pill == B_CLOCK {
         island(mut v, s, p, sh, base(s), { mut v =>
             if signs(s) > 0 {
                 v.row("signs", ui.Box { w: .Hug, h: .Fixed(pill_high(s)), gap: 1.0, align: .Center }) { mut v =>
                     if tail_sign(s) { door(mut v, s, p, "tail", "Tailscale", .Open { to: .Tail }) { mut v => dots(mut v, s) } }
-                    if far_sign(s) { door(mut v, s, p, "far", "Servers", .Open { to: .Far }) { mut v => rack(mut v, z(s, 16.0), white(if s.info.there > 0u32 { 0.95 } else { 0.5 })) } }
-                    door(mut v, s, p, "net", "Network", .Open { to: .Wifi }) { mut v => sign(mut v, "i", net_icon(s), z(s, 15.0), white(0.95)) }
-                    if s.sys.has_sound != 0u32 { door(mut v, s, p, "vol", "Sound", .Open { to: .Sound }) { mut v => sign(mut v, "i", speaker(s.sys), z(s, 15.0), white(0.95)) } }
-                    door(mut v, s, p, "more", "All controls", .Show { panel: .Controls }) { mut v => sign(mut v, "i", if s.bottom { "chevron.up" } else { "chevron.down" }, z(s, 10.0), white(0.8)) }
+                    if far_sign(s) { door(mut v, s, p, "far", "Servers", .Open { to: .Far }) { mut v => rack(mut v, even(s, 16.0), white(if s.info.there > 0u32 { 0.95 } else { 0.5 })) } }
+                    door(mut v, s, p, "net", "Network", .Open { to: .Wifi }) { mut v => sign(mut v, "i", net_icon(s), even(s, 16.0), white(0.95)) }
+                    if s.sys.has_sound != 0u32 { door(mut v, s, p, "vol", "Sound", .Open { to: .Sound }) { mut v => sign(mut v, "i", speaker(s.sys), even(s, 16.0), white(0.95)) } }
+                    door(mut v, s, p, "more", "All controls", .Show { panel: .Controls }) { mut v => sign(mut v, "i", if s.bottom { "chevron.up" } else { "chevron.down" }, even(s, 10.0), white(0.8)) }
                 }
             }
             when(mut v, s)
-            // Makes room at the end: the signs have some around them already.
-            if signs(s) > 0 { v.spacer("end", .Fixed(0.0), .Fixed(1.0)) }
         }, { mut v, q => if s.clock_is == .Controls { controls_panel(mut v, s, q) } else { days_panel(mut v, s, q) } })
     } else {
         let (left, words) = home_widths(mut v, s)
         island(mut v, s, p, sh, base(s), { mut v =>
+            // The bell has room of its own around it; this is as much on the other side.
+            let lead = ui.Insets { left: if has_bell(s) { z(s, 4.0) } else { 0.0 }, right: 0.0, top: 0.0, bottom: 0.0 }
+            v.row("first", ui.Box { w: .Hug, gap: z(s, 8.0), align: .Center, pad: lead }) { mut v =>
             if left > 0.0 {
-                ring(mut v, "ring", z(s, 18.0), 3.0, s.left.to_f32() / s.whole.to_f32(), orange())
-                v.row("left", ui.Box { w: .Fixed(left - z(s, 34.0)) }) { mut v => line(mut v, "t", countdown(s), type_pt(s), ui.FACE_SEMIBOLD, orange()) }
-            } else { v.rect("dot", ui.Box { w: .Fixed(z(s, 7.0)), h: .Fixed(z(s, 7.0)), style: v.style(ui.Style { corners: .Circle, bg: .Some(accent(s)) }) }) }
+                ring(mut v, "ring", even(s, 18.0), 3.0, s.left.to_f32() / s.whole.to_f32(), orange())
+                v.row("left", ui.Box { w: .Fixed(left) }) { mut v => line(mut v, "t", countdown(s), type_pt(s), ui.FACE_SEMIBOLD, orange()) }
+            } else { v.rect("dot", ui.Box { w: .Fixed(even(s, 8.0)), h: .Fixed(even(s, 8.0)), style: v.style(ui.Style { corners: .Circle, bg: .Some(accent(s)) }) }) }
+            }
             v.row("hello", ui.Box { w: .Fixed(words) }) { mut v => line(mut v, "t", hello(s), type_pt(s), ui.FACE_SEMIBOLD, white(0.95)) }
             if has_bell(s) { bell(mut v, s, p) }
         }, { mut v, q => home_panel(mut v, s, q) })
@@ -197,7 +203,9 @@ fn pill(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape) {
 fn when(mut v: ui.View<Msg>, s: State) {
     let (clock, date) = clock_widths(mut v, s)
     let all = clock + date + z(s, 8.0)
-    v.row("when", ui.Box { w: .Fixed(all), h: .Fixed(pill_high(s)), gap: z(s, 8.0), align: .Center, justify: .Center }) { mut v =>
+    // The signs have room of their own around them; this is as much on the other side.
+    let end = if signs(s) > 0 { z(s, 5.0) } else { 0.0 }
+    v.row("when", ui.Box { w: .Fixed(all + end), h: .Fixed(pill_high(s)), gap: z(s, 8.0), align: .Center, justify: .Center, pad: ui.Insets { left: 0.0, right: end, top: 0.0, bottom: 0.0 } }) { mut v =>
         if s.loud_until != 0 {
             let muted = s.sys.muted != 0u32
             let rail = all - 40.0
@@ -209,7 +217,7 @@ fn when(mut v: ui.View<Msg>, s: State) {
             v.row("n", ui.Box { w: .Fixed(std.num.min<f32>(all, 32.0)), justify: .End }) { mut v => line(mut v, "t", if muted { "Off" } else { "${std.f32.round(s.sys.volume * 100.0).to_u32()}" }, type_pt(s), ui.FACE_SEMIBOLD, white(0.95)) }
         } else {
             if date > 0.0 { v.row("date", ui.Box { w: .Fixed(date) }) { mut v => line(mut v, "t", date_text(s), type_pt(s), 0u8, if s.due.len() > 0 { orange() } else { white(0.55) }) } }
-            v.row("clock", ui.Box { w: .Fixed(clock) }) { mut v => line(mut v, "t", s.clock, type_pt(s), ui.FACE_SEMIBOLD, white(0.95)) }
+            v.row("clock", ui.Box { w: .Fixed(clock), justify: if has(s, P_SECONDS) { .Start } else { .End } }) { mut v => line(mut v, "t", s.clock, type_pt(s), ui.FACE_SEMIBOLD, white(0.95)) }
         }
     }
 }
@@ -217,7 +225,7 @@ fn when(mut v: ui.View<Msg>, s: State) {
 fn hello(s: State) -> str { if s.name.len() > 0 { "${greeting(s.now.hour)}, ${s.name}" } else { greeting(s.now.hour) } }
 /// The focus timer, if there is something to tell of it, and the greeting.
 fn home_widths(mut v: ui.View<Msg>, s: State) -> (f32, f32) {
-    let left: f32 = if s.ends != 0 || s.left != s.whole { wide_time(mut v, s, countdown(s), 90.0) + z(s, 34.0) } else { 0.0 }
+    let left: f32 = if s.ends != 0 || s.left != s.whole { wide_time(mut v, s, countdown(s), 90.0) } else { 0.0 }
     (left, wide(mut v, s, hello(s), 220.0))
 }
 
@@ -229,7 +237,7 @@ fn signs(s: State) -> u64 {
 /// A sign in the bar that opens a panel of its own.
 fn door(mut v: ui.View<Msg>, s: State, p: Place, key: str, label: str, move msg: Msg, body: |mut ui.View<Msg>| -> ()) {
     let look = v.style(ui.Style { corners: .Circle, hover_bg: .Some(white(0.16)), pressed_bg: .Some(white(0.26)) })
-    v.row(key, ui.Box { w: .Fixed(z(s, 26.0)), h: .Fixed(z(s, 26.0)), align: .Center, justify: .Center, style: look }) { mut v =>
+    v.row(key, ui.Box { w: .Fixed(even(s, 26.0)), h: .Fixed(even(s, 26.0)), align: .Center, justify: .Center, style: look }) { mut v =>
         v.on_click(msg.clone())
         grab(mut v, s, p, msg.clone())
         v.describe_click_label(label)
@@ -246,7 +254,7 @@ fn clock_widths(mut v: ui.View<Msg>, s: State) -> (f32, f32) {
 }
 fn song_widths(mut v: ui.View<Msg>, s: State) -> (f32, f32, f32) {
     let artist: f32 = if s.artist.len() > 0 { wide(mut v, s, s.artist, 130.0) + z(s, 8.0) } else { 0.0 }
-    (wide(mut v, s, s.title, 190.0), artist, if s.cover.is_none() { 0.0 } else { z(s, 26.0) + z(s, 8.0) })
+    (wide(mut v, s, s.title, 190.0), artist, if s.cover.is_none() { 0.0 } else { even(s, 26.0) + z(s, 8.0) })
 }
 
 // ---- The order ----

@@ -126,7 +126,7 @@ fn button(mut v: ui.View<Msg>, key: str, label: str, body: |mut ui.View<Msg>| ->
 
 fn home_at_end(s: State) -> bool { !has(s, P_HOME) || s.order.len() > 0 && (s.order[0] == B_HOME || s.order[s.order.len() - 1] == B_HOME) }
 
-const PILL_NAMES: [str; 6] = ["Start", "Apps", "Clock, sound and network", "Music", "Background programs", "Home"]
+const PILL_NAMES: [str; 6] = ["Start", "Apps", "Status", "Music", "Background programs", "Home"]
 /// A pill in the settings: its place, and whether it is there at all. From left to right in the bar is from top to bottom here.
 fn pill_row(mut v: ui.View<Msg>, s: State, i: u64) {
     let k = s.order[i]

@@ -44,11 +44,11 @@ fn bell_width(s: State) -> f32 { if !has_bell(s) { 0.0 } else if s.notes.len() >
 fn bell(mut v: ui.View<Msg>, s: State, p: Place) {
     let color = if s.unseen > 0 { orange() } else { white(0.7) }
     let look = v.style(ui.Style { radius: 13.0, hover_bg: .Some(white(0.16)), pressed_bg: .Some(white(0.26)) })
-    v.row("bell", ui.Box { w: .Fixed(bell_width(s)), h: .Fixed(z(s, 26.0)), gap: z(s, 5.0), align: .Center, justify: .Center, style: look }) { mut v =>
+    v.row("bell", ui.Box { w: .Fixed(bell_width(s)), h: .Fixed(even(s, 26.0)), gap: z(s, 5.0), align: .Center, justify: .Center, style: look }) { mut v =>
         v.on_click(.Bell)
         grab(mut v, s, p, .Bell)
         v.describe_click_label("Notifications")
-        sign(mut v, "i", "bell", z(s, 14.0), color)
+        sign(mut v, "i", "bell", even(s, 14.0), color)
         line(mut v, "n", note_count(s), type_pt(s), ui.FACE_SEMIBOLD, color)
     }
 }

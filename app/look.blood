@@ -11,6 +11,8 @@ fn away(s: State) -> f32 { AWAY[pref(s, P_SIZE).to_u64()] }
 fn type_pt(s: State) -> f32 { TYPE[pref(s, P_SIZE).to_u64()] }
 /// `v` points in the large bar, in the one there is.
 fn z(s: State, v: f32) -> f32 { std.f32.round(v * pill_high(s) / 40.0) }
+/// The same as an even number. What is in the middle of a pill, which is even too, is then on whole points and sharp.
+fn even(s: State, v: f32) -> f32 { 2.0 * std.f32.round(v * pill_high(s) / 80.0) }
 /// An island growing into its panel: quick, a little past its size, then still. Closing never bounces.
 const GROW: motion.Token = motion.Token { enter: motion.Spring { duration: 0.36, bounce: 0.22 }, exit: motion.Spring { duration: 0.3, bounce: 0.0 } }
 /// What is inside follows the shape, and is gone before it has closed.

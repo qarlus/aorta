@@ -13,7 +13,7 @@ fn start_height() -> f32 { 14.0 + 40.0 + 8.0 + 9.0 * ROW_H + 8.0 + 44.0 + 12.0 }
 
 /// Four small squares: the sign of Start.
 fn squares(mut v: ui.View<Msg>, d: f32) {
-    let look = v.style(ui.Style { radius: if d > 6.0 { 2.0 } else { 1.5 }, bg: .Some(white(0.95)) })
+    let look = v.style(ui.Style { radius: if d > 6.0 { 2.0 } else { 1.0 }, bg: .Some(white(0.95)) })
     v.col("i", ui.Box { w: .Fixed(2.0 * d + 2.0), h: .Fixed(2.0 * d + 2.0), gap: 2.0 }) { mut v =>
         for r in 0..2u64 { v.row_ix(r, ui.Box { h: .Fixed(d), gap: 2.0 }) { mut v => for i in 0..2u64 { v.col_ix(i, ui.Box { w: .Fixed(d), h: .Fixed(d), style: look }) { mut _v => } } } }
     }
@@ -87,7 +87,7 @@ fn start_panel(mut v: ui.View<Msg>, s: State, q: f32) {
 
 // ---- App buttons ----
 
-fn task_wide(s: State) -> f32 { z(s, 38.0) }
+fn task_wide(s: State) -> f32 { even(s, 38.0) }
 fn tasks_width(s: State) -> f32 { s.tasks.len().to_f32() * task_wide(s) + 8.0 }
 
 fn task_button(mut v: ui.View<Msg>, s: State, i: u64) {
@@ -95,12 +95,12 @@ fn task_button(mut v: ui.View<Msg>, s: State, i: u64) {
     let id = t.id
     let on = t.active != 0u32
     let w = task_wide(s)
-    let h = z(s, 36.0)
-    let icon = z(s, 26.0)
+    let h = even(s, 36.0)
+    let icon = even(s, 26.0)
     let middle = if has(s, P_MIDDLE) { 3u32 } else { 1u32 }
     let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(if on { white(0.12) } else { ui.Color.clear() }), hover_bg: .Some(white(0.17)), pressed_bg: .Some(white(0.26)) })
     // The mark: none for a pin that isn't running, a dot for an open app, a line for the one in use.
-    let mark = v.spring("mark.${id}", if on { 14.0 } else if t.windows > 1u32 { 9.0 } else if t.windows > 0u32 { 4.0 } else { 0.0 }, motion.REFLOW)
+    let mark = v.spring("mark.${id}", if on { 14.0 } else if t.windows > 1u32 { 10.0 } else if t.windows > 0u32 { 4.0 } else { 0.0 }, motion.REFLOW)
     v.stack_at("task", id.to_u64(), ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
         v.row("b", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center }) { mut v =>
             v.row("in", ui.Box { w: .Fixed(w - 3.0), h: .Fixed(h), justify: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: z(s, 4.0), bottom: 0.0 }, style: look }) { mut v =>
@@ -130,7 +130,7 @@ fn task_button(mut v: ui.View<Msg>, s: State, i: u64) {
                 }
             }
         }
-        v.col("m", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .End, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: 1.5 } }) { mut v =>
+        v.col("m", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .End, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: 1.0 } }) { mut v =>
             v.rect("d", ui.Box { w: .Fixed(mark), h: .Fixed(3.0), style: v.style(ui.Style { radius: 1.5, bg: .Some(if t.asks != 0u32 { orange() } else if on { white(0.95) } else { white(0.5) }) }) })
         }
     }

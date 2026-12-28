@@ -54,7 +54,7 @@ fn dots(mut v: ui.View<Msg>, s: State) {
     let d: f32 = if pill_high(s) > 32.0 { 4.0 } else { 3.0 }
     let gap: f32 = if pill_high(s) > 36.0 { 2.0 } else { 1.0 }
     let w = 3.0 * d + 2.0 * gap
-    v.col("dots", ui.Box { w: .Fixed(w), h: .Fixed(w), gap }) { mut v =>
+    v.col("dots", ui.Box { w: .Fixed(even(s, 16.0)), h: .Fixed(even(s, 16.0)), gap }) { mut v =>
         for y in 0..3 {
             v.row_ix(y, ui.Box { w: .Fixed(w), h: .Fixed(d), gap }) { mut v =>
                 for x in 0..3 {
@@ -69,10 +69,10 @@ fn dots(mut v: ui.View<Msg>, s: State) {
 /// Two servers on top of each other.
 fn rack(mut v: ui.View<Msg>, w: f32, color: ui.Color) {
     let h = std.f32.round(w * 0.44)
-    v.col("rack", ui.Box { w: .Fixed(w), h: .Fixed(2.0 * h + 1.0), gap: 1.0 }) { mut v =>
+    v.col("rack", ui.Box { w: .Fixed(w), h: .Fixed(2.0 * h + 2.0), gap: 2.0 }) { mut v =>
         for i in 0..2 {
-            let shell = v.style(ui.Style { radius: 2.0, border_w: 1.2, border: .Some(color) })
-            v.row_ix(i, ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, pad: ui.Insets.xy(3.0, 0.0), style: shell }) { mut v => v.rect("led", ui.Box { w: .Fixed(2.0), h: .Fixed(2.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(color) }) }) }
+            let shell = v.style(ui.Style { radius: 2.0, border_w: 1.0, border: .Some(color) })
+            v.row_ix(i, ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, pad: ui.Insets.xy(3.0, 0.0), style: shell }) { mut v => v.rect("led", ui.Box { w: .Fixed(h - 4.0), h: .Fixed(h - 4.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(color) }) }) }
         }
     }
 }
@@ -96,20 +96,20 @@ fn device_row(mut v: ui.View<Msg>, s: State, i: u64) {
     let a = s.devices[i]
     let under = if s.copied == a.info.id { "Copied ${a.more}" } else { presence(a) }
     net_row(mut v, s, a.info.id, a.info.online == 1u32, a.name, under, 214.0, false, { mut v, color =>
-        if a.info.kind == 3u32 { rack(mut v, 15.0, color) } else if a.info.kind == 4u32 { phone(mut v, color) } else { sign(mut v, "i", "display", 15.0, color) }
+        if a.info.kind == 3u32 { rack(mut v, 16.0, color) } else if a.info.kind == 4u32 { phone(mut v, color) } else { sign(mut v, "i", "display", 15.0, color) }
     }, { mut v => copy_button(mut v, s, a) }, .None)
 }
 fn server_row(mut v: ui.View<Msg>, s: State, i: u64) {
     let a = s.servers[i]
     let open = a.info.online != 0u32
     let under = if s.copied == a.info.id { "Copied ${a.more}" } else if open && a.info.ready == 0u32 { "Click to say who signs in" } else if a.user.len() > 0 { "${presence(a)}, ${a.user}" } else { presence(a) }
-    net_row(mut v, s, a.info.id, a.info.online == 1u32, a.name, under, 214.0, false, { mut v, color => rack(mut v, 15.0, color) }, { mut v => copy_button(mut v, s, a) }, if open { .Some(.Far { what: FAR_GO, id: a.info.id }) } else { .None })
+    net_row(mut v, s, a.info.id, a.info.online == 1u32, a.name, under, 214.0, false, { mut v, color => rack(mut v, 16.0, color) }, { mut v => copy_button(mut v, s, a) }, if open { .Some(.Far { what: FAR_GO, id: a.info.id }) } else { .None })
 }
 fn cloud_row(mut v: ui.View<Msg>, s: State, i: u64) {
     let a = s.clouds[i]
     let k = a.info.kind
     let state = if k == 0u32 { "Running" } else if k == 1u32 { "On standby, wakes when you open it" } else if k == 2u32 { "Asleep, wakes when you open it" } else if k == 3u32 { "Stopped" } else { "Changing" }
-    net_row(mut v, s, a.info.id, k == 0u32, a.name, if k == 0u32 && a.more.len() > 0 { "${state}, ${a.more}" } else { state }, 214.0, false, { mut v, color => rack(mut v, 15.0, color) }, { mut v =>
+    net_row(mut v, s, a.info.id, k == 0u32, a.name, if k == 0u32 && a.more.len() > 0 { "${state}, ${a.more}" } else { state }, 214.0, false, { mut v, color => rack(mut v, 16.0, color) }, { mut v =>
         if a.info.site != 0u32 { glyph(mut v, "site", "globe", "Website of ${a.name}", 30.0, 13.0, 0.7, .Far { what: FAR_SITE, id: a.info.id }) }
     }, if a.info.ready != 0u32 { .Some(.Far { what: FAR_GO, id: a.info.id }) } else { .None })
 }
@@ -132,7 +132,7 @@ fn clouds(mut v: ui.View<Msg>, s: State) {
     if s.clouds.len() > 0 { for i in 0..s.clouds.len() { cloud_row(mut v, s, i) } } else {
         let st = s.info.boxd
         let (what, more) = if st == 0u32 { ("Asking boxd…", "") } else if st == 2u32 { ("Signed out", "Sign in to see your machines") } else if st == 3u32 { ("boxd doesn't answer", s.said[2].clone()) } else if st == 1u32 { ("boxd isn't on this PC", "") } else { ("No machines yet", "") }
-        net_row(mut v, s, 1u32, false, what, more, if st == 2u32 { 180.0 } else { 250.0 }, false, { mut v, color => rack(mut v, 15.0, color) }, { mut v => if st == 2u32 { words_button(mut v, "in", "Sign in", true, .Far { what: FAR_BOXD_IN, id: 0u32 }) } }, .None)
+        net_row(mut v, s, 1u32, false, what, more, if st == 2u32 { 180.0 } else { 250.0 }, false, { mut v, color => rack(mut v, 16.0, color) }, { mut v => if st == 2u32 { words_button(mut v, "in", "Sign in", true, .Far { what: FAR_BOXD_IN, id: 0u32 }) } }, .None)
     }
 }
 
