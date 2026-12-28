@@ -86,11 +86,9 @@ fn tile(mut v: ui.View<Msg>, key: str, icon: str, label: str, lit: bool, move ms
     }
 }
 
-/// The volume of each app, with the gap above it.
-fn apps_height(s: State) -> f32 { if s.players.len() > 0 { 48.0 + s.players.len().to_f32() * 42.0 } else { 0.0 } }
 fn controls_height(s: State) -> f32 {
     if s.sub != .All { return sub_height(s) }
-    12.0 + 40.0 + 8.0 + 62.0 + 8.0 + 46.0 + apps_height(s) + 8.0 + 136.0 + 14.0
+    12.0 + 40.0 + 8.0 + 62.0 + 8.0 + 46.0 + 8.0 + 136.0 + 14.0
 }
 
 /// The volume, and the button that mutes it.
@@ -102,7 +100,7 @@ fn volume_row(mut v: ui.View<Msg>, s: State, a: f32) {
         } else {
             // A device that sets its own volume: a slider would do nothing.
             let note = v.style(ui.Style { radius: 16.0, corners: .Squircle, bg: .Some(card_color()), pad: ui.Insets.xy(14.0, 0.0) })
-            v.row("note", ui.Box { w: .Fixed(w - 54.0), h: .Fixed(46.0), align: .Center, style: note }) { mut v => line(mut v, "t", "Volume is set on the headset", 13.0, ui.FACE_MEDIUM, white(0.6)) }
+            v.row("note", ui.Box { w: .Fixed(w - 54.0), h: .Fixed(46.0), align: .Center, style: note }) { mut v => line(mut v, "t", if s.device.len() > 0 { s.device } else { "Sound" }, 13.0, ui.FACE_MEDIUM, white(0.9)) }
         }
         let muted = s.sys.muted != 0u32
         let look = v.style(ui.Style { radius: 16.0, corners: .Squircle, bg: .Some(if muted { white(0.95) } else { card_color() }), color: .Some(if muted { ink() } else { white(0.92) }), hover_bg: .Some(if muted { white(1.0) } else { lifted() }) })
@@ -113,23 +111,6 @@ fn volume_row(mut v: ui.View<Msg>, s: State, a: f32) {
         }
     }
 }
-fn app_volumes(mut v: ui.View<Msg>, s: State, a: f32) {
-    let w = SUB_W
-    if s.players.len() > 0 {
-        card(mut v, "apps", a, .Fixed(w), 40.0 + s.players.len().to_f32() * 42.0, 0.0, card_color()) { mut v =>
-            v.row("h", ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v => line(mut v, "t", "Volume of each app", 12.0, ui.FACE_MEDIUM, white(0.55)) }
-            v.col("list", ui.Box { gap: 6.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-                for i in 0..s.players.len() {
-                    let id = s.players[i].id
-                    v.row_at("app", id.to_u64(), ui.Box { h: .Fixed(36.0) }) { mut v =>
-                        slider(mut v, "s", "", s.players[i].name, s.players[i].volume, w - 20.0, 36.0, if s.players[i].active { 0.92 } else { 0.22 }) { to => .AppVolume { id, to } }
-                    }
-                }
-            }
-        }
-    }
-}
-
 fn controls_panel(mut v: ui.View<Msg>, s: State, q: f32) {
     // One fades out before the other fades in.
     let t = v.spring("sub", if s.sub == .All { 0.0 } else { 1.0 }, motion.REFLOW)
@@ -150,7 +131,6 @@ fn all_controls(mut v: ui.View<Msg>, s: State, q: f32) {
             radio_cards(mut v, s, a1)
         }
         volume_row(mut v, s, part(s, q, 2, 5))
-        app_volumes(mut v, s, part(s, q, 3, 5))
         let a4 = part(s, q, 4, 5)
         v.col("tiles", ui.Box { w: .Fixed(w), gap: 8.0, style: v.style(ui.Style { opacity: a4 }) }) { mut v =>
             v.row("a", ui.Box { gap: 8.0 }) { mut v =>
@@ -160,7 +140,7 @@ fn all_controls(mut v: ui.View<Msg>, s: State, q: f32) {
                 tile(mut v, "lock", "lock", "Lock", false, .Act { what: 101u32 })
             }
             v.row("b", ui.Box { gap: 8.0 }) { mut v =>
-                tile(mut v, "out", "speaker.wave.2", "Sound", false, .Act { what: 1u32 })
+                tile(mut v, "out", "speaker.wave.2", "Sound", false, .Sub { to: .Sound })
                 tile(mut v, "disp", "display", "Displays", false, .Act { what: 3u32 })
                 tile(mut v, "pow", "power", "Power", false, .Act { what: 5u32 })
                 tile(mut v, "task", "waveform.path.ecg", "Tasks", false, .Act { what: 8u32 })

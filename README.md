@@ -13,8 +13,8 @@ Each pill grows into a panel when you click it:
 - **Controls:** each sign opens a panel of its own, the arrow opens all controls.
   - *Tailscale:* switch it on and off, see who is online, copy an address.
   - *Servers:* those of your Tailscale network and `.ssh/config`, and your [boxd](https://boxd.sh) machines. Click one for a terminal.
-  - *Network:* the cable, and Wi-Fi networks to join.
-  - *Sound:* the volume, also of each app.
+  - *Network:* the cable, and Wi-Fi networks to join. With location switched off, Windows only tells of the saved ones; "All networks" opens its own list.
+  - *Sound:* where it plays and how loud, also of each app. A click on an app's icon mutes it.
   - Bluetooth devices with their battery are behind the arrow; headphones and speakers connect from there.
 - **Bell:** the notifications Windows keeps.
 - **Home:** what you copied, a to-do list, a calendar with your plans (`lunch 13:00`, `gym tomorrow 7am`), a focus timer, memory and free space.

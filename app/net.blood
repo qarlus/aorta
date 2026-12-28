@@ -3,7 +3,7 @@ namespace aorta
 
 /// Same layout as `BarNet` in `win/bar_win.h`. The radios: 0 there is none, 1 off, 2 on.
 @repr(C) @derive(Copy)
-pub struct NetInfo { wifi: u32 = 0, blue: u32 = 0, scanning: u32 = 0, blocked: u32 = 0, rev: u32 = 0 }
+pub struct NetInfo { wifi: u32 = 0, blue: u32 = 0, scanning: u32 = 0, blocked: u32 = 0, up: u32 = 0, rev: u32 = 0 }
 /// Same layout as `BarNear`. lock: 0 open, 1 a password, 2 more than that. state: 1 busy, 2 failed.
 @repr(C) @derive(Copy)
 pub struct NearInfo { id: u32 = 0, bars: u32 = 0, lock: u32 = 0, known: u32 = 0, connected: u32 = 0, state: u32 = 0, name: [u8; 36] = [0u8; 36] }
@@ -76,7 +76,7 @@ fn list_height(s: State) -> f32 {
     std.num.clamp<f32>(rows.to_f32() * NET_ROW, NET_ROW * 3.0, NET_ROW * 8.0)
 }
 fn sub_height(s: State) -> f32 {
-    if s.sub_is == .Sound { return 12.0 + 40.0 + 8.0 + 46.0 + apps_height(s) + 8.0 + 34.0 + 12.0 }
+    if s.sub_is == .Sound { return 12.0 + 40.0 + 8.0 + sound_height(s) + 8.0 + 34.0 + 12.0 }
     12.0 + 40.0 + 8.0 + list_height(s) + 16.0 + (if s.ask != 0u32 { ASK_H + 8.0 } else { 0.0 }) + 8.0 + 34.0 + 12.0
 }
 
@@ -93,7 +93,7 @@ fn waves(mut v: ui.View<Msg>, key: str, bars: u32, color: ui.Color) {
 }
 
 fn words_button(mut v: ui.View<Msg>, key: str, text: str, lit: bool, move msg: Msg) {
-    let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(if lit { white(0.94) } else { white(0.09) }), hover_bg: .Some(if lit { white(1.0) } else { white(0.17) }), pressed_bg: .Some(if lit { white(0.8) } else { white(0.24) }) })
+    let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(if lit { white(0.94) } else { grey(44u8) }), hover_bg: .Some(if lit { white(1.0) } else { grey(58u8) }), pressed_bg: .Some(if lit { white(0.8) } else { grey(70u8) }) })
     v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(11.0, 0.0), style: look }) { mut v =>
         v.on_click(msg.clone())
         v.describe_click_label(text)
@@ -126,7 +126,7 @@ fn cable_row(mut v: ui.View<Msg>, s: State) {
 fn wifi_row(mut v: ui.View<Msg>, s: State, i: u64) {
     let n = s.nets[i].info
     let on = n.connected != 0u32
-    let under = if n.state == 1u32 { "Connecting…" } else if n.state == 2u32 { if n.lock == 1u32 { "Couldn't connect. Is the password right?" } else { "Couldn't connect" } } else if on { "Connected" } else if n.known != 0u32 { "Saved" } else if n.lock == 0u32 { "Open to everyone" } else if n.lock == 2u32 { "Needs signing in" } else { "" }
+    let under = if n.state == 1u32 { "Connecting…" } else if n.state == 2u32 { if n.lock == 1u32 { "Couldn't connect. Is the password right?" } else { "Couldn't connect" } } else if on { "Connected" } else if n.known != 0u32 { if s.net.blocked != 0u32 { "Saved, click to connect" } else { "Saved" } } else if n.lock == 0u32 { "Open to everyone" } else if n.lock == 2u32 { "Needs signing in" } else { "" }
     let click: Option<Msg> = if on || n.state == 1u32 { .None } else { .Some(.Join { id: n.id }) }
     net_row(mut v, s, n.id, on, s.nets[i].name, under, if on { 150.0 } else { 224.0 }, n.state == 2u32, { mut v, color => waves(mut v, "w", n.bars, color) }, { mut v =>
         if on { words_button(mut v, "off", "Disconnect", false, .Leave) } else if n.lock != 0u32 && n.known == 0u32 { sign(mut v, "lock", "lock", 11.0, white(0.4)) }
@@ -187,18 +187,6 @@ fn sub_panel(mut v: ui.View<Msg>, s: State, a: f32) {
 fn sub_box(mut v: ui.View<Msg>, key: str, a: f32, body: |mut ui.View<Msg>| -> ()) {
     v.col(key, ui.Box { w: .Fixed(SUB_W + 28.0), gap: 8.0, pad: ui.Insets { left: 14.0, right: 14.0, top: 12.0, bottom: 12.0 }, style: v.style(ui.Style { opacity: std.num.max<f32>(a, 0.02) }) }) { mut v => body(mut v) }
 }
-fn sound_panel(mut v: ui.View<Msg>, s: State, a: f32) {
-    sub_box(mut v, "volume", a) { mut v =>
-        sub_head(mut v, s, "Sound", { mut _v => })
-        volume_row(mut v, s, 1.0)
-        app_volumes(mut v, s, 1.0)
-        v.row("foot", ui.Box { w: .Fixed(SUB_W), h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-            v.space()
-            words_button(mut v, "more", "Sound settings", false, .Act { what: 1u32 })
-        }
-    }
-}
-
 /// Networks or Bluetooth devices, with the radio's switch on the right.
 fn net_panel(mut v: ui.View<Msg>, s: State, a: f32) {
     let blue = s.sub_is == .Blue
@@ -219,7 +207,7 @@ fn net_panel(mut v: ui.View<Msg>, s: State, a: f32) {
             let w = SUB_W - 16.0
             let cable = !blue && by_cable(s)
             // With networks to see it scrolls along with them.
-            let alone = cable && (radio != 2u32 || s.net.blocked != 0u32 || s.nets.len() == 0)
+            let alone = cable && (radio != 2u32 || s.nets.len() == 0)
             let h = if alone { h - NET_ROW } else { h }
             if alone { cable_row(mut v, s) }
             if blue {
@@ -228,7 +216,7 @@ fn net_panel(mut v: ui.View<Msg>, s: State, a: f32) {
                 }
             } else if radio == 0u32 { nothing(mut v, "wifi.slash", "No Wi-Fi", "This PC has none", w, h) } else if radio == 1u32 {
                 nothing(mut v, "wifi.slash", "Wi-Fi is off", "Switch it on to see networks", w, h)
-            } else if s.net.blocked != 0u32 { nothing(mut v, "lock", "Windows hides the networks", "It shows them once location is on", w, h) } else if s.nets.len() == 0 {
+            } else if s.net.blocked != 0u32 && s.nets.len() == 0 { nothing(mut v, "wifi", "No saved networks", "All networks shows those near you", w, h) } else if s.nets.len() == 0 {
                 nothing(mut v, "wifi", if s.net.scanning != 0u32 { "Looking for networks…" } else { "No networks near you" }, " ", w, h)
             } else {
                 v.scroll("list", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
@@ -250,9 +238,10 @@ fn net_panel(mut v: ui.View<Msg>, s: State, a: f32) {
         }
         v.row("foot", ui.Box { w: .Fixed(SUB_W), h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
             if !blue && s.net.scanning != 0u32 && s.nets.len() > 0 { line(mut v, "look", "Looking around…", 12.0, 0u8, white(0.45)) }
-            v.space()
             let hidden = !blue && s.net.wifi == 2u32 && s.net.blocked != 0u32
-            words_button(mut v, "more", if hidden { "Location settings" } else if blue { "Add a device" } else { "Windows settings" }, false, .Act { what: if hidden { 11u32 } else if blue { 2u32 } else { 12u32 } })
+            if hidden { line(mut v, "why", "Only saved ones: location is off", 12.0, 0u8, white(0.45)) }
+            v.space()
+            words_button(mut v, "more", if hidden { "All networks" } else if blue { "Add a device" } else { "Windows settings" }, false, .Act { what: if hidden { 0u32 } else if blue { 2u32 } else { 12u32 } })
         }
     }
 }

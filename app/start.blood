@@ -40,8 +40,8 @@ fn power(mut v: ui.View<Msg>, s: State, key: str, icon: str, label: str, what: u
     v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(40.0), gap: 7.0, align: .Center, justify: .Center, style: look }) { mut v =>
         v.on_click(.Power { what })
         v.describe_click_label(label)
-        if !hot { sign(mut v, "i", icon, 13.0, white(0.9)) }
-        line(mut v, "t", if hot { "${label}?" } else { label }, 12.0, ui.FACE_MEDIUM, white(0.95))
+        // Once pressed it says what the second press will do.
+        if hot { line(mut v, "t", "${label}?", 12.0, ui.FACE_MEDIUM, white(0.95)) } else { sign(mut v, "i", icon, 16.0, white(0.9)) }
     }
 }
 

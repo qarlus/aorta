@@ -11,6 +11,8 @@ fn white(a: f32) -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, a) }
 fn ink() -> ui.Color { ui.Color.srgb(12u8, 12u8, 14u8, 1.0) }
 fn rim() -> ui.Color { ui.Color.srgb(44u8, 44u8, 48u8, 1.0) }
 fn lifted() -> ui.Color { ui.Color.srgb(46u8, 46u8, 51u8, 1.0) }
+/// Solid, for buttons on a card: see-through white comes out much lighter.
+fn grey(c: u8) -> ui.Color { ui.Color.srgb(c, c, c + 4u8, 1.0) }
 fn card_color() -> ui.Color { ui.Color.srgb(30u8, 30u8, 34u8, 1.0) }
 fn orange() -> ui.Color { ui.Color.srgb(255u8, 149u8, 41u8, 1.0) }
 fn green() -> ui.Color { ui.Color.srgb(62u8, 207u8, 122u8, 1.0) }

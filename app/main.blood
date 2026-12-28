@@ -29,7 +29,7 @@ pub struct Status {
 pub struct Icon { id: u32 = 0, rev: u32 = 0, w: u32 = 0, h: u32 = 0, tail: u32 = 0 }
 
 @repr(C) @derive(Copy)
-pub struct App { id: u32 = 0, active: u32 = 0, volume: f32 = 0.0, name: [u8; 64] = [0u8; 64] }
+pub struct App { id: u32 = 0, active: u32 = 0, volume: f32 = 0.0, muted: u32 = 0, side: u32 = 0, name: [u8; 64] = [0u8; 64] }
 
 /// Same layout as `BarTask` in `win/bar_win.h`.
 @repr(C) @derive(Copy)
@@ -114,6 +114,8 @@ pub extern service Sys {
     fn big(mut out: [u8]) -> u32 = "bar_big"
     fn want_apps(on: u32) = "bar_want_apps"
     fn app_at(i: u64, mut out: App) -> u32 = "bar_app_at"
+    fn app_pixels(id: u32, mut out: [u8]) -> u64 = "bar_app_pixels"
+    /// Below 0: mutes it, or not.
     fn app_volume(id: u32, v: f32) = "bar_app_volume"
     fn front_rev() -> u32 = "bar_front_rev"
     fn left() -> u32 = "bar_left"
@@ -209,7 +211,7 @@ pub struct Shown { icon: Icon, image: ui.ImageId, tip: str }
 pub struct Task { info: TaskInfo, image: ui.ImageId, name: str }
 pub struct Row { app: u32, image: ui.ImageId, side: u32, name: str }
 pub struct Note { info: NoteInfo, image: ui.ImageId, app: str, title: str, body: str }
-pub struct Player { id: u32, active: bool, volume: f32, name: str }
+pub struct Player { id: u32, active: bool, volume: f32, muted: bool, image: ui.ImageId, name: str }
 pub struct Todo { text: str, done: bool }
 pub struct Clip { info: ClipInfo, image: ui.ImageId, text: str }
 /// `at`: minutes after midnight, or -1 for the whole day.
@@ -234,6 +236,8 @@ pub struct State {
     big: ui.ImageId = ui.ImageId.none()
     tray: Vec<Shown> = []
     players: Vec<Player> = []
+    /// What the sound comes out of.
+    device: str = ""
     /// Seconds into the song, and its length.
     song: [f32; 2] = [0.0, 0.0]
     /// Where the pointer holds the song, or below zero.
@@ -332,7 +336,7 @@ pub struct State {
 }
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.6.0"
+const VERSION: str = "0.6.1"
 const WIDE: f32 = 2200.0
 /// Rows that fit in Start.
 const ROWS: u64 = 8
@@ -530,6 +534,7 @@ fn sync(mut s: State, mut sh: ui.Window) needs { Sys, ui.WindowHost } {
     s.network = words(0u32)
     s.title = words(1u32)
     s.artist = words(2u32)
+    s.device = words(3u32)
     if s.sys.cover_rev == 0u32 {
         sh.release_image(s.cover)
         s.cover = ui.ImageId.none()
@@ -547,22 +552,31 @@ fn sync(mut s: State, mut sh: ui.Window) needs { Sys, ui.WindowHost } {
         sh.release_image(s.big)
         s.big = ui.ImageId.none()
     }
-    if s.sys.apps_rev != was.apps_rev { sync_players(mut s) }
+    if s.sys.apps_rev != was.apps_rev { sync_players(mut s, mut sh) }
     if s.sys.tray_rev != was.tray_rev { sync_tray(mut s, mut sh) }
     if s.held < 0.0 { Sys.time(mut s.song) }
     s.dark = Sys.dark() != 0u32
 }
 
-fn sync_players(mut s: State) needs { Sys } {
-    s.players.clear()
+fn sync_players(mut s: State, mut sh: ui.Window) needs { Sys, ui.WindowHost } {
+    let next: Vec<Player> = []
     let a = App {}
-    let i: u64 = 0
-    while Sys.app_at(i, mut a) != 0u32 {
-        i += 1
-        let n: u64 = 0
-        while n < 64 && a.name[n] != 0u8 { n += 1 }
-        s.players.push(Player { id: a.id, active: a.active != 0u32, volume: a.volume, name: std.text.from_utf8_lossy(a.name[0..n]) })
+    while Sys.app_at(next.len(), mut a) != 0u32 {
+        let image = ui.ImageId.none()
+        for o in s.players { if o.id == a.id { image = o.image } }
+        if image.is_none() && a.side > 0u32 {
+            let px: Vec<u8> = Vec.filled(64 * 64 * 4, 0u8)
+            let n = Sys.app_pixels(a.id, mut px)
+            if n > 0 { image = sh.replace_image(image, px[0..n], a.side.to_u64(), a.side.to_u64()) }
+        }
+        next.push(Player { id: a.id, active: a.active != 0u32, volume: a.volume, muted: a.muted != 0u32, image, name: name_of(a.name) })
     }
+    for o in s.players {
+        let kept = false
+        for n in next { if n.id == o.id { kept = true } }
+        if !kept && !o.image.is_none() { sh.release_image(o.image) }
+    }
+    s.players = move next
 }
 
 fn load(mut s: State) needs { Sys } {
@@ -815,7 +829,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
             }
         }
         .AppVolume { id, to } => {
-            for i in 0..s.players.len() { if s.players[i].id == id { s.players[i].volume = ui.clamp01(to) } }
+            for i in 0..s.players.len() { if s.players[i].id == id { if to < 0.0 { s.players[i].muted = !s.players[i].muted } else { s.players[i].volume = ui.clamp01(to); if to > 0.0 { s.players[i].muted = false } } } }
             Sys.app_volume(id, to)
         }
         .Seek { to, done } => {

@@ -24,11 +24,14 @@ enum { COVER = 56, BIG_COVER = 340, MAX_APPS = 6, APPS_REFRESH_MS = 1000, WIFI_R
 
 static SRWLOCK g_mu = SRWLOCK_INIT;
 static BarStatus g_now;
-static char g_text[3][256];                       // network, title, artist
+static char g_text[4][256];                       // network, title, artist, what plays the sound
 static uint8_t *g_cover;
 static uint8_t *g_big;
 static BarApp g_apps[MAX_APPS];
 static uint32_t g_app_n;
+enum { FACES = 16 };
+typedef struct { uint32_t id, side; uint8_t *px; } Face;
+static Face g_faces[FACES];                       // Icons of programs with sound
 static double g_pos, g_len;                       // Seconds, `g_pos` as of `g_pos_at`
 static ULONGLONG g_pos_at;
 static volatile LONG g_todo, g_rev, g_want_volume, g_want_mute, g_want_big, g_want_apps, g_want_seek, g_app_volume;
@@ -124,19 +127,53 @@ static void read_sound(IAudioEndpointVolume *v, BarStatus *s) {
     s->fixed = s->has_sound && SUCCEEDED(IAudioEndpointVolume_GetVolumeRange(v, &lo, &hi, &step)) && !(hi > lo);
 }
 
+// "Speakers", "WH-1000XM5": the device itself, without what drives it.
+static void device_name(IMMDeviceEnumerator *all, char out[256]) {
+    static const PROPERTYKEY said = { { 0xb3f8fa53, 0x0004, 0x438e, { 0x90, 0x03, 0x51, 0xa4, 0x6e, 0x13, 0x9b, 0xfc } }, 6 }, kind = { { 0xa45c254e, 0xdf1c, 0x4efd, { 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0 } }, 2 };
+    IMMDevice *d = NULL;
+    IPropertyStore *p = NULL;
+    out[0] = 0;
+    if (all && SUCCEEDED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(all, eRender, eMultimedia, &d)) && d && SUCCEEDED(IMMDevice_OpenPropertyStore(d, STGM_READ, &p))) {
+        char part[2][128] = { "", "" };
+        for (int i = 0; i < 2; i++) {
+            PROPVARIANT v = { 0 };
+            if (SUCCEEDED(IPropertyStore_GetValue(p, i ? &said : &kind, &v)) && v.vt == VT_LPWSTR && WideCharToMultiByte(CP_UTF8, 0, v.pwszVal, -1, part[i], 128, NULL, NULL) == 0) part[i][0] = 0;
+            (void)PropVariantClear(&v);
+        }
+        // "Headphones" says little by itself, "Realtek(R) Audio" even less.
+        bool dull = !part[1][0] || strstr(part[1], "High Definition") || strstr(part[1], "Realtek");
+        memcpy(out, dull && part[0][0] ? part[0] : part[1], 128);
+    }
+    drop(p); drop(d);
+}
+
 // ---- The volume of each program ----
 
-// "Spotify" rather than "Spotify.exe": what the program calls itself, if it does.
-static void name_of(DWORD pid, char out[64]) {
-    wchar_t path[MAX_PATH] = L"", *name = path;
+typedef struct { DWORD pid; uint32_t id; char name[64]; wchar_t path[MAX_PATH]; } Program;
+
+static bool path_of(DWORD pid, wchar_t out[MAX_PATH]) {
     DWORD n = MAX_PATH;
     HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (p) { if (!QueryFullProcessImageNameW(p, 0, path, &n)) path[0] = 0; (void)CloseHandle(p); }
-    DWORD size = path[0] ? GetFileVersionInfoSizeW(path, NULL) : 0;
+    bool ok = p && QueryFullProcessImageNameW(p, 0, out, &n);
+    if (p) (void)CloseHandle(p);
+    if (!ok) out[0] = 0;
+    return ok;
+}
+// "Spotify" rather than "Spotify.exe": what the program calls itself, if it does. Its helpers go by its own name.
+static const Program *program(DWORD pid) {
+    static Program known[24];
+    static uint32_t turn;
+    wchar_t path[MAX_PATH], *name = path;
+    if (!path_of(pid, path)) return NULL;
+    for (uint32_t i = 0; i < ARRAYSIZE(known); i++) if (known[i].pid == pid && _wcsicmp(known[i].path, path) == 0) return &known[i];
+    Program *o = &known[turn++ % ARRAYSIZE(known)];
+    *o = (Program){ .pid = pid };
+    (void)wcscpy_s(o->path, MAX_PATH, path);
+    DWORD size = GetFileVersionInfoSizeW(path, NULL);
     void *info = size ? malloc(size) : NULL;
     struct { WORD lang, page; } *tr = NULL;
     UINT len = 0;
-    wchar_t *said = NULL;
+    wchar_t *said = NULL, cut[41] = L"";
     if (info && GetFileVersionInfoW(path, 0, size, info) && VerQueryValueW(info, L"\\VarFileInfo\\Translation", (void **)&tr, &len) && len >= sizeof *tr) {
         wchar_t key[64];
         swprintf_s(key, 64, L"\\StringFileInfo\\%04x%04x\\FileDescription", tr->lang, tr->page);
@@ -145,50 +182,114 @@ static void name_of(DWORD pid, char out[64]) {
     for (wchar_t *c = path; *c; c++) if (*c == L'\\') name = c + 1;
     wchar_t *dot = wcsrchr(name, L'.');
     if (dot) *dot = 0;
-    wchar_t cut[21] = L"";
-    wcsncpy_s(cut, 21, said ? said : name, _TRUNCATE);
-    if (WideCharToMultiByte(CP_UTF8, 0, cut, -1, out, 64, NULL, NULL) == 0) out[0] = 0;
+    (void)wcsncpy_s(cut, 41, said ? said : name, _TRUNCATE);
+    // "Discord Helper", "Discord Helper (Renderer)"
+    wchar_t *help = wcsstr(cut, L" Helper");
+    if (help && help > cut && (!help[7] || help[7] == L' ')) *help = 0;
+    if (WideCharToMultiByte(CP_UTF8, 0, cut, -1, o->name, sizeof o->name, NULL, NULL) == 0) o->name[sizeof o->name - 1] = 0;
     free(info);
+    o->id = 2166136261u;
+    for (const char *c = o->name; *c; c++) o->id = (o->id ^ (uint8_t)*c) * 16777619u;
+    return o;
 }
 
-// Lists the programs that have sound open on the default device; with `set`, changes one of them too.
-static uint32_t read_apps(IMMDeviceEnumerator *all, BarApp out[MAX_APPS], DWORD set, float to) {
+enum { MANY = 24 };
+typedef struct { BarApp a; bool loud, window; wchar_t path[MAX_PATH]; } Group;
+typedef struct { Group *g; uint32_t n; } Groups;
+// Whether two programs are in one folder, as an app and its helpers are.
+static bool together(const wchar_t *a, const wchar_t *b) {
+    const wchar_t *x = wcsrchr(a, L'\\'), *y = wcsrchr(b, L'\\');
+    return x && y && x - a == y - b && _wcsnicmp(a, b, (size_t)(x - a)) == 0;
+}
+static BOOL CALLBACK has_window(HWND h, LPARAM arg) {
+    Groups *all = (Groups *)arg;
+    wchar_t path[MAX_PATH];
+    DWORD pid = 0;
+    if (!IsWindowVisible(h) || GetWindow(h, GW_OWNER) || GetWindowTextLengthW(h) == 0) return TRUE;
+    (void)GetWindowThreadProcessId(h, &pid);
+    if (path_of(pid, path)) for (uint32_t i = 0; i < all->n; i++) if (together(all->g[i].path, path)) all->g[i].window = true;
+    return TRUE;
+}
+static int by_app(const void *x, const void *y) {
+    const Group *a = x, *b = y;
+    return a->a.active != b->a.active ? (a->a.active ? -1 : 1) : _stricmp(a->a.name, b->a.name);
+}
+
+// Lists the programs that have sound open on the default device; with `set`, changes one of them too. `to` below 0: mutes it, or not.
+static uint32_t read_apps(IMMDeviceEnumerator *all, BarApp out[MAX_APPS], uint32_t set, float to) {
+    static Group g[MANY];
     IMMDevice *d = NULL;
     IAudioSessionManager2 *m = NULL;
     IAudioSessionEnumerator *e = NULL;
-    uint32_t n = 0;
-    int count = 0;
+    uint32_t n = 0, shown = 0;
+    int count = 0, mute = -1;
+    memset(g, 0, sizeof g);
     if (all && SUCCEEDED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(all, eRender, eMultimedia, &d)) && d
         && SUCCEEDED(IMMDevice_Activate(d, &IID_IAudioSessionManager2, CLSCTX_ALL, NULL, (void **)&m))
         && SUCCEEDED(IAudioSessionManager2_GetSessionEnumerator(m, &e))) (void)IAudioSessionEnumerator_GetCount(e, &count);
-    for (int i = 0; i < count && n < MAX_APPS; i++) {
+    if (set && to < 0) {
+        AcquireSRWLockShared(&g_mu);
+        for (uint32_t i = 0; i < g_app_n; i++) if (g_apps[i].id == set) mute = !g_apps[i].muted;
+        ReleaseSRWLockShared(&g_mu);
+    }
+    for (int i = 0; i < count; i++) {
         IAudioSessionControl *c = NULL;
         IAudioSessionControl2 *c2 = NULL;
         ISimpleAudioVolume *v = NULL;
         AudioSessionState st = AudioSessionStateExpired;
+        const Program *p = NULL;
         DWORD pid = 0;
         float level = 0;
+        BOOL still = FALSE;
         if (SUCCEEDED(IAudioSessionEnumerator_GetSession(e, i, &c))
             && SUCCEEDED(IAudioSessionControl_QueryInterface(c, &IID_IAudioSessionControl2, (void **)&c2))
             && SUCCEEDED(IAudioSessionControl_QueryInterface(c, &IID_ISimpleAudioVolume, (void **)&v))
             && SUCCEEDED(IAudioSessionControl2_GetState(c2, &st)) && st != AudioSessionStateExpired
             && IAudioSessionControl2_IsSystemSoundsSession(c2) != S_OK
-            && SUCCEEDED(IAudioSessionControl2_GetProcessId(c2, &pid)) && pid != 0) {
-            if (pid == set) (void)ISimpleAudioVolume_SetMasterVolume(v, to, NULL);
-            (void)ISimpleAudioVolume_GetMasterVolume(v, &level);
-            uint32_t at = 0;
-            while (at < n && out[at].id != pid) at++;
-            if (at == n) {
-                out[n] = (BarApp){ .id = pid, .volume = level };
-                name_of(pid, out[n].name);
-                if (out[n].name[0]) n++;
+            && SUCCEEDED(IAudioSessionControl2_GetProcessId(c2, &pid)) && pid != 0 && (p = program(pid)) != NULL && p->name[0]) {
+            if (p->id == set) {
+                if (to >= 0) (void)ISimpleAudioVolume_SetMasterVolume(v, to, NULL);
+                if (to > 0) (void)ISimpleAudioVolume_SetMute(v, FALSE, NULL); else if (mute >= 0) (void)ISimpleAudioVolume_SetMute(v, mute, NULL);
             }
-            if (at < n && st == AudioSessionStateActive) out[at].active = 1;
+            (void)ISimpleAudioVolume_GetMasterVolume(v, &level);
+            (void)ISimpleAudioVolume_GetMute(v, &still);
+            uint32_t at = 0;
+            while (at < n && g[at].a.id != p->id) at++;
+            if (at == n && n < MANY) {
+                g[n++].a = (BarApp){ .id = p->id, .muted = 1 };
+                (void)wcscpy_s(g[at].path, MAX_PATH, p->path);
+                memcpy(g[at].a.name, p->name, sizeof p->name);
+            }
+            if (at < n) {
+                if (level > g[at].a.volume) g[at].a.volume = level;
+                if (!still) g[at].a.muted = 0;
+                if (st == AudioSessionStateActive) g[at].a.active = 1;
+            }
         }
         drop(v); drop(c2); drop(c);
     }
     drop(e); drop(m); drop(d);
-    return n;
+    // Many a service keeps sound open without ever making any: a silent one counts only if it has a window.
+    (void)EnumWindows(has_window, (LPARAM)&(Groups){ g, n });
+    qsort(g, n, sizeof *g, by_app);
+    for (uint32_t i = 0; i < n && shown < MAX_APPS; i++) if (g[i].a.active || g[i].window) {
+        out[shown] = g[i].a;
+        // Its icon is looked up once.
+        Face *f = NULL;
+        for (int k = 0; k < FACES && !f; k++) if (g_faces[k].id == g[i].a.id) f = &g_faces[k];
+        if (!f) {
+            static uint32_t turn;
+            uint32_t side = 0;
+            uint8_t *px = bar_icon_of(g[i].path, &side);
+            AcquireSRWLockExclusive(&g_mu);
+            f = &g_faces[turn++ % FACES];
+            free(f->px);
+            *f = (Face){ g[i].a.id, px ? side : 0, px };
+            ReleaseSRWLockExclusive(&g_mu);
+        }
+        out[shown++].side = f->side;
+    }
+    return shown;
 }
 
 // ---- WinRT helpers ----
@@ -538,7 +639,7 @@ static DWORD WINAPI run(void *arg) {
     Media *media = NULL;
     Watched at = { 0 };
     BarStatus s = { 0 };
-    char name[256] = "";
+    char name[256] = "", device[256] = "";
     Song song = { 0 };
     bool first = true;
     for (LONG what = DEVICE;;) {
@@ -548,7 +649,7 @@ static DWORD WINAPI run(void *arg) {
         }
         if (vol && (what & SET_VOLUME)) (void)IAudioEndpointVolume_SetMasterVolumeLevelScalar(vol, (float)g_want_volume / 10000.0f, NULL);
         if (vol && (what & SET_MUTE)) (void)IAudioEndpointVolume_SetMute(vol, g_want_mute != 0, NULL);
-        if (what & (DEVICE | VOLUME | SET_VOLUME | SET_MUTE)) read_sound(vol, &s);
+        if (what & (DEVICE | VOLUME | SET_VOLUME | SET_MUTE)) { read_sound(vol, &s); if (what & DEVICE) device_name(all, device); }
         if (what & NET) { read_net(net, &s, name); bar_far_news(); }
         if ((what & PLAY) && at.other && !alive(at.s)) what |= SESSION;
         if ((what & SESSION) && watch(&at, media)) {
@@ -582,7 +683,7 @@ static DWORD WINAPI run(void *arg) {
         BarApp apps[MAX_APPS] = { 0 };
         uint32_t app_n = 0;
         bool new_apps = g_want_apps != 0 && (what & (APPS | APP_SET | DEVICE)) != 0;
-        if (new_apps) app_n = read_apps(all, apps, (what & APP_SET) ? (DWORD)g_app_id : 0, (float)g_app_volume / 10000.0f);
+        if (new_apps) app_n = read_apps(all, apps, (what & APP_SET) ? (uint32_t)g_app_id : 0, (float)g_app_volume / 10000.0f);
 
         AcquireSRWLockExclusive(&g_mu);
         // Just pressed: the program may still be saying what was before.
@@ -607,11 +708,12 @@ static DWORD WINAPI run(void *arg) {
             g_app_n = app_n;
             s.apps_rev++;
         }
-        bool changed = first || (what & (TIME | SEEK)) != 0 || memcmp(&g_now, &s, sizeof s) != 0 || strcmp(g_text[0], name) != 0 || strcmp(g_text[1], song.title) != 0 || strcmp(g_text[2], song.artist) != 0;
+        bool changed = first || (what & (TIME | SEEK)) != 0 || memcmp(&g_now, &s, sizeof s) != 0 || strcmp(g_text[0], name) != 0 || strcmp(g_text[1], song.title) != 0 || strcmp(g_text[2], song.artist) != 0 || strcmp(g_text[3], device) != 0;
         g_now = s;
         memcpy(g_text[0], name, 256);
         memcpy(g_text[1], song.title, 256);
         memcpy(g_text[2], song.artist, 256);
+        memcpy(g_text[3], device, 256);
         ReleaseSRWLockExclusive(&g_mu);
         free(old);
         if (changed) bar_changed();
@@ -667,7 +769,7 @@ void bar_read(BarStatus *out) {
     out->tray_rev = bar_tray_rev();
 }
 size_t bar_text(uint32_t which, uint8_t *out, size_t cap) {
-    if (which > 2) return 0;
+    if (which > 3) return 0;
     AcquireSRWLockShared(&g_mu);
     size_t n = strlen(g_text[which]);
     if (n > cap) n = 0;
@@ -725,9 +827,17 @@ uint32_t bar_app_at(size_t i, BarApp *out) {
     ReleaseSRWLockShared(&g_mu);
     return ok;
 }
+size_t bar_app_pixels(uint32_t id, uint8_t *out, size_t cap) {
+    size_t n = 0;
+    AcquireSRWLockShared(&g_mu);
+    for (int i = 0; i < FACES; i++) if (g_faces[i].id == id && g_faces[i].px && (size_t)g_faces[i].side * g_faces[i].side * 4 <= cap) { n = (size_t)g_faces[i].side * g_faces[i].side * 4; memcpy(out, g_faces[i].px, n); }
+    ReleaseSRWLockShared(&g_mu);
+    return n;
+}
+// Below 0: mutes it, or lets it be heard again.
 void bar_app_volume(uint32_t id, float v) {
-    v = v > 0 ? (v < 1 ? v : 1) : 0;
-    (void)InterlockedExchange(&g_app_volume, (LONG)(v * 10000.0f + 0.5f));
+    v = v < 1 ? v : 1;
+    (void)InterlockedExchange(&g_app_volume, v < 0 ? -10000 : (LONG)(v * 10000.0f + 0.5f));
     (void)InterlockedExchange(&g_app_id, (LONG)id);
     todo(APP_SET);
 }

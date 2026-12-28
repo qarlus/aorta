@@ -338,6 +338,35 @@ static int read_near(Wlan *w, Near out[MAX_NETS]) {
     qsort(out, (size_t)n, sizeof *out, by_near);
     return n;
 }
+// The saved ones, which Windows tells of in any case. Nobody knows whether they are near.
+static int read_saved(Wlan *w, Near out[MAX_NETS]) {
+    PWLAN_PROFILE_INFO_LIST l = NULL;
+    int n = 0;
+    memset(out, 0, sizeof(Near) * MAX_NETS);
+    if (WlanGetProfileList(w->h, &w->card, NULL, &l) != ERROR_SUCCESS || !l) return 0;
+    for (DWORD i = 0; i < l->dwNumberOfItems && n < MAX_NETS; i++) {
+        Near *o = &out[n];
+        (void)wcscpy_s(o->profile, ARRAYSIZE(o->profile), l->ProfileInfo[i].strProfileName);
+        char name[WLAN_MAX_NAME_LENGTH * 3] = "";
+        (void)WideCharToMultiByte(CP_UTF8, 0, o->profile, -1, name, sizeof name, NULL, NULL);
+        if (!name[0]) continue;
+        memcpy(o->b.name, name, sizeof o->b.name - 1);
+        o->b.id = hash(name, strlen(name));
+        o->b.known = 1;
+        o->b.lock = LOCK_PASSWORD;
+        n++;
+    }
+    WlanFreeMemory(l);
+    return n;
+}
+static bool wlan_up(Wlan *w) {
+    PWLAN_INTERFACE_INFO_LIST l = NULL;
+    bool up = false;
+    if (WlanEnumInterfaces(w->h, NULL, &l) != ERROR_SUCCESS || !l) return false;
+    for (DWORD i = 0; i < l->dwNumberOfItems; i++) if (IsEqualGUID(&l->InterfaceInfo[i].InterfaceGuid, &w->card)) up = l->InterfaceInfo[i].isState == wlan_interface_state_connected;
+    WlanFreeMemory(l);
+    return up;
+}
 static void xml_text(wchar_t *out, size_t cap, const wchar_t *s) {
     size_t n = wcslen(out);
     for (; *s; s++) {
@@ -419,6 +448,7 @@ static DWORD WINAPI run(void *arg) {
     uint32_t blue_n = 0;
     Task join_ = { 0 }, link_ = { 0 };
     bool forget = false;
+    uint32_t here = 0;                            // The network we are on, as far as we know, when Windows hides the list
     LONG was = WANT_NOTHING;
     ULONGLONG scanned = 0, soon = 0, looked = 0;
     for (;;) {
@@ -467,7 +497,17 @@ static DWORD WINAPI run(void *arg) {
             if (InterlockedExchange(&g_scanned, 0) || now - scanned > 4000) net.scanning = 0;
             near_n = read_near(&w, near_);
             net.blocked = near_n < 0;
-            if (near_n < 0) { near_n = 0; net.scanning = 0; }
+            if (near_n < 0) {
+                near_n = read_saved(&w, near_);
+                net.scanning = 0;
+                // It doesn't say which one it is on either; the one that was joined from here is known.
+                bool up = wlan_up(&w);
+                if (!up) here = 0;
+                if (join_.state == BUSY && up && now + JOIN_MS >= join_.until + 1500) answer = answer ? answer : 1;
+                if (join_.state == BUSY && answer == 1) here = join_.id;
+                for (int i = 0; i < near_n; i++) near_[i].b.connected = here && near_[i].b.id == here;
+                net.up = up;
+            } else net.up = 0;
         } else if (net.wifi != 2) { near_n = 0; net.scanning = net.blocked = 0; }
         if (join_.state == BUSY) {
             for (int i = 0; i < near_n; i++) if (near_[i].b.id == join_.id && near_[i].b.connected) answer = 1;

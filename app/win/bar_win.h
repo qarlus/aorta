@@ -25,7 +25,7 @@ typedef struct BarStatus {
     uint32_t can_seek;
 } BarStatus;
 
-typedef struct BarApp { uint32_t id, active; float volume; char name[64]; } BarApp;
+typedef struct BarApp { uint32_t id, active; float volume; uint32_t muted, side; char name[64]; } BarApp;
 typedef struct BarIcon { uint32_t id, rev, w, h, tail; } BarIcon;   // tail: it is Tailscale's
 
 void bar_changed(void);                           // Wake the UI thread: something above is new.
@@ -78,7 +78,7 @@ void bar_show_window(HWND h);
 bool bar_peeking(void);
 
 // Same layout as `aorta.NetInfo`: the radios (0 there is none, 1 off, 2 on), and whether Windows hides the networks.
-typedef struct BarNet { uint32_t wifi, blue, scanning, blocked, rev; } BarNet;
+typedef struct BarNet { uint32_t wifi, blue, scanning, blocked, up, rev; } BarNet;   // up: on some network while they are hidden
 // Same layout as `aorta.NearInfo`: a Wi-Fi network. lock: 0 open, 1 a password, 2 more than that. state: 1 busy, 2 failed.
 typedef struct BarNear { uint32_t id, bars, lock, known, connected, state; char name[36]; } BarNear;
 // Same layout as `aorta.BlueInfo`: a paired Bluetooth device. battery: 101 for unknown. sound: Windows can connect it.
