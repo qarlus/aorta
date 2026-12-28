@@ -33,7 +33,7 @@ const NET_ROW: f32 = 46.0
 const ASK_H: f32 = 86.0
 
 fn pass_id() -> ui.Id {
-    ui.Id.root().child("root").child("all").child("bar").child("controls").child("island").child("panel").child("net").child("ask").child("c").child("line").child("box").child("pass")
+    ui.Id.root().child("root").child("all").child("bar").child("clock").child("island").child("panel").child("net").child("ask").child("c").child("line").child("box").child("pass")
 }
 
 fn sync_net(mut s: State) needs { Net } {

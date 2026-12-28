@@ -32,3 +32,23 @@ fn put(mut out: [u8], s: str) {
     for i in 0..n { out[i] = b[i] }
     for i in n..out.len() { out[i] = 0u8 }
 }
+
+/// What to call somebody: "karl-" and "KARL Smith" are both Karl. Nothing for a name without letters.
+fn first_name(full: str) -> str {
+    for word in full.split(" ") {
+        let t = std.bytes.of_str(word)
+        let to = t.len()
+        // Signs and numbers at the end belong to an account, not to a name. Other alphabets start at 128.
+        while to > 0 && !(t[to - 1] >= 128u8 || (t[to - 1] | 32u8) >= 97u8 && (t[to - 1] | 32u8) <= 122u8) { to -= 1 }
+        if to == 0 { continue }
+        if t[0] >= 128u8 { return word[0..to].clone() }
+        let rest = word[1..to]
+        return "${std.text.upper(word[0..1])}${if rest == std.text.upper(rest) { std.text.lower(rest) } else { rest.clone() }}"
+    }
+    ""
+}
+test "a name to greet somebody by" {
+    assert first_name("karl-") == "Karl" && first_name("KARL Smith") == "Karl" && first_name("  anna99 ") == "Anna"
+    assert first_name("McKay Jones") == "McKay" && first_name("Zoë") == "Zoë" && first_name("Élise X") == "Élise"
+    assert first_name("") == "" && first_name("1234 -") == ""
+}

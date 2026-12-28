@@ -1,20 +1,19 @@
-/// Home: the time and a focus timer on top, what was copied and what is to do on the left, the calendar on the right.
+/// Home: what was copied on the left, a focus timer and what is to do on the right. And the calendar, behind the clock.
 /// The arrangement follows Smooth's (GPL-3.0): crates/shell/src/views/home.rs.
 namespace aorta
 
 const HOME_W: f32 = 744.0
-const HOME_H: f32 = 592.0
+const HOME_H: f32 = 570.0
 const LEFT_W: f32 = 372.0
 const RIGHT_W: f32 = 332.0
-const LIST_H: f32 = 376.0
-
-@derive(Copy, Eq) pub enum Tab { Copied, Todo }
-
-/// The list on show; the history may have been switched off.
-fn tab_of(s: State) -> Tab { if has(s, P_CLIPS) { s.tab } else { .Todo } }
+const LIST_H: f32 = 368.0
+const TODO_H: f32 = 308.0
+/// The calendar.
+const DAYS_W: f32 = 360.0
+const DAYS_H: f32 = 552.0
 
 fn seek_id() -> ui.Id {
-    ui.Id.root().child("root").child("all").child("bar").child("clock").child("island").child("panel").child("in").child("body").child("left").child("seek")
+    ui.Id.root().child("root").child("all").child("bar").child("home").child("island").child("panel").child("in").child("body").child("left").child("seek")
 }
 
 // ---- Days ----
@@ -128,10 +127,10 @@ fn text_box(mut v: ui.View<Msg>, a: f32, full: bool) -> ui.StyleId {
     v.style(ui.Style { opacity: std.num.max<f32>(a, 0.02), radius: 11.0, corners: .Squircle, bg: .Some(lifted()), hover_bg: .Some(lifted()), pressed_bg: .Some(lifted()), color: .Some(white(if full { 0.97 } else { 0.5 })), font: ui.Font.sized(13.0, 0u8), pad: ui.Insets.xy(12.0, 8.0) })
 }
 
-fn timer_row(mut v: ui.View<Msg>, s: State, a: f32) {
+fn timer_row(mut v: ui.View<Msg>, s: State, w: f32, a: f32) {
     let run = s.ends != 0
     let look = v.style(ui.Style { opacity: a, radius: 16.0, corners: .Squircle, bg: .Some(card_color()) })
-    v.row("timer", ui.Box { w: .Fixed(RIGHT_W), h: .Fixed(52.0), gap: 11.0, align: .Center, pad: ui.Insets { left: 12.0, right: 10.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
+    v.row("timer", ui.Box { w: .Fixed(w), h: .Fixed(52.0), gap: 11.0, align: .Center, pad: ui.Insets { left: 12.0, right: 10.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
         ring(mut v, "r", 30.0, 4.0, s.left.to_f32() / s.whole.to_f32(), orange())
         v.col("t", ui.Box { w: .Fixed(116.0) }) { mut v =>
             line(mut v, "n", countdown(s), 17.0, ui.FACE_SEMIBOLD, white(1.0))
@@ -146,12 +145,11 @@ fn timer_row(mut v: ui.View<Msg>, s: State, a: f32) {
     }
 }
 
-fn segment(mut v: ui.View<Msg>, key: str, text: str, w: f32, on: bool, move msg: Msg) {
-    let look = v.style(ui.Style { radius: 10.0, corners: .Squircle, bg: .Some(if on { white(0.94) } else { ui.Color.clear() }), hover_bg: .Some(if on { white(1.0) } else { white(0.06) }) })
-    v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(30.0), align: .Center, justify: .Center, style: look }) { mut v =>
-        v.on_click(msg.clone())
-        v.describe_click_label(text)
-        line(mut v, "t", text, 12.5, ui.FACE_SEMIBOLD, if on { ink() } else { white(0.75) })
+/// What a list is of, and how many wait in it.
+fn title(mut v: ui.View<Msg>, key: str, text: str, more: str, w: f32, a: f32) {
+    v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(36.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { opacity: a }) }) { mut v =>
+        line(mut v, "t", text, 14.0, ui.FACE_SEMIBOLD, white(0.95))
+        if more.len() > 0 { line(mut v, "n", more, 13.0, ui.FACE_MEDIUM, white(0.45)) }
     }
 }
 
@@ -194,20 +192,20 @@ fn copied(mut v: ui.View<Msg>, s: State, a: f32) {
     }
 }
 
-fn todo(mut v: ui.View<Msg>, s: State, a: f32) {
+fn todo(mut v: ui.View<Msg>, s: State, w: f32, a: f32) {
     let fade = v.style(ui.Style { opacity: a })
-    v.col("todo", ui.Box { w: .Fixed(LEFT_W), h: .Fixed(LIST_H), style: fade }) { mut v =>
-        if s.todo.len() == 0 { nothing(mut v, "checkmark", "All done", "Write down what you must not forget", LEFT_W, LIST_H) } else {
-            v.scroll("list", ui.Box { w: .Fixed(LEFT_W), h: .Fixed(LIST_H) }) { mut v =>
+    v.col("todo", ui.Box { w: .Fixed(w), h: .Fixed(TODO_H), style: fade }) { mut v =>
+        if s.todo.len() == 0 { nothing(mut v, "checkmark", "All done", "Write down what you must not forget", w, TODO_H) } else {
+            v.scroll("list", ui.Box { w: .Fixed(w), h: .Fixed(TODO_H) }) { mut v =>
                 for i in 0..s.todo.len() {
                     let done = s.todo[i].done
                     let look = v.style(ui.Style { radius: 10.0, corners: .Squircle, hover_bg: .Some(white(0.07)), pressed_bg: .Some(white(0.12)) })
-                    v.row_ix(i, ui.Box { w: .Fixed(LEFT_W), h: .Fixed(38.0), gap: 11.0, align: .Center, pad: ui.Insets { left: 9.0, right: 6.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
+                    v.row_ix(i, ui.Box { w: .Fixed(w), h: .Fixed(38.0), gap: 11.0, align: .Center, pad: ui.Insets { left: 9.0, right: 6.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
                         v.on_click(.TodoDone { ix: i })
                         v.describe_click_label(s.todo[i].text)
                         let dot = v.style(ui.Style { corners: .Circle, bg: .Some(if done { accent(s) } else { ui.Color.clear() }), border_w: if done { 0.0 } else { 1.5 }, border: .Some(white(0.45)) })
                         v.row("dot", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center, style: dot }) { mut v => if done { sign(mut v, "c", "checkmark", 10.0, ink()) } }
-                        v.row("t", ui.Box { w: .Fixed(292.0) }) { mut v => line(mut v, "t", s.todo[i].text, 13.5, 0u8, white(if done { 0.4 } else { 0.95 })) }
+                        v.row("t", ui.Box { w: .Fixed(w - 80.0) }) { mut v => line(mut v, "t", s.todo[i].text, 13.5, 0u8, white(if done { 0.4 } else { 0.95 })) }
                         v.space()
                         glyph(mut v, "x", "xmark", "Remove", 24.0, 9.0, 0.45, .TodoDrop { ix: i })
                     }
@@ -314,54 +312,43 @@ fn share(mut v: ui.View<Msg>, key: str, used: f32, all: f32, color: ui.Color, te
 
 fn home_panel(mut v: ui.View<Msg>, s: State, q: f32) {
     let w = HOME_W - 32.0
-    v.col("in", ui.Box { w: .Fixed(HOME_W), gap: 10.0, pad: ui.Insets { left: 16.0, right: 16.0, top: 14.0, bottom: 0.0 } }) { mut v =>
-        let a0 = part(s, q, 0, 4)
-        v.row("head", ui.Box { w: .Fixed(w), h: .Fixed(52.0), align: .Center, gap: 14.0, pad: ui.Insets { left: 6.0, right: 0.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: a0 }) }) { mut v =>
-            line(mut v, "t", s.clock, if s.clock.len() > 5 { 31.0 } else { 40.0 }, ui.FACE_SEMIBOLD, white(1.0))
-            v.col("d", ui.Box { w: .Hug }) { mut v =>
-                line(mut v, "g", greeting(s.now.hour), 13.5, ui.FACE_SEMIBOLD, white(0.95))
-                line(mut v, "d", day_name(today_of(s)), 12.5, 0u8, white(0.55))
-            }
-            v.space()
-            timer_row(mut v, s, 1.0)
+    let clips = has(s, P_CLIPS)
+    // Without the history the rest has the room to itself.
+    let right = if clips { RIGHT_W } else { w }
+    v.col("in", ui.Box { w: .Fixed(HOME_W), gap: 6.0, pad: ui.Insets { left: 16.0, right: 16.0, top: 12.0, bottom: 0.0 } }) { mut v =>
+        v.row("head", ui.Box { w: .Fixed(w), h: .Fixed(46.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { opacity: part(s, q, 0, 4) }) }) { mut v =>
+            line(mut v, "g", hello(s), 22.0, ui.FACE_SEMIBOLD, white(1.0))
         }
         v.row("body", ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
-            let tab = tab_of(s)
-            let a1 = part(s, q, 1, 4)
-            v.col("left", ui.Box { w: .Fixed(LEFT_W), gap: 8.0 }) { mut v =>
-                let open: u64 = 0
-                for t in s.todo { if !t.done { open += 1 } }
-                let words = if open > 0 { "To do  ${open}" } else { "To do" }
-                v.row("tabs", ui.Box { w: .Fixed(LEFT_W), h: .Fixed(36.0), align: .Center, pad: ui.Insets.xy(3.0, 0.0), style: v.style(ui.Style { opacity: a1, radius: 13.0, corners: .Squircle, bg: .Some(card_color()) }) }) { mut v =>
-                    if has(s, P_CLIPS) {
-                        segment(mut v, "clips", "Clipboard", 183.0, tab == .Copied, .Tab { tab: .Copied })
-                        segment(mut v, "todo", words, 183.0, tab == .Todo, .Tab { tab: .Todo })
-                    } else { segment(mut v, "todo", words, 366.0, true, .Tab { tab: .Todo }) }
-                }
-                if tab == .Copied {
-                    copied(mut v, s, a1)
-                    let look = text_box(mut v, a1, s.clip_query.len() > 0)
+            if clips {
+                let a = part(s, q, 1, 4)
+                v.col("left", ui.Box { w: .Fixed(LEFT_W), gap: 8.0 }) { mut v =>
+                    title(mut v, "name", "Clipboard", "", LEFT_W, a)
+                    copied(mut v, s, a)
+                    let look = text_box(mut v, a, s.clip_query.len() > 0)
                     v.field("seek", "Search what you copied", s.clip_query, ui.FieldSpec { w: .Fixed(LEFT_W), h: .Fixed(36.0), style: look }) { move text => .ClipFind { text: move text } }
                     v.on_key(.Enter, ui.Mods {}, .ClipRun)
                     v.on_key(.Down, ui.Mods {}, .ClipMove { by: 1 })
                     v.on_key(.Up, ui.Mods {}, .ClipMove { by: -1 })
-                } else {
-                    todo(mut v, s, a1)
-                    let look = text_box(mut v, a1, s.draft.len() > 0)
-                    v.field("new", "Add something to do", s.draft, ui.FieldSpec { w: .Fixed(LEFT_W), h: .Fixed(36.0), style: look }) { move text => .Draft { text: move text } }
-                    v.on_key(.Enter, ui.Mods {}, .TodoAdd)
                 }
             }
-            v.col("right", ui.Box { w: .Fixed(RIGHT_W), gap: 8.0 }) { mut v =>
-                month(mut v, s, part(s, q, 1, 4))
-                plan(mut v, s, part(s, q, 2, 4))
+            v.col("right", ui.Box { w: .Fixed(right), gap: 8.0 }) { mut v =>
+                timer_row(mut v, s, right, part(s, q, 1, 4))
+                let a = part(s, q, 2, 4)
+                let open: u64 = 0
+                for t in s.todo { if !t.done { open += 1 } }
+                title(mut v, "name", "To do", if open > 0 { "${open}" } else { "" }, right, a)
+                todo(mut v, s, right, a)
+                let look = text_box(mut v, a, s.draft.len() > 0)
+                v.field("new", "Add something to do", s.draft, ui.FieldSpec { w: .Fixed(right), h: .Fixed(36.0), style: look }) { move text => .Draft { text: move text } }
+                v.on_key(.Enter, ui.Mods {}, .TodoAdd)
             }
         }
-        v.row("foot", ui.Box { w: .Fixed(w), h: .Fixed(34.0), gap: 20.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { opacity: part(s, q, 3, 4) }) }) { mut v =>
+        v.row("foot", ui.Box { w: .Fixed(w), h: .Fixed(40.0), gap: 20.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { opacity: part(s, q, 3, 4) }) }) { mut v =>
             share(mut v, "mem", s.shares[0], s.shares[1], accent(s), "${std.f32.round(100.0 * s.shares[0] / std.num.max<f32>(s.shares[1], 0.01)).to_u32()}% of memory used")
             share(mut v, "disk", s.shares[2], s.shares[3], green(), "${std.f32.round(s.shares[3] - s.shares[2]).to_u32()} GB free on C:")
             v.space()
-            if tab_of(s) == .Copied && s.clips.len() > 0 && s.clip_query.len() == 0 {
+            if clips && s.clips.len() > 0 && s.clip_query.len() == 0 {
                 let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(white(0.09)) })
                 v.row("clear", ui.Box { w: .Hug, h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
                     v.on_click(.Clip { id: 0u32, what: 4u32 })
@@ -370,5 +357,22 @@ fn home_panel(mut v: ui.View<Msg>, s: State, q: f32) {
                 }
             }
         }
+    }
+}
+
+/// Behind the clock: the time, the calendar, and what is planned.
+fn days_panel(mut v: ui.View<Msg>, s: State, q: f32) {
+    v.col("in", ui.Box { w: .Fixed(DAYS_W), gap: 8.0, pad: ui.Insets { left: 14.0, right: 14.0, top: 12.0, bottom: 14.0 } }) { mut v =>
+        v.row("head", ui.Box { w: .Fixed(RIGHT_W), h: .Fixed(54.0), align: .Center, gap: 14.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { opacity: part(s, q, 0, 3) }) }) { mut v =>
+            line(mut v, "t", s.clock, 36.0, ui.FACE_SEMIBOLD, white(1.0))
+            v.space()
+            v.col("d", ui.Box { w: .Hug, align: .End }) { mut v =>
+                let d = today_of(s)
+                line(mut v, "w", LONG_DAYS[(s.now.weekday.to_u64() + 6) % 7], 13.5, ui.FACE_SEMIBOLD, white(0.95))
+                line(mut v, "d", "${d % 100} ${MONTHS[(s.now.month.to_u64() + 11) % 12]}", 12.5, 0u8, white(0.55))
+            }
+        }
+        month(mut v, s, part(s, q, 1, 3))
+        plan(mut v, s, part(s, q, 2, 3))
     }
 }

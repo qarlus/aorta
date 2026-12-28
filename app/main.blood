@@ -90,6 +90,8 @@ pub extern service Desk {
     /// A key that was pressed for the bar, once: see `pressed`.
     fn key() -> u32 = "bar_key"
     fn leave() = "bar_leave"
+    /// The name of the user's account.
+    fn who(mut out: [u8]) -> u64 = "bar_who"
     fn starts() -> u32 = "bar_starts"
     fn set_starts(on: u32) = "bar_set_starts"
 }
@@ -137,7 +139,7 @@ pub extern service Sys {
 
 @derive(Copy, Eq) pub enum Win { Bar }
 /// The island that is open as a panel, if any.
-@derive(Copy, Eq) pub enum Panel { None, Start, Menu, Controls, Music, Home, Notes, Tray, Settings }
+@derive(Copy, Eq) pub enum Panel { None, Start, Menu, Controls, Music, Home, Days, Notes, Tray, Settings }
 pub enum Msg {
     None, Tick, Song, Mute, Close, Shrink
     Show { panel: Panel }
@@ -183,7 +185,6 @@ pub enum Msg {
     Focus
     /// The pointer came to an app button, or left it for 0.
     Hover { id: u32, x: f32 }
-    Tab { tab: Tab }
     /// Home with what was copied; what is chosen there is pasted.
     Clips
     ClipFind { text: str }
@@ -276,10 +277,16 @@ pub struct State {
     /// How many came since the panel was last open, and the first one it shows.
     unseen: u64 = 0
     note_first: u64 = 0
-    set: [u32; 23] = [0u32; 23]
+    set: [u32; 24] = [0u32; 24]
     page: u64 = 0
     /// What the island of Start holds: Start, or the settings.
     first_is: Panel = .Start
+    /// And that of the clock: the calendar, or the controls.
+    clock_is: Panel = .Days
+    /// Who is greeted.
+    name: str = ""
+    /// The bar shows how loud it is until then, or not for 0.
+    loud_until: u64 = 0
     /// The app button that is being moved, and the place it had.
     drag: u32 = 0
     drag_from: u64 = 0
@@ -319,7 +326,6 @@ pub struct State {
     hover: u32 = 0
     /// The answer to a sum in Start.
     answer: str = ""
-    tab: Tab = .Copied
     clips: Vec<Clip> = []
     clips_rev: u32 = 0
     clip_query: str = ""
@@ -339,7 +345,7 @@ pub struct State {
 }
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.6.2"
+const VERSION: str = "0.6.4"
 const WIDE: f32 = 2200.0
 /// Rows that fit in Start.
 const ROWS: u64 = 8
@@ -356,6 +362,7 @@ fn look(mut s: State) needs { User32 } {
     let hour = if has(s, P_H12) { (s.now.hour + 11u16) % 12u16 + 1u16 } else { s.now.hour }
     s.clock = "${hour}:${two(s.now.minute.to_u64())}"
     if has(s, P_SECONDS) { s.clock.push(":${two(s.now.second.to_u64())}") }
+    if s.loud_until != 0 && User32.ticks() >= s.loud_until { s.loud_until = 0 }
     if s.ends != 0 {
         let t = User32.ticks()
         s.left = if s.ends > t { s.ends - t } else { 0 }
@@ -544,13 +551,17 @@ fn words(which: u32) -> str needs { Sys } {
 }
 
 /// Copies what changed since the last look, pictures included.
-fn sync(mut s: State, mut sh: ui.Window) needs { Sys, ui.WindowHost } {
+fn sync(mut s: State, mut sh: ui.Window) needs { Sys, User32, ui.WindowHost } {
     let was = s.sys
+    let from = move s.device
     Sys.read(mut s.sys)
     s.network = words(0u32)
     s.title = words(1u32)
     s.artist = words(2u32)
     s.device = words(3u32)
+    // Turned with a key or a knob: say so, unless there is a slider on screen or it is another device's volume.
+    let turned = std.f32.abs(s.sys.volume - was.volume) > 0.004 || s.sys.muted != was.muted
+    if turned && s.open != .Controls && was.has_sound != 0u32 && s.sys.has_sound != 0u32 && was.fixed == s.sys.fixed && from == s.device { s.loud_until = User32.ticks() + 1600 }
     if s.sys.cover_rev == 0u32 {
         sh.release_image(s.cover)
         s.cover = ui.ImageId.none()
@@ -663,11 +674,8 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
             s.hover = id
             Apps.peek(id, x, 0u32)
         }
-        .Tab { tab } => { s.tab = tab }
         .Clips => {
-            s.open = if s.open == .Home && s.tab == .Copied { .None } else { .Home }
-            s.tab = .Copied
-            s.due = ""
+            s.open = if s.open == .Home { .None } else { .Home }
             s.clip_paste = true
             s.clip_at = 0
             s.clip_query = ""
@@ -731,6 +739,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
         }
         .Open { to } => {
             s.open = if s.open == .Controls { .None } else { .Controls }
+            s.clock_is = .Controls
             s.sub = to
             s.sub_is = to
             s.direct = true
@@ -803,15 +812,15 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
             s.armed = 0u32
             s.month = 0
             if s.open == .Controls { s.sub = .All; s.direct = false }
+            if s.open == .Controls || s.open == .Days { s.clock_is = s.open }
             if s.open == .Start || s.open == .Settings { s.first_is = s.open }
             if s.open == .Settings {
                 s.replacing = Desk.replacing()
                 s.starts = Desk.starts() != 0u32
             }
             if s.open == .Notes { s.unseen = 0; s.note_first = 0 }
+            if s.open == .Days { s.due = ""; s.day = 0 }
             if s.open == .Home {
-                s.due = ""
-                s.day = 0
                 s.clip_paste = false
                 s.clip_query = ""
                 Clips.find(std.bytes.of_str(""))
@@ -979,6 +988,9 @@ pub fn main() -> u8 {
         load_prefs(mut s)
         use_prefs(mut s)
         load_order(mut s)
+        let who: [u8; 256] = [0u8; 256]
+        let n = Desk.who(mut who)
+        s.name = first_name(std.text.from_utf8_lossy(who[0..n]))
         look(mut s)
         s.wide = std.num.min<f32>(User32.metric(0i32).to_f32(), WIDE)
         // Only for the first turn: `Sys.frame` knows better, and follows the screen.
@@ -994,6 +1006,7 @@ pub fn main() -> u8 {
                 sh.window_with(.Bar, "Aorta", ui.app.WindowSpec { kind: .OverlayHud { size: ui.app.Size { w: first_wide, h: SHORT }, origin: .Some(ui.app.Point { x, y }) }, capacity: 128u64 })
                 sh.every("tick", std.time.millis(1000), .Tick)
                 if s.sys.playing != 0u32 && s.open == .Music { sh.every("song", std.time.millis(250), .Song) }
+                if s.loud_until != 0 { sh.every("loud", std.time.millis(200), .Tick) }
                 if s.tall && s.open == .None { sh.every("shrink", std.time.millis(700), .Shrink) }
             },
             draw,

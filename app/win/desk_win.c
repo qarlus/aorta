@@ -1,5 +1,5 @@
 // The bar's place on the desktop: room for it at the edge of the screen, the Windows taskbar out of sight while the bar
-// stands in for it, the bar itself out of sight when it isn't used, and starting with Windows.
+// stands in for it, and the bar itself out of sight when it isn't used.
 // Before anything is hidden, what it was like goes into a file. As long as that file is there the taskbar is ours to give
 // back: when the bar ends, by the guard (this program again, waiting for the bar to end in whatever way), or at the next start.
 // After Smooth (GPL-3.0): crates/platform/src/taskbar.rs and crates/shell/src/guard.rs.
@@ -7,6 +7,7 @@
 #include <shellapi.h>
 #include <stdio.h>
 #include <dwmapi.h>
+#include <tlhelp32.h>
 
 #ifndef TASKBAR                                   // Tests put windows of their own here.
 #define TASKBAR L"Shell_TrayWnd"
@@ -37,14 +38,28 @@ static int first_number(const wchar_t *path) {    // -1: no such file
     return t[0] >= '0' && t[0] <= '9' ? atoi(t) : ABS_ALWAYSONTOP;
 }
 static int noted(void) { wchar_t p[MAX_PATH + 40]; return note_path(p, false) ? first_number(p) : -1; }
-// While Smooth stands in for the taskbar it is not ours to touch.
-static bool smooth_has_it(void) {
+// Is another program called `name` running for this user?
+static bool alive(const wchar_t *name) {
+    PROCESSENTRY32W e = { .dwSize = sizeof e };
+    DWORD mine = 0, its;
+    bool found = false;
+    HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (all == INVALID_HANDLE_VALUE) return false;
+    (void)ProcessIdToSessionId(GetCurrentProcessId(), &mine);
+    for (BOOL ok = Process32FirstW(all, &e); ok && !found; ok = Process32NextW(all, &e)) found = _wcsicmp(e.szExeFile, name) == 0 && ProcessIdToSessionId(e.th32ProcessID, &its) && its == mine;
+    (void)CloseHandle(all);
+    return found;
+}
+// What the taskbar was like before Smooth hid it, or -1. The note outlives Smooth when Windows shuts down under it.
+static int smooth_noted(void) {
     wchar_t dir[MAX_PATH], p[MAX_PATH + 40];
     DWORD n = GetEnvironmentVariableW(L"SMOOTH_NOTE", dir, MAX_PATH); // For tests
-    if (n && n < MAX_PATH) return first_number(dir) >= 0;
+    if (n && n < MAX_PATH) return first_number(dir);
     n = GetEnvironmentVariableW(L"LOCALAPPDATA", dir, MAX_PATH);
-    return n && n < MAX_PATH && swprintf_s(p, MAX_PATH + 40, L"%s\\Smooth\\taskbar.txt", dir) > 0 && first_number(p) >= 0;
+    return n && n < MAX_PATH && swprintf_s(p, MAX_PATH + 40, L"%s\\Smooth\\taskbar.txt", dir) > 0 ? first_number(p) : -1;
 }
+// While Smooth stands in for the taskbar it is not ours to touch.
+static bool smooth_has_it(void) { return smooth_noted() >= 0 && (GetEnvironmentVariableW(L"SMOOTH_NOTE", NULL, 0) || alive(L"smooth.exe")); }
 
 // ---- The taskbar ----
 
@@ -174,6 +189,12 @@ uint32_t bar_helper(void) {
         return 1;
     }
     if ((a = wcsstr(line, L"--guard ")) != NULL) { guard(wcstoul(a + 8, NULL, 10)); return 1; }
+    // Windows starts us before Explorer is ready. With a taskbar of ours there first, Explorer would take us for the desktop
+    // and stay away, so wait until it has its own.
+    if (wcsstr(line, L"--logon")) {
+        HWND all[16];
+        for (int i = 0; i < 6000 && !(GetShellWindow() && taskbars(all) > 0); i++) Sleep(50);
+    }
     if (!only_name(name)) return 0;
     g_only = CreateMutexW(NULL, FALSE, name);
     return g_only && GetLastError() == ERROR_ALREADY_EXISTS;
@@ -282,7 +303,7 @@ static void replace(bool on) {
     if (on) {
         if (smooth_has_it()) return;
         if (noted() < 0) {                        // Else a copy that crashed has left it; what it wrote still counts.
-            int n = sprintf_s(t, sizeof t, "%u", state());
+            int smooth = smooth_noted(), n = sprintf_s(t, sizeof t, "%u", smooth >= 0 ? (UINT)smooth : state());
             if (n <= 0 || !note_path(path, true)) return;
             bar_write(path, t, (size_t)n);
             if (noted() < 0) return;              // Nothing is hidden that couldn't be brought back.
@@ -366,6 +387,7 @@ static DWORD WINAPI run(void *arg) {
     return 0;
 }
 void bar_desk_start(void) {
+    bar_starts_look();
     HANDLE t = CreateThread(NULL, 256 * 1024, run, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
     if (t) (void)CloseHandle(t);
 }
@@ -379,23 +401,6 @@ void bar_desk_prefs(void) { if (g_edge) (void)PostMessageW(g_edge, WM_PREFS, 0, 
 void bar_leave(void) {
     DWORD_PTR r;
     if (g_edge) (void)SendMessageTimeoutW(g_edge, WM_LEAVE, 0, 0, SMTO_ABORTIFHUNG, 1500, &r);
-}
-
-static const wchar_t k_run[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-static bool run_line(wchar_t out[MAX_PATH + 20]) {
-    wchar_t exe[MAX_PATH];
-    DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
-    return n && n < MAX_PATH && swprintf_s(out, MAX_PATH + 20, L"\"%s\"", exe) > 0;
-}
-uint32_t bar_starts(void) {
-    wchar_t now[MAX_PATH + 20] = L"", want[MAX_PATH + 20];
-    DWORD n = sizeof now;
-    return RegGetValueW(HKEY_CURRENT_USER, k_run, L"Aorta", RRF_RT_REG_SZ, NULL, now, &n) == 0 && run_line(want) && _wcsicmp(now, want) == 0;
-}
-void bar_set_starts(uint32_t on) {
-    wchar_t want[MAX_PATH + 20];
-    if (!on) (void)RegDeleteKeyValueW(HKEY_CURRENT_USER, k_run, L"Aorta");
-    else if (run_line(want)) (void)RegSetKeyValueW(HKEY_CURRENT_USER, k_run, L"Aorta", REG_SZ, want, (DWORD)((wcslen(want) + 1) * sizeof *want));
 }
 
 // ---- The settings. Blood reads and writes the file; this copy is for the threads here. ----

@@ -10,14 +10,14 @@ Each pill grows into a panel when you click it:
 - **Apps:** what is pinned and what is open. Point at one to see its windows, right-click it for its menu.
 - **Music:** what is playing, with its cover, a seek bar and the buttons.
 - **Tray:** the icons of programs that run in the background. Clicks go on to the program.
-- **Controls:** each sign opens a panel of its own, the arrow opens all controls.
+- **Clock:** the calendar with your plans (`lunch 13:00`, `gym tomorrow 7am`). For a moment after you turn the volume it shows how loud it is. Beside it are small signs; each opens a panel of its own, the arrow opens all controls.
   - *Tailscale:* switch it on and off, see who is online, copy an address.
   - *Servers:* those of your Tailscale network and `.ssh/config`, and your [boxd](https://boxd.sh) machines. Click one for a terminal.
   - *Network:* the cable, and Wi-Fi networks to join. With location switched off, Windows only tells of the saved ones; "All networks" opens its own list.
   - *Sound:* where it plays and how loud, also of each app. A click on an app's icon mutes it. An Arctis Nova Pro Wireless, whose volume Windows can't change, is turned at its base station over USB, by the slider and by the volume keys; it needs no SteelSeries program.
   - Bluetooth devices with their battery are behind the arrow; headphones and speakers connect from there.
 - **Bell:** the notifications Windows keeps.
-- **Home:** what you copied, a to-do list, a calendar with your plans (`lunch 13:00`, `gym tomorrow 7am`), a focus timer, memory and free space.
+- **Home:** behind the greeting: what you copied, a to-do list, a focus timer, memory and free space.
 
 While it runs, the Windows taskbar is out of the way. It comes back as soon as the bar ends, also after a crash: a second, tiny process sees to that.
 
@@ -53,12 +53,14 @@ Right-click the bar for its **settings**: top or bottom, whether it hides by its
 | <kbd>Win</kbd>+<kbd>A</kbd>, <kbd>N</kbd>, <kbd>B</kbd> | controls, notifications, icons of background programs |
 | <kbd>Win</kbd>+<kbd>V</kbd> | what you copied; <kbd>Enter</kbd> pastes it |
 | drag an app | moves it along the row |
-| drag a pill | moves it along the bar; the clock keeps the middle of the screen, unless you put it at an end. The tray moves by its arrow, the row of apps in the settings |
+| drag a pill | moves it along the bar; Home keeps the middle of the screen, unless you put it at an end. The tray moves by its arrow, the row of apps in the settings |
 | right-click an app | its windows, pin, close |
 
 The settings, pins, plans and the to-do list are text files in `%LOCALAPPDATA%\Aorta`. `AORTA_DATA` names another folder.
 
 Who signs in to which server is in `servers.toml` in the same folder. Aorta fills it in from the `ssh` commands in your PowerShell and Git Bash history, looks at nothing else there, and never changes what the file already says. Keys and passphrases stay with `ssh`; with Git installed, its key agent remembers an unlocked key until you sign out of Windows.
+
+*Start with Windows*, under *About*, makes a task in the Windows Task Scheduler that runs when you sign in. Programs that start the usual way wait for each other, and a bar can't be the last of twenty.
 
 Aorta itself sends nothing anywhere. Tailscale is asked on this PC; the list of boxd machines comes from the `boxd` program, which asks its service, and only while the servers are on screen. A Wi-Fi password goes to Windows, which keeps it; Aorta forgets it at once. Notifications are read from Windows to show them, and never stored. What you copy is kept in memory until Aorta ends, 60 things at most; only what you pin is saved, encrypted for your Windows account. What a password manager marks as secret is left out, and a switch under *Keys and mouse* turns the history off. To answer the Windows key it sees which keys are pressed; it keeps none of them, and the two keyboard switches on the same page turn that off.
 
