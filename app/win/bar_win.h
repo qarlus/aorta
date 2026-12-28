@@ -76,3 +76,11 @@ HWND bar_window(void);
 HWND bar_task_window(uint32_t id, uint64_t i, uint32_t *count);
 void bar_show_window(HWND h);
 bool bar_peeking(void);
+
+// Same layout as `aorta.NetInfo`: the radios (0 there is none, 1 off, 2 on), and whether Windows hides the networks.
+typedef struct BarNet { uint32_t wifi, blue, scanning, blocked, rev; } BarNet;
+// Same layout as `aorta.NearInfo`: a Wi-Fi network. lock: 0 open, 1 a password, 2 more than that. state: 1 busy, 2 failed.
+typedef struct BarNear { uint32_t id, bars, lock, known, connected, state; char name[36]; } BarNear;
+// Same layout as `aorta.BlueInfo`: a paired Bluetooth device. battery: 101 for unknown. sound: Windows can connect it.
+typedef struct BarBlue { uint32_t id, kind, connected, battery, sound, state; char name[96]; } BarBlue;
+enum { BLUE_OTHER, BLUE_HEADPHONES, BLUE_SPEAKER, BLUE_KEYBOARD, BLUE_MOUSE, BLUE_PHONE, BLUE_PC };

@@ -104,7 +104,7 @@ enum { DO_DARK = 100, DO_LOCK, DO_SLEEP, DO_RESTART, DO_OFF, DO_FOLDER };
 static const wchar_t *const k_open[] = {
     L"ms-availablenetworks:", L"ms-settings:sound", L"ms-settings:bluetooth", L"ms-settings:display", L"ms-screenclip:",
     L"ms-settings:powersleep", L"ms-settings:", L"ms-settings:nightlight", L"taskmgr.exe", L"ms-settings:dateandtime",
-    L"https://github.com/qarlus/aorta",
+    L"https://github.com/qarlus/aorta", L"ms-settings:privacy-location", L"ms-settings:network-wifi",
 };
 
 static DWORD WINAPI act(void *arg) {

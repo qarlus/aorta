@@ -73,20 +73,6 @@ fn music_panel(mut v: ui.View<Msg>, s: State, q: f32) {
 
 // ---- Controls ----
 
-fn wide_card(mut v: ui.View<Msg>, s: State, key: str, a: f32, icon: str, title: str, under: str, lit: bool, move msg: Msg) {
-    card(mut v, key, a, .Fixed(162.0), 62.0, 11.0, card_color()) { mut v =>
-        v.on_click(msg.clone())
-        v.row("in", ui.Box { h: .Fill, gap: 10.0, align: .Center }) { mut v =>
-            let dot = v.style(ui.Style { corners: .Circle, bg: .Some(if lit { accent(s) } else { white(0.14) }), color: .Some(white(1.0)) })
-            v.row("dot", ui.Box { w: .Fixed(38.0), h: .Fixed(38.0), align: .Center, justify: .Center, style: dot }) { mut v => sign(mut v, "i", icon, 17.0, white(1.0)) }
-            v.col("text", ui.Box { w: .Fixed(90.0) }) { mut v =>
-                line(mut v, "t", title, 13.0, ui.FACE_SEMIBOLD, white(1.0))
-                line(mut v, "u", under, 12.0, 0u8, white(0.55))
-            }
-        }
-    }
-}
-
 fn tile(mut v: ui.View<Msg>, key: str, icon: str, label: str, lit: bool, move msg: Msg) {
     let look = v.style(ui.Style {
         radius: 16.0, corners: .Squircle, bg: .Some(if lit { white(0.95) } else { card_color() }), color: .Some(if lit { ink() } else { white(0.92) })
@@ -101,12 +87,18 @@ fn tile(mut v: ui.View<Msg>, key: str, icon: str, label: str, lit: bool, move ms
 }
 
 fn controls_height(s: State) -> f32 {
+    if s.sub != .All { return sub_height(s) }
     let n = s.players.len().to_f32()
     let apps: f32 = if n > 0.0 { 8.0 + 40.0 + n * 42.0 } else { 0.0 }
     12.0 + 40.0 + 8.0 + 62.0 + 8.0 + 46.0 + apps + 8.0 + 136.0 + 14.0
 }
 
 fn controls_panel(mut v: ui.View<Msg>, s: State, q: f32) {
+    // One fades out before the other fades in.
+    let t = v.spring("sub", if s.sub == .All { 0.0 } else { 1.0 }, motion.REFLOW)
+    if t > 0.5 { sub_panel(mut v, s, ui.clamp01(t * 2.0 - 1.0) * part(s, q, 0, 2)) } else { all_controls(mut v, s, q * ui.clamp01(1.0 - t * 2.0)) }
+}
+fn all_controls(mut v: ui.View<Msg>, s: State, q: f32) {
     let w: f32 = 332.0
     v.col("all", ui.Box { w: .Fixed(w + 28.0), gap: 8.0, pad: ui.Insets { left: 14.0, right: 14.0, top: 12.0, bottom: 14.0 } }) { mut v =>
         let a0 = part(s, q, 0, 5)
@@ -117,8 +109,7 @@ fn controls_panel(mut v: ui.View<Msg>, s: State, q: f32) {
         }
         let a1 = part(s, q, 1, 5)
         v.row("cards", ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
-            wide_card(mut v, s, "net", a1, net_icon(s), if s.network.len() > 0 { s.network } else { "Network" }, if s.sys.online != 0u32 { "Connected" } else { "No internet" }, s.sys.online != 0u32, .Act { what: 0u32 })
-            wide_card(mut v, s, "blue", a1, "bluetooth", "Bluetooth", "Devices", false, .Act { what: 2u32 })
+            radio_cards(mut v, s, a1)
         }
         let a2 = part(s, q, 2, 5)
         v.row("sound", ui.Box { w: .Fixed(w), h: .Fixed(46.0), gap: 8.0, style: v.style(ui.Style { opacity: a2 }) }) { mut v =>

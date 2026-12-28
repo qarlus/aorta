@@ -167,6 +167,12 @@ pub enum Msg {
     /// Holds an app button, `by` points from where it was.
     Drag { id: u32, by: f32, done: bool }
     /// A pill that was at `from` is held `by` points from there, and goes past another one.
+    Sub { to: Sub }
+    Radio { blue: bool, on: bool }
+    Join { id: u32 }
+    Leave, PassGo, PassShow
+    Pass { text: str }
+    Link { id: u32, on: bool }
     Pull { pill: u64, from: f32, by: f32, past: u64, done: bool }
     PillMove { pill: u64, past: u64 }
     /// The keyboard goes to the search field, now that it is there.
@@ -268,6 +274,16 @@ pub struct State {
     drag_from: u64 = 0
     /// The pills from left to right, hidden ones too; the one being moved; the one last moved, where it was and where the pointer has it.
     order: Vec<u64> = []
+    net: NetInfo = NetInfo {}
+    nets: Vec<Near> = []
+    blues: Vec<Blue> = []
+    /// The list the controls show, and the one that is still seen while it goes.
+    sub: Sub = .All
+    sub_is: Sub = .Wifi
+    /// The network whose password is being typed.
+    ask: u32 = 0
+    pass: str = ""
+    pass_shown: bool = false
     pull: u64 = 7
     moved: u64 = 7
     held_from: f32 = 0.0
@@ -301,7 +317,7 @@ pub struct State {
 }
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.4.0"
+const VERSION: str = "0.5.0"
 const WIDE: f32 = 2200.0
 /// Rows that fit in Start.
 const ROWS: u64 = 8
@@ -594,10 +610,10 @@ fn pressed(s: State, key: u32) -> Msg {
     .None
 }
 
-fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps, Desk, Clips } {
+fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps, Desk, Clips, Net } {
     match m {
         .None => {}
-        .Focus => c.focus(if s.open == .Home { seek_id() } else { search_id() })
+        .Focus => c.focus(if s.open == .Home { seek_id() } else if s.open == .Controls { pass_id() } else { search_id() })
         .Hover { id, x } => {
             s.hover = id
             Apps.peek(id, x, 0u32)
@@ -668,6 +684,42 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
                 }
             }
         }
+        .Sub { to } => {
+            s.sub = to
+            if to != .All { s.sub_is = to }
+            drop_ask(mut s)
+        }
+        .Radio { blue, on } => {
+            drop_ask(mut s)
+            Net.act((if blue { 2u32 } else { 0u32 }) + (if on { 1u32 } else { 0u32 }), 0u32, [])
+        }
+        .Join { id } => {
+            let at = net_at(s, id)
+            drop_ask(mut s)
+            if at < s.nets.len() {
+                let n = s.nets[at].info
+                if n.lock == 2u32 && n.known == 0u32 {
+                    // A company's network wants more than a password: Windows has the questions.
+                    Sys.act(0u32)
+                    s.open = .None
+                } else if n.lock == 1u32 && (n.known == 0u32 || n.state == 2u32) {
+                    s.ask = id
+                    s.focus = true
+                } else { Net.act(4u32, id, []) }
+            }
+        }
+        .Leave => Net.act(5u32, 0u32, [])
+        .Pass { text } => { s.pass = move text }
+        .PassShow => {
+            s.pass_shown = !s.pass_shown
+            // Back to typing.
+            s.focus = true
+        }
+        .PassGo => if s.ask != 0u32 && s.pass.len() >= 8 {
+            Net.act(4u32, s.ask, std.bytes.of_str(s.pass))
+            drop_ask(mut s)
+        }
+        .Link { id, on } => Net.act(if on { 6u32 } else { 7u32 }, id, [])
         .Pull { pill, from, by, past, done } => {
             if s.pull != pill { s.pull = pill; s.moved = pill; s.held_from = from }
             s.open = .None
@@ -837,7 +889,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
 }
 
 /// Tells the window and the C side what the open panel needs. Runs between turns.
-fn follow(mut s: State, host: u64) needs { Sys, Apps } {
+fn follow(mut s: State, host: u64) needs { Sys, Apps, Net } {
     if Sys.left() != 0u32 { s.open = .None }
     if s.open != s.was_open {
         if s.open != .None {
@@ -849,7 +901,10 @@ fn follow(mut s: State, host: u64) needs { Sys, Apps } {
         if (s.open == .Start) != (s.was_open == .Start) { Apps.open(if s.open == .Start { 1u32 } else { 0u32 }) }
         if (s.open == .Controls) != (s.was_open == .Controls) { Sys.want_apps(if s.open == .Controls { 1u32 } else { 0u32 }) }
         if s.open == .Home { Sys.shares(mut s.shares) }
+        if s.open == .Controls { s.sub = .All }
+        drop_ask(mut s)
     }
+    Net.want(if s.open != .Controls { 0u32 } else if s.sub == .Wifi { 2u32 } else if s.sub == .Blue { 3u32 } else { 1u32 })
     let wide = Sys.frame(host, if s.tall { 1u32 } else { 0u32 })
     if wide > 0.0 { s.wide = wide }
     if (s.open == .None) != (s.was_open == .None) { Sys.keyboard(if s.open == .None { 0u32 } else { 1u32 }) }
@@ -858,7 +913,7 @@ fn follow(mut s: State, host: u64) needs { Sys, Apps } {
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, User32, Sys, Apps, Desk, Clips } {
+    provide { ui.WindowHost, User32, Sys, Apps, Desk, Clips, Net } {
         if Desk.helper() != 0u32 { return 0u8 }
         let r = ui.app.Runner.open<Win, Msg>()
         defer r.close()
@@ -901,7 +956,7 @@ pub fn main() -> u8 {
                 r.invalidate(.Bar)
             }
             if s.open != before { r.invalidate(.Bar) }
-            if s.focus && (s.open == .Start || s.open == .Home) {
+            if s.focus && (s.open == .Start || s.open == .Home || s.ask != 0u32) {
                 // After a key there was no field yet to give the keyboard to.
                 s.focus = false
                 let _ = r.send(mut s, .Bar, .Focus, { mut s, move m, mut c => on(mut s, move m, mut c) })
@@ -934,6 +989,10 @@ pub fn main() -> u8 {
                         sync_found(mut s, mut sh)
                     }
                 })
+                r.invalidate(.Bar)
+            }
+            if Net.rev() != s.net.rev {
+                sync_net(mut s)
                 r.invalidate(.Bar)
             }
             if s.stale {
