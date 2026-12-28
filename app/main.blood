@@ -372,8 +372,8 @@ pub struct State {
 }
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.6.6"
-const WIDE: f32 = 2200.0
+const VERSION: str = "0.6.7"
+const WIDE: f32 = 2900.0
 /// Rows that fit in Start.
 const ROWS: u64 = 8
 /// Notifications shown at once.

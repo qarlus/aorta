@@ -130,6 +130,13 @@ fn pills(mut v: ui.View<Msg>, s: State) {
         let off = std.num.max<f32>(std.num.min<f32>(0.0, s.wide - GAP - x[j] - shapes[j].w), GAP - x[j])
         if off != 0.0 { for i in 0..n { x[i] += off } }
     }
+    // Pushed past an edge: the whole row moves over, as far as the other end has room.
+    if n > 0 {
+        let over = x[n - 1] + shapes[n - 1].w - (s.wide - GAP)
+        let under = GAP - x[0]
+        let slide = if over > 0.0 && under < 0.0 { -std.num.min<f32>(over, -under) } else if under > 0.0 && over < 0.0 { std.num.min<f32>(under, -over) } else { 0.0 }
+        if slide != 0.0 { for i in 0..n { x[i] += slide } }
+    }
     // The one that was moved last goes over the others.
     let last = n
     for i in 0..n { if ids[i] == s.moved { last = i } }

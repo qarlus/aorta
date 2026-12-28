@@ -12,7 +12,7 @@ extern uint64_t blood_ui_win_hwnd(uint64_t host);
 static HWND g_me, g_before;
 static volatile LONG g_left, g_front_rev;
 static bool g_open, g_under;
-enum { LOW = 60, TALL = 780, WIDEST = 2200 };      // Points
+enum { LOW = 60, TALL = 780, WIDEST = 2900 };      // Points. Home open, and all pills beside it
 
 bool bar_panel_open(void) { return g_open; }
 bool bar_under(void) { return g_under; }
