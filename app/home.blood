@@ -13,7 +13,7 @@ const DAYS_W: f32 = 360.0
 const DAYS_H: f32 = 552.0
 
 fn seek_id() -> ui.Id {
-    ui.Id.root().child("root").child("all").child("bar").child("home").child("island").child("panel").child("in").child("body").child("left").child("seek")
+    ui.Id.root().child("root").child("all").child("bar").child("home").child("island").child("panel").child("in").child("tab").child("body").child("left").child("seek")
 }
 
 // ---- Days ----
@@ -321,25 +321,42 @@ fn home_tab(mut v: ui.View<Msg>, s: State, key: str, text: str, more: str, to: u
     }
 }
 
+/// The cog behind the tabs: the settings, and back.
+fn home_cog(mut v: ui.View<Msg>, s: State) {
+    let on = s.home_tab == 2
+    let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(if on { grey(52u8) } else { ui.Color.clear() }), hover_bg: .Some(grey(if on { 52u8 } else { 38u8 })) })
+    v.row("cog", ui.Box { w: .Fixed(36.0), h: .Fixed(32.0), align: .Center, justify: .Center, style: look }) { mut v =>
+        v.on_click(.HomeTab { to: if on { 0 } else { 2 } })
+        v.describe_click_label("Aorta settings")
+        sign(mut v, "i", "gear", 15.0, white(if on { 1.0 } else { 0.65 }))
+    }
+}
+
 fn home_panel(mut v: ui.View<Msg>, s: State, q: f32) {
     let w = HOME_W - 32.0
     let clips = has(s, P_CLIPS)
     let notes = has(s, P_BELL)
-    let first = !notes || s.home_tab == 0
+    let first = s.home_tab == 0 || (s.home_tab == 1 && !notes)
+    // What a tab holds fades in where the last one was. On the way in from the bar its parts already do that.
+    let fresh: f32 = 1.0
+    for i in 0..3u64 {
+        let at = v.spring("home.tab${i}", if s.home_tab == i { 0.03 } else { 0.0 }, motion.REFLOW) / 0.03
+        if s.home_tab == i && q > 0.99 { fresh = std.num.max<f32>(ui.clamp01(at), 0.05) }
+    }
+    let high = LIST_H + 88.0
     // Without the history the rest has the room to itself.
     let right = if clips { RIGHT_W } else { w }
     v.col("in", ui.Box { w: .Fixed(HOME_W), gap: 6.0, pad: ui.Insets { left: 16.0, right: 16.0, top: 12.0, bottom: 0.0 } }) { mut v =>
         v.row("head", ui.Box { w: .Fixed(w), h: .Fixed(46.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { opacity: part(s, q, 0, 4) }) }) { mut v =>
             line(mut v, "g", hello(s), 22.0, ui.FACE_SEMIBOLD, white(1.0))
             v.space()
-            if notes {
-                v.row("tabs", ui.Box { w: .Hug, h: .Fixed(32.0), gap: 4.0 }) { mut v =>
-                    home_tab(mut v, s, "first", "Overview", "", 0)
-                    home_tab(mut v, s, "notes", "Notifications", if s.notes.len() > 0 { note_count(s) } else { "" }, 1)
-                }
+            v.row("tabs", ui.Box { w: .Hug, h: .Fixed(32.0), gap: 4.0 }) { mut v =>
+                home_tab(mut v, s, "first", "Overview", "", 0)
+                if notes { home_tab(mut v, s, "notes", "Notifications", if s.notes.len() > 0 { note_count(s) } else { "" }, 1) }
+                home_cog(mut v, s)
             }
         }
-        if !first { notes_list(mut v, s, w, LIST_H + 88.0, part(s, q, 1, 4)) } else { v.row("body", ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
+        v.col("tab", ui.Box { w: .Fixed(w), h: .Fixed(high), style: v.style(ui.Style { opacity: fresh }) }) { mut v => if s.home_tab == 2 { settings_body(mut v, s, w, high, part(s, q, 1, 4)) } else if !first { notes_list(mut v, s, w, high, part(s, q, 1, 4)) } else { v.row("body", ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
             if clips {
                 let a = part(s, q, 1, 4)
                 v.col("left", ui.Box { w: .Fixed(LEFT_W), gap: 8.0 }) { mut v =>
@@ -363,12 +380,12 @@ fn home_panel(mut v: ui.View<Msg>, s: State, q: f32) {
                 v.field("new", "Add something to do", s.draft, ui.FieldSpec { w: .Fixed(right), h: .Fixed(36.0), style: look }) { move text => .Draft { text: move text } }
                 v.on_key(.Enter, ui.Mods {}, .TodoAdd)
             }
-        } }
+        } } }
         v.row("foot", ui.Box { w: .Fixed(w), h: .Fixed(40.0), gap: 20.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { opacity: part(s, q, 3, 4) }) }) { mut v =>
             share(mut v, "mem", s.shares[0], s.shares[1], accent(s), "${std.f32.round(100.0 * s.shares[0] / std.num.max<f32>(s.shares[1], 0.01)).to_u32()}% of memory used")
             share(mut v, "disk", s.shares[2], s.shares[3], green(), "${std.f32.round(s.shares[3] - s.shares[2]).to_u32()} GB free on C:")
             v.space()
-            let wipe = if first { clips && s.clips.len() > 0 && s.clip_query.len() == 0 } else { s.notes.len() > 0 }
+            let wipe = if first { clips && s.clips.len() > 0 && s.clip_query.len() == 0 } else { s.home_tab == 1 && s.notes.len() > 0 }
             if wipe {
                 let what = if first { "Clear the clipboard" } else { "Clear all notifications" }
                 let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(white(0.09)) })

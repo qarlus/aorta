@@ -6,7 +6,7 @@ A bar for the top or bottom of your Windows 11 screen, written in [Blood](https:
 
 Each pill grows into a panel when you click it:
 
-- **Start:** your apps, and a search that finds them, the pages of Windows' settings, and the answer to a sum.
+- **Start:** your apps, and a search that finds them, your files, the pages of Windows' settings, and the answer to a sum. Files come from Windows' own search index, so only from the folders it covers; the small folder beside one shows it where it is.
 - **Apps:** what is pinned and what is open. Point at one to see its windows, click it to bring it to the front or, if it is there, to put it away, right-click it for its menu.
 - **Music:** what is playing, with its cover, a seek bar and the buttons.
 - **Tray:** the icons of programs that run in the background. Clicks go on to the program.
@@ -16,7 +16,7 @@ Each pill grows into a panel when you click it:
   - *Network:* the cable, and Wi-Fi networks to join. With location switched off, Windows only tells of the saved ones; "All networks" opens its own list.
   - *Sound:* where it plays, with the other devices a click away, and how loud, also of each app. A click on an app's icon mutes it. An Arctis Nova Pro Wireless, whose volume Windows can't change, is turned at its base station over USB, by the slider and by the volume keys; it needs no SteelSeries program.
   - Bluetooth devices with their battery are behind the arrow; headphones and speakers connect from there.
-- **Home:** behind the greeting: what you copied, a to-do list, a focus timer, memory and free space. The notifications Windows keeps are its second tab; a bell in the pill counts them and opens it.
+- **Home:** behind the greeting: what you copied, a to-do list, a focus timer, memory and free space. The notifications Windows keeps are its second tab; a bell in the pill counts them and opens it. The cog beside the tabs leads to the bar's settings.
 
 While it runs, the Windows taskbar is out of the way. It comes back as soon as the bar ends, also after a crash: a second, tiny process sees to that.
 
@@ -43,7 +43,7 @@ The first build fetches Blood's source into `target`, because the bar needs chan
 
 ## Use
 
-Right-click the bar for its **settings**: top or bottom, whether it hides by itself, what is in it and in what order, colours, the clock, keys. All of it applies at once.
+Its **settings** are behind the cog in Home, or a right-click on the bar: top or bottom, whether it hides by itself, what is in it and in what order, colours, the clock, keys. All of it applies at once.
 
 | | |
 |---|---|

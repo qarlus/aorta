@@ -124,7 +124,7 @@ fn all_controls(mut v: ui.View<Msg>, s: State, q: f32) {
         v.row("head", ui.Box { w: .Fixed(w), h: .Fixed(40.0), align: .Center, pad: ui.Insets { left: 6.0, right: 0.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: a0 }) }) { mut v =>
             line(mut v, "t", "Controls", 19.0, ui.FACE_SEMIBOLD, white(1.0))
             v.space()
-            glyph(mut v, "all", "gear", "Settings of the bar", 34.0, 17.0, 0.85, .Show { panel: .Settings })
+            glyph(mut v, "all", "gear", "Settings of the bar", 34.0, 17.0, 0.85, .HomeTab { to: 2 })
         }
         let a1 = part(s, q, 1, 5)
         v.row("cards", ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>

@@ -17,7 +17,7 @@ const GAP: f32 = 8.0
 }
 
 fn panel_of(s: State, k: u64) -> Panel {
-    if k == B_START { s.first_is } else if k == B_HOME { .Home } else if k == B_MUSIC { .Music } else if k == B_TRAY { .Tray } else if k == B_CLOCK { s.clock_is } else { .None }
+    if k == B_START { .Start } else if k == B_HOME { .Home } else if k == B_MUSIC { .Music } else if k == B_TRAY { .Tray } else if k == B_CLOCK { s.clock_is } else { .None }
 }
 
 fn shown(s: State, k: u64) -> bool {
@@ -49,7 +49,7 @@ fn rest_of(mut v: ui.View<Msg>, s: State, k: u64) -> f32 {
 }
 
 fn size_of(s: State, k: u64) -> ui.Size {
-    if k == B_START { return if s.first_is == .Settings { ui.Size { w: SET_W, h: SET_H } } else { ui.Size { w: START_W, h: start_height() } } }
+    if k == B_START { return ui.Size { w: START_W, h: start_height() } }
     if k == B_HOME { return ui.Size { w: HOME_W, h: HOME_H } }
     if k == B_MUSIC { return ui.Size { w: 340.0, h: if s.song[1] > 0.0 { 526.0 } else { 486.0 } } }
     if k == B_TRAY { return ui.Size { w: 320.0, h: tray_height(s) } }
@@ -148,7 +148,7 @@ fn pills(mut v: ui.View<Msg>, s: State) {
 
 fn pill(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape) {
     if p.pill == B_START {
-        island(mut v, s, p, sh, base(s), { mut v => squares(mut v) }, { mut v, q => if s.first_is == .Settings { settings_panel(mut v, s, q) } else { start_panel(mut v, s, q) } })
+        island(mut v, s, p, sh, base(s), { mut v => squares(mut v) }, { mut v, q => start_panel(mut v, s, q) })
     } else if p.pill == B_APPS { tasks(mut v, s, sh.w) } else if p.pill == B_MUSIC {
         let (title, artist, _art) = song_widths(mut v, s)
         island(mut v, s, p, sh, if s.open == .Music { tint(s.sys.accent, 0.3) } else { base(s) }, { mut v =>

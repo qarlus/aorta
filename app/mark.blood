@@ -1,0 +1,51 @@
+/// GitHub's mark, for the link to the code. Windows' icon font has no signs of other companies.
+namespace aorta
+
+/// Its outline in GitHub's Octicons (MIT), in hundredths of a 16 x 16 square: a start, then curves of three points each.
+const MARK: [i32; 152] = [
+    800i32, 0, 358, 0, 0, 358, 0, 800, 0, 1154, 229, 1453, 547, 1559, 587, 1566, 602, 1542, 602, 1521, 602, 1502, 601, 1439,
+    601, 1372, 400, 1409, 348, 1323, 332, 1278, 323, 1255, 284, 1184, 250, 1165, 222, 1150, 182, 1113, 249, 1112, 312, 1111, 357, 1170,
+    372, 1194, 444, 1315, 559, 1281, 605, 1260, 612, 1208, 633, 1173, 656, 1153, 478, 1133, 292, 1064, 292, 758, 292, 671, 323, 599,
+    374, 543, 366, 523, 338, 441, 382, 331, 382, 331, 449, 310, 602, 413, 666, 395, 734, 386, 802, 386, 870, 386, 938, 395,
+    1002, 413, 1155, 309, 1222, 331, 1222, 331, 1266, 441, 1238, 523, 1230, 543, 1281, 599, 1312, 670, 1312, 758, 1312, 1065, 1125, 1133,
+    947, 1153, 976, 1178, 1001, 1226, 1001, 1301, 1001, 1408, 1000, 1494, 1000, 1521, 1000, 1542, 1015, 1567, 1055, 1559, 1371, 1453, 1600, 1154,
+    1600, 800, 1600, 358, 1242, 0, 800, 0,
+]
+const MARK_SIDE: u64 = 32
+
+/// The mark in white, as pixels.
+fn mark_pixels() -> Vec<u8> {
+    // The outline as short lines
+    let line: Vec<[f32; 2]> = [[MARK[0].to_f32(), MARK[1].to_f32()]]
+    let i: u64 = 2
+    while i + 5 < MARK.len() {
+        let a = line[line.len() - 1]
+        for k in 1..9u64 {
+            let t = k.to_f32() / 8.0
+            let u = 1.0 - t
+            let at: [f32; 2] = [0.0, 0.0]
+            for d in 0..2u64 { at[d] = u * u * u * a[d] + 3.0 * u * u * t * MARK[i + d].to_f32() + 3.0 * u * t * t * MARK[i + 2 + d].to_f32() + t * t * t * MARK[i + 4 + d].to_f32() }
+            line.push(at)
+        }
+        i += 6
+    }
+    // Each pixel is as strong as the part of its 4 x 4 spots that lies inside.
+    let out: Vec<u8> = Vec.filled(MARK_SIDE * MARK_SIDE * 4, 255u8)
+    let step: f32 = 1600.0 / (MARK_SIDE * 4).to_f32()
+    let hits: Vec<u32> = Vec.filled(MARK_SIDE * MARK_SIDE, 0u32)
+    for r in 0..MARK_SIDE * 4 {
+        let y = (r.to_f32() + 0.5) * step
+        for c in 0..MARK_SIDE * 4 {
+            let x = (c.to_f32() + 0.5) * step
+            let inside = false
+            for k in 1..line.len() {
+                let a = line[k - 1]
+                let b = line[k]
+                if (a[1] > y) != (b[1] > y) && x < a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) { inside = !inside }
+            }
+            if inside { hits[r / 4 * MARK_SIDE + c / 4] += 1u32 }
+        }
+    }
+    for k in 0..hits.len() { out[k * 4 + 3] = (hits[k] * 255u32 / 16u32).to_u8() }
+    out
+}

@@ -1,9 +1,7 @@
-/// The bar's own settings: pages on the left, switches and choices on the right. All of it applies at once.
+/// The bar's own settings, behind the cog in Home: pages on the left, switches and choices on the right. All of it applies at once.
 namespace aorta
 
-const SET_W: f32 = 660.0
-const SET_H: f32 = 452.0
-const PAGE_W: f32 = 456.0
+const PAGE_W: f32 = HOME_W - 32.0 - 162.0 - 14.0
 const PAGES: [str; 6] = ["Bar", "Pills", "Look", "Clock", "Keys and mouse", "About"]
 const PAGE_ICONS: [str; 6] = ["display", "list.bullet", "circle.lefthalf.filled", "timer", "globe", "gear"]
 
@@ -72,7 +70,7 @@ fn choice(mut v: ui.View<Msg>, s: State, key: str, name: str, does: str, which: 
     v.row(key, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         about(mut v, name, does, PAGE_W - 40.0 - n * each)
         v.space()
-        let box = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(white(0.05)) })
+        let box = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(grey(46u8)) })
         v.row("all", ui.Box { w: .Fixed(n * each + 6.0), h: .Fixed(32.0), align: .Center, pad: ui.Insets.xy(3.0, 0.0), style: box }) { mut v =>
             for i in 0..words.len() {
                 let on = pref(s, which).to_u64() == i
@@ -116,13 +114,13 @@ fn colours(mut v: ui.View<Msg>, s: State, key: str, name: str, does: str, which:
     }
 }
 
-fn button(mut v: ui.View<Msg>, key: str, icon: str, text: str, move msg: Msg) {
-    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(white(0.05)), hover_bg: .Some(white(0.09)), pressed_bg: .Some(white(0.13)) })
-    v.row(key, ui.Box { w: .Fixed(216.0), h: .Fixed(42.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(14.0, 0.0), style: look }) { mut v =>
+/// A small button that is only its sign.
+fn button(mut v: ui.View<Msg>, key: str, label: str, body: |mut ui.View<Msg>| -> (), move msg: Msg) {
+    let look = v.style(ui.Style { opacity: 0.75, corners: .Circle, hover_bg: .Some(grey(58u8)), pressed_bg: .Some(grey(70u8)) })
+    v.row(key, ui.Box { w: .Fixed(30.0), h: .Fixed(30.0), align: .Center, justify: .Center, style: look }) { mut v =>
         v.on_click(msg.clone())
-        v.describe_click_label(text)
-        sign(mut v, "i", icon, 14.0, white(0.85))
-        line(mut v, "t", text, 13.0, ui.FACE_MEDIUM, white(0.95))
+        v.describe_click_label(label)
+        body(mut v)
     }
 }
 
@@ -184,26 +182,24 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
         flip(mut v, s, "peek", "Window previews", "While the pointer rests on an app", P_PEEK)
         choice(mut v, s, "middle", "Middle click on an app", "", P_MIDDLE, ["New window", "Close it"], 92.0)
     } else {
-        v.row("name", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(62.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => about(mut v, "Aorta ${VERSION}", "A bar for Windows 11, written in Blood.", 420.0) }
+        v.row("name", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), gap: 4.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            about(mut v, "Aorta ${VERSION}", "A bar for Windows 11, written in Blood.", 340.0)
+            v.space()
+            button(mut v, "code", "The code on GitHub", { mut v => if !s.mark.is_none() { v.image("i", ui.Size { w: 16.0, h: 16.0 }, s.mark) } }, .Act { what: 10u32 })
+            button(mut v, "files", "The folder with the settings", { mut v => sign(mut v, "i", "folder", 15.0, white(1.0)) }, .Act { what: 105u32 })
+            button(mut v, "win", "The settings of Windows", { mut v => squares(mut v) }, .Act { what: 6u32 })
+            button(mut v, "quit", "Quit Aorta", { mut v => sign(mut v, "i", "xmark", 13.0, white(1.0)) }, .Quit)
+        }
         toggle(mut v, s, "starts", "Start with Windows", "From where the program is now", s.starts, .Starts)
-        v.row("a", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(56.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-            button(mut v, "code", "globe", "Code on GitHub", .Act { what: 10u32 })
-            button(mut v, "files", "doc", "Settings folder", .Act { what: 105u32 })
-        }
-        v.row("b", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(42.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-            button(mut v, "win", "gear", "Windows settings", .Act { what: 6u32 })
-            button(mut v, "quit", "xmark", "Quit Aorta", .Quit)
-        }
     }
 }
 
-fn settings_panel(mut v: ui.View<Msg>, s: State, q: f32) {
-    v.row("set", ui.Box { w: .Fixed(SET_W), h: .Fixed(SET_H), gap: 14.0, pad: ui.Insets.all(14.0) }) { mut v =>
-        v.col("pages", ui.Box { w: .Fixed(162.0), gap: 3.0, style: v.style(ui.Style { opacity: part(s, q, 0, 3) }) }) { mut v =>
-            v.row("t", ui.Box { h: .Fixed(42.0), align: .Center, pad: ui.Insets.xy(11.0, 0.0) }) { mut v => line(mut v, "t", "Settings", 19.0, ui.FACE_SEMIBOLD, white(1.0)) }
+fn settings_body(mut v: ui.View<Msg>, s: State, w: f32, h: f32, a: f32) {
+    v.row("set", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 14.0, style: v.style(ui.Style { opacity: a }) }) { mut v =>
+        v.col("pages", ui.Box { w: .Fixed(162.0), gap: 3.0 }) { mut v =>
             for i in 0..PAGES.len() {
                 let on = s.page == i
-                let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(if on { white(0.07) } else { ui.Color.clear() }), hover_bg: .Some(white(if on { 0.08 } else { 0.035 })) })
+                let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(if on { grey(44u8) } else { ui.Color.clear() }), hover_bg: .Some(grey(if on { 44u8 } else { 30u8 })) })
                 v.row_ix(i, ui.Box { w: .Fixed(162.0), h: .Fixed(38.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(11.0, 0.0), style: look }) { mut v =>
                     v.on_click(.Page { page: i })
                     v.describe_click_label(PAGES[i])
@@ -212,8 +208,8 @@ fn settings_panel(mut v: ui.View<Msg>, s: State, q: f32) {
                 }
             }
         }
-        let look = v.style(ui.Style { opacity: part(s, q, 1, 3), radius: 18.0, corners: .Squircle, bg: .Some(card_color()) })
-        v.col("page", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_H - 28.0), gap: 6.0, pad: ui.Insets.xy(0.0, 16.0), style: look }) { mut v =>
+        let look = v.style(ui.Style { radius: 18.0, corners: .Squircle, bg: .Some(card_color()) })
+        v.col("page", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(h), gap: 6.0, pad: ui.Insets.xy(0.0, 14.0), style: look }) { mut v =>
             // Each page is itself: switches of one don't glide into those of another.
             v.col_ix(s.page, ui.Box { w: .Fixed(PAGE_W), gap: 6.0 }) { mut v => settings_page(mut v, s) }
         }

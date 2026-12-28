@@ -59,6 +59,16 @@ pub extern service Apps {
     fn peek(id: u32, x: f32, now: u32) = "bar_peek"
 }
 
+/// Files in Windows' search index: `win/files_win.c`.
+pub extern service Files {
+    /// The answer to `file_question` is there when `rev` changes; nothing lets go of it all.
+    fn ask(question: [u8]) = "bar_file_ask"
+    fn rev() -> u32 = "bar_file_rev"
+    fn read(mut out: [u8]) -> u64 = "bar_files"
+    /// Opens the folder a file is in.
+    fn show(path: [u8]) = "bar_file_show"
+}
+
 /// Same layout as `BarClip`.
 @repr(C) @derive(Copy)
 pub struct ClipInfo { id: u32 = 0, kind: u32 = 0, pinned: u32 = 0, side: u32 = 0, minutes: u32 = 0, text: [u8; 176] = [0u8; 176] }
@@ -145,7 +155,7 @@ pub extern service Sys {
 
 @derive(Copy, Eq) pub enum Win { Bar }
 /// The island that is open as a panel, if any.
-@derive(Copy, Eq) pub enum Panel { None, Start, Menu, Controls, Music, Home, Days, Tray, Settings }
+@derive(Copy, Eq) pub enum Panel { None, Start, Menu, Controls, Music, Home, Days, Tray }
 pub enum Msg {
     None, Tick, Song, Mute, Close, Shrink
     Show { panel: Panel }
@@ -163,12 +173,14 @@ pub enum Msg {
     Find { text: str }
     FindMove { by: i64 }
     FindRun { row: u64 }
+    /// Shows a file that was found in its folder.
+    FindShow { row: u64 }
     /// Asks once more before it does it.
     Power { what: u32 }
     MonthMove { by: i64 }
     /// For `Desk.note`.
     Note { id: u32, what: u32 }
-    /// Home, with its notifications in front, or away again. And its tabs.
+    /// Home, with its notifications in front, or away again. And one of its tabs.
     Bell
     HomeTab { to: u64 }
     Starts
@@ -218,7 +230,7 @@ pub enum Msg {
 pub struct Shown { icon: Icon, image: ui.ImageId, tip: str }
 pub struct Task { info: TaskInfo, image: ui.ImageId, name: str }
 /// A row of Start. `app`: its place in `State.apps` and one, or 0. `side`: of its icon, once it is there.
-pub struct Row { app: u64, image: ui.ImageId, side: u32, name: str }
+pub struct Row { app: u64, image: ui.ImageId, side: u32, name: str, place: str }
 pub struct Note { info: NoteInfo, image: ui.ImageId, app: str, title: str, body: str }
 pub struct Player { id: u32, active: bool, volume: f32, muted: bool, image: ui.ImageId, name: str }
 pub struct Todo { text: str, done: bool }
@@ -242,6 +254,8 @@ pub struct State {
     title: str = ""
     artist: str = ""
     cover: ui.ImageId = ui.ImageId.none()
+    /// GitHub's mark, once the settings have been open.
+    mark: ui.ImageId = ui.ImageId.none()
     big: ui.ImageId = ui.ImageId.none()
     tray: Vec<Shown> = []
     players: Vec<Player> = []
@@ -276,6 +290,9 @@ pub struct State {
     /// All that can be found, while Start is open, and what of it is on screen.
     apps: Vec<Entry> = []
     apps_rev: u32 = 0
+    /// How many of those are there without the files, which come after them.
+    installed: u64 = 0
+    files_rev: u32 = 0
     hits: Vec<u64> = []
     icon_rev: u32 = 0
     first: u64 = 0
@@ -287,13 +304,11 @@ pub struct State {
     notes_rev: u32 = 0
     /// How many came since they were last on screen.
     unseen: u64 = 0
-    /// Home shows: 0 the overview, 1 the notifications.
+    /// Home shows: 0 the overview, 1 the notifications, 2 the settings.
     home_tab: u64 = 0
     set: [u32; 24] = [0u32; 24]
     page: u64 = 0
-    /// What the island of Start holds: Start, or the settings.
-    first_is: Panel = .Start
-    /// And that of the clock: the calendar, or the controls.
+    /// What the island of the clock holds: the calendar, or the controls.
     clock_is: Panel = .Days
     /// Who is greeted.
     name: str = ""
@@ -357,7 +372,7 @@ pub struct State {
 }
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.6.5"
+const VERSION: str = "0.6.6"
 const WIDE: f32 = 2200.0
 /// Rows that fit in Start.
 const ROWS: u64 = 8
@@ -518,12 +533,27 @@ fn look_up(mut s: State) needs { Apps } {
     if ids.len() > 0 { Apps.want_icons(std.bytes.of_str(ids)) }
     s.stale = true
 }
+/// The files Windows found, in place of those from before.
+fn add_files(mut s: State) needs { Files } {
+    s.apps.truncate(s.installed)
+    let none: [u8; 1] = [0u8; 1]
+    let buf: Vec<u8> = Vec.filled(Files.read(mut none), 0u8)
+    let n = std.num.min<u64>(Files.read(mut buf), buf.len())
+    if n > 0 { for f in move files_in(std.text.from_utf8_lossy(buf[0..n])) { s.apps.push(move f) } }
+}
+fn sync_files(mut s: State) needs { Apps, Files } {
+    add_files(mut s)
+    for i in 0..s.found.len() { if s.found[i].app > s.installed { s.found[i].app = 0 } }
+    look_up(mut s)
+}
 /// The installed apps, which Windows has listed anew.
-fn sync_apps(mut s: State) needs { Apps, Order } {
+fn sync_apps(mut s: State) needs { Apps, Order, Files } {
     let none: [u8; 1] = [0u8; 1]
     let buf: Vec<u8> = Vec.filled(Apps.list(mut none), 0u8)
     let n = std.num.min<u64>(Apps.list(mut buf), buf.len())
     s.apps = if n > 0 { entries(std.text.from_utf8_lossy(buf[0..n])) } else { [] }
+    s.installed = s.apps.len()
+    add_files(mut s)
     for i in 0..s.found.len() { s.found[i].app = 0 }
     look_up(mut s)
 }
@@ -534,11 +564,12 @@ fn sync_found(mut s: State, mut sh: ui.Window) needs { Apps, ui.WindowHost } {
     let n: u64 = 0
     while n < s.hits.len() && s.hits[n] < s.apps.len() {
         let at = s.hits[n]
-        if n == s.found.len() { s.found.push(Row { app: 0, image: ui.ImageId.none(), side: 0u32, name: "" }) }
+        if n == s.found.len() { s.found.push(Row { app: 0, image: ui.ImageId.none(), side: 0u32, name: "", place: "" }) }
         if s.found[n].app != at + 1 {
             s.found[n].app = at + 1
             s.found[n].side = 0u32
             s.found[n].name = s.apps[at].name.clone()
+            s.found[n].place = s.apps[at].place.clone()
         }
         if s.found[n].side == 0u32 {
             s.found[n].side = Apps.icon(std.bytes.of_str(icon_id(s.apps[at])), mut px)
@@ -684,7 +715,7 @@ fn pressed(s: State, key: u32) -> Msg {
     .None
 }
 
-fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps, Desk, Clips, Net, Far } {
+fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps, Desk, Clips, Net, Far, Files } {
     match m {
         .None => {}
         .Focus => c.focus(if s.open == .Home { seek_id() } else if s.open == .Controls { pass_id() } else { search_id() })
@@ -832,11 +863,6 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
             s.month = 0
             if s.open == .Controls { s.sub = .All; s.direct = false }
             if s.open == .Controls || s.open == .Days { s.clock_is = s.open }
-            if s.open == .Start || s.open == .Settings { s.first_is = s.open }
-            if s.open == .Settings {
-                s.replacing = Desk.replacing()
-                s.starts = Desk.starts() != 0u32
-            }
             if s.open == .Days { s.due = ""; s.day = 0 }
             if s.open == .Home {
                 s.home_tab = 0
@@ -901,6 +927,8 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
             s.first = 0
             s.chosen = 0
             look_up(mut s)
+            // Files from the last answer that still fit stay until there is a new one.
+            Files.ask(std.bytes.of_str(file_question(s.query)))
         }
         .FindMove { by } => {
             // The row after the last app is the web.
@@ -912,6 +940,10 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
         }
         .FindRun { row } => {
             if row < s.found.len() { run_app(s, s.found[row].app) } else if s.answer.len() > 0 { Clips.copy(std.bytes.of_str(s.answer)) } else if s.query.len() > 0 { Apps.start(std.bytes.of_str(web_address(s.query)), 1u32) }
+            s.open = .None
+        }
+        .FindShow { row } => if row < s.found.len() && s.found[row].app > 0 {
+            Files.show(std.bytes.of_str(s.apps[s.found[row].app - 1].id))
             s.open = .None
         }
         .Power { what } => {
@@ -932,8 +964,12 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
             s.unseen = 0
         }
         .HomeTab { to } => {
+            s.open = .Home
             s.home_tab = to
-            if to == 1 { s.unseen = 0 } else {
+            if to == 1 { s.unseen = 0 } else if to == 2 {
+                s.replacing = Desk.replacing()
+                s.starts = Desk.starts() != 0u32
+            } else {
                 s.clip_paste = false
                 s.clip_query = ""
                 Clips.find(std.bytes.of_str(""))
@@ -985,7 +1021,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
 }
 
 /// Tells the window and the C side what the open panel needs. Runs between turns.
-fn follow(mut s: State, host: u64) needs { Sys, Apps, Net, Far } {
+fn follow(mut s: State, host: u64) needs { Sys, Apps, Net, Far, Files } {
     if Sys.left() != 0u32 { s.open = .None }
     if s.open != s.was_open {
         if s.open != .None {
@@ -994,7 +1030,10 @@ fn follow(mut s: State, host: u64) needs { Sys, Apps, Net, Far } {
             Apps.peek(0u32, 0.0, 1u32)
         }
         if (s.open == .Music) != (s.was_open == .Music) { Sys.want_big(if s.open == .Music { 1u32 } else { 0u32 }) }
-        if (s.open == .Start) != (s.was_open == .Start) { Apps.open(if s.open == .Start { 1u32 } else { 0u32 }) }
+        if (s.open == .Start) != (s.was_open == .Start) {
+            Apps.open(if s.open == .Start { 1u32 } else { 0u32 })
+            Files.ask([])
+        }
         if (s.open == .Controls) != (s.was_open == .Controls) { Sys.want_apps(if s.open == .Controls { 1u32 } else { 0u32 }) }
         if s.open == .Home { Sys.shares(mut s.shares) }
         drop_ask(mut s)
@@ -1009,7 +1048,7 @@ fn follow(mut s: State, host: u64) needs { Sys, Apps, Net, Far } {
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, User32, Sys, Apps, Desk, Clips, Net, Far, Order } {
+    provide { ui.WindowHost, User32, Sys, Apps, Desk, Clips, Net, Far, Order, Files } {
         if Desk.helper() != 0u32 { return 0u8 }
         let r = ui.app.Runner.open<Win, Msg>()
         defer r.close()
@@ -1067,7 +1106,7 @@ pub fn main() -> u8 {
                 let _ = r.send(mut s, .Bar, pressed(s, key), { mut s, move m, mut c => on(mut s, move m, mut c) })
                 r.invalidate(.Bar)
             }
-            if s.open == .Settings { s.replacing = Desk.replacing() }
+            if s.open == .Home && s.home_tab == 2 { s.replacing = Desk.replacing() }
             let rev = Sys.rev()
             if rev != s.rev {
                 s.rev = rev
@@ -1091,6 +1130,14 @@ pub fn main() -> u8 {
                         s.icon_rev = icons
                         sync_found(mut s, mut sh)
                     }
+                    let files = Files.rev()
+                    if files != s.files_rev {
+                        s.files_rev = files
+                        if s.open == .Start && s.installed > 0 {
+                            sync_files(mut s)
+                            sync_found(mut s, mut sh)
+                        }
+                    }
                 })
                 r.invalidate(.Bar)
             }
@@ -1100,6 +1147,10 @@ pub fn main() -> u8 {
             }
             if Far.rev() != s.info.rev {
                 sync_far(mut s)
+                r.invalidate(.Bar)
+            }
+            if s.mark.is_none() && s.open == .Home && s.home_tab == 2 {
+                r.with_window(.Bar, |mut sh| { s.mark = sh.replace_image(s.mark, mark_pixels(), MARK_SIDE, MARK_SIDE) })
                 r.invalidate(.Bar)
             }
             if s.stale {
@@ -1116,6 +1167,7 @@ pub fn main() -> u8 {
             // Start has closed and the window is small again: its pictures go too.
             if !s.tall && s.apps.len() > 0 {
                 s.apps = []
+                s.installed = 0
                 s.hits = []
                 r.with_window(.Bar, |mut sh| sync_found(mut s, mut sh))
             }
