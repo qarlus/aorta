@@ -100,13 +100,12 @@ const B_CLOCK: u64 = 2
 const B_MUSIC: u64 = 3
 const B_TRAY: u64 = 4
 const B_HOME: u64 = 5
-const B_BELL: u64 = 6
 /// How many there are; as one of them, none.
-const PILLS: u64 = 7
+const PILLS: u64 = 6
 /// Their names in order.txt.
-const PILL_KEYS: [str; 7] = ["start", "apps", "clock", "music", "programs", "home", "bell"]
+const PILL_KEYS: [str; 6] = ["start", "apps", "clock", "music", "programs", "home"]
 
-fn order_at_first() -> Vec<u64> { [B_START, B_APPS, B_HOME, B_MUSIC, B_TRAY, B_BELL, B_CLOCK] }
+fn order_at_first() -> Vec<u64> { [B_START, B_APPS, B_HOME, B_MUSIC, B_TRAY, B_CLOCK] }
 
 /// The names in `text`, each once; what isn't named comes last, but Home, which older files don't have, after the apps.
 fn order_of(text: str) -> Vec<u64> {
@@ -128,7 +127,7 @@ fn place_in(order: Vec<u64>, k: u64) -> u64 {
 
 test "an order reads back, and forgets nothing" {
     assert order_of("") == order_at_first()
-    assert order_of("bell clock bell nonsense") == [B_BELL, B_CLOCK, B_START, B_APPS, B_HOME, B_MUSIC, B_TRAY]
-    assert order_of("start apps music bell programs controls clock") == [B_START, B_APPS, B_HOME, B_MUSIC, B_BELL, B_TRAY, B_CLOCK]
-    assert order_of("home start") == [B_HOME, B_START, B_APPS, B_CLOCK, B_MUSIC, B_TRAY, B_BELL]
+    assert order_of("bell clock clock nonsense") == [B_CLOCK, B_START, B_APPS, B_HOME, B_MUSIC, B_TRAY]
+    assert order_of("start apps music bell programs controls clock") == [B_START, B_APPS, B_HOME, B_MUSIC, B_TRAY, B_CLOCK]
+    assert order_of("home start") == [B_HOME, B_START, B_APPS, B_CLOCK, B_MUSIC, B_TRAY]
 }

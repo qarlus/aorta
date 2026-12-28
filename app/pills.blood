@@ -8,20 +8,20 @@ const GAP: f32 = 8.0
 
 /// Where a pill is, and who is beside it, for the pointer that moves it.
 @derive(Copy) pub struct Place {
-    pill: u64 = 7
+    pill: u64 = 6
     x: f32 = 0.0
-    before: u64 = 7
+    before: u64 = 6
     before_mid: f32 = 0.0
-    after: u64 = 7
+    after: u64 = 6
     after_mid: f32 = 0.0
 }
 
 fn panel_of(s: State, k: u64) -> Panel {
-    if k == B_START { s.first_is } else if k == B_HOME { .Home } else if k == B_MUSIC { .Music } else if k == B_TRAY { .Tray } else if k == B_CLOCK { s.clock_is } else if k == B_BELL { .Notes } else { .None }
+    if k == B_START { s.first_is } else if k == B_HOME { .Home } else if k == B_MUSIC { .Music } else if k == B_TRAY { .Tray } else if k == B_CLOCK { s.clock_is } else { .None }
 }
 
 fn shown(s: State, k: u64) -> bool {
-    if k == B_START { s.rev > 0u32 } else if k == B_APPS { s.tasks.len() > 0 } else if k == B_MUSIC { s.sys.has_media != 0u32 && has(s, P_MUSIC) } else if k == B_TRAY { s.tray.len() > 0 && has(s, P_TRAY) } else if k == B_HOME { has(s, P_HOME) || s.open == .Home } else if k == B_BELL { s.notes_rev > 0u32 && has(s, P_BELL) } else { true }
+    if k == B_START { s.rev > 0u32 } else if k == B_APPS { s.tasks.len() > 0 } else if k == B_MUSIC { s.sys.has_media != 0u32 && has(s, P_MUSIC) } else if k == B_TRAY { s.tray.len() > 0 && has(s, P_TRAY) } else if k == B_HOME { has(s, P_HOME) || s.open == .Home } else { true }
 }
 
 /// How wide a pill wants to be, closed.
@@ -34,7 +34,8 @@ fn rest_of(mut v: ui.View<Msg>, s: State, k: u64) -> f32 {
     }
     if k == B_HOME {
         let (left, words) = home_widths(mut v, s)
-        return left + words + 45.0
+        let more = bell_width(s)
+        return left + words + 45.0 + (if more > 0.0 { more - 2.0 } else { 0.0 })
     }
     if k == B_MUSIC {
         let (title, artist, art) = song_widths(mut v, s)
@@ -44,7 +45,6 @@ fn rest_of(mut v: ui.View<Msg>, s: State, k: u64) -> f32 {
         let few = few_icons(s)
         return if few > 0 { few.to_f32() * 28.0 + 44.0 } else { PILL }
     }
-    if k == B_BELL { return if s.notes.len() > 0 { 58.0 } else { 40.0 } }
     PILL
 }
 
@@ -53,8 +53,7 @@ fn size_of(s: State, k: u64) -> ui.Size {
     if k == B_HOME { return ui.Size { w: HOME_W, h: HOME_H } }
     if k == B_MUSIC { return ui.Size { w: 340.0, h: if s.song[1] > 0.0 { 526.0 } else { 486.0 } } }
     if k == B_TRAY { return ui.Size { w: 320.0, h: tray_height(s) } }
-    if k == B_CLOCK { return if s.clock_is == .Controls { ui.Size { w: 360.0, h: controls_height(s) } } else { ui.Size { w: DAYS_W, h: DAYS_H } } }
-    ui.Size { w: 360.0, h: notes_height(s) }
+    if s.clock_is == .Controls { ui.Size { w: 360.0, h: controls_height(s) } } else { ui.Size { w: DAYS_W, h: DAYS_H } }
 }
 
 fn shape(mut v: ui.View<Msg>, s: State, k: u64, to: f32) -> Shape {
@@ -90,11 +89,11 @@ fn grab(mut v: ui.View<Msg>, s: State, p: Place, move msg: Msg) {
 }
 
 fn pills(mut v: ui.View<Msg>, s: State) {
-    let ids: [u64; 7] = [0; 7]
-    let to: [f32; 7] = [0.0; 7]
-    let x: [f32; 7] = [0.0; 7]
-    let goal: [f32; 7] = [0.0; 7]
-    let shapes: [Shape; 7] = [Shape {}; 7]
+    let ids: [u64; 6] = [0; 6]
+    let to: [f32; 6] = [0.0; 6]
+    let x: [f32; 6] = [0.0; 6]
+    let goal: [f32; 6] = [0.0; 6]
+    let shapes: [Shape; 6] = [Shape {}; 6]
     let n: u64 = 0
     let total: f32 = -GAP
     let mid = PILLS
@@ -173,12 +172,6 @@ fn pill(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape) {
             // Makes room at the end: the signs have some around them already.
             if signs(s) > 0 { v.spacer("end", .Fixed(0.0), .Fixed(1.0)) }
         }, { mut v, q => if s.clock_is == .Controls { controls_panel(mut v, s, q) } else { days_panel(mut v, s, q) } })
-    } else if p.pill == B_BELL {
-        let count = s.notes.len()
-        island(mut v, s, p, sh, base(s), { mut v =>
-            sign(mut v, "bell", "bell", 15.0, if s.unseen > 0 { orange() } else { white(0.95) })
-            if count > 0 { line(mut v, "n", if count > 9 { "9+" } else { "${count}" }, 13.0, ui.FACE_SEMIBOLD, if s.unseen > 0 { orange() } else { white(0.6) }) }
-        }, { mut v, q => notes_panel(mut v, s, q) })
     } else {
         let (left, words) = home_widths(mut v, s)
         island(mut v, s, p, sh, base(s), { mut v =>
@@ -187,6 +180,7 @@ fn pill(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape) {
                 v.row("left", ui.Box { w: .Fixed(left - 34.0) }) { mut v => line(mut v, "t", countdown(s), 13.0, ui.FACE_SEMIBOLD, orange()) }
             } else { v.rect("dot", ui.Box { w: .Fixed(7.0), h: .Fixed(7.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(accent(s)) }) }) }
             v.row("hello", ui.Box { w: .Fixed(words) }) { mut v => line(mut v, "t", hello(s), 13.0, ui.FACE_SEMIBOLD, white(0.95)) }
+            if has_bell(s) { bell(mut v, s, p) }
         }, { mut v, q => home_panel(mut v, s, q) })
     }
 }

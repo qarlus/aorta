@@ -7,17 +7,16 @@ A bar for the top or bottom of your Windows 11 screen, written in [Blood](https:
 Each pill grows into a panel when you click it:
 
 - **Start:** your apps, and a search that finds them, the pages of Windows' settings, and the answer to a sum.
-- **Apps:** what is pinned and what is open. Point at one to see its windows, right-click it for its menu.
+- **Apps:** what is pinned and what is open. Point at one to see its windows, click it to bring it to the front or, if it is there, to put it away, right-click it for its menu.
 - **Music:** what is playing, with its cover, a seek bar and the buttons.
 - **Tray:** the icons of programs that run in the background. Clicks go on to the program.
 - **Clock:** the calendar with your plans (`lunch 13:00`, `gym tomorrow 7am`). For a moment after you turn the volume it shows how loud it is. Beside it are small signs; each opens a panel of its own, the arrow opens all controls.
   - *Tailscale:* switch it on and off, see who is online, copy an address.
   - *Servers:* those of your Tailscale network and `.ssh/config`, and your [boxd](https://boxd.sh) machines. Click one for a terminal.
   - *Network:* the cable, and Wi-Fi networks to join. With location switched off, Windows only tells of the saved ones; "All networks" opens its own list.
-  - *Sound:* where it plays and how loud, also of each app. A click on an app's icon mutes it. An Arctis Nova Pro Wireless, whose volume Windows can't change, is turned at its base station over USB, by the slider and by the volume keys; it needs no SteelSeries program.
+  - *Sound:* where it plays, with the other devices a click away, and how loud, also of each app. A click on an app's icon mutes it. An Arctis Nova Pro Wireless, whose volume Windows can't change, is turned at its base station over USB, by the slider and by the volume keys; it needs no SteelSeries program.
   - Bluetooth devices with their battery are behind the arrow; headphones and speakers connect from there.
-- **Bell:** the notifications Windows keeps.
-- **Home:** behind the greeting: what you copied, a to-do list, a focus timer, memory and free space.
+- **Home:** behind the greeting: what you copied, a to-do list, a focus timer, memory and free space. The notifications Windows keeps are its second tab; a bell in the pill counts them and opens it.
 
 While it runs, the Windows taskbar is out of the way. It comes back as soon as the bar ends, also after a crash: a second, tiny process sees to that.
 

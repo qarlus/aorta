@@ -1,4 +1,4 @@
-/// Home: what was copied on the left, a focus timer and what is to do on the right. And the calendar, behind the clock.
+/// Home: what was copied on the left, a focus timer and what is to do on the right; the notifications in a second tab. And the calendar, behind the clock.
 /// The arrangement follows Smooth's (GPL-3.0): crates/shell/src/views/home.rs.
 namespace aorta
 
@@ -310,16 +310,36 @@ fn share(mut v: ui.View<Msg>, key: str, used: f32, all: f32, color: ui.Color, te
     }
 }
 
+fn home_tab(mut v: ui.View<Msg>, s: State, key: str, text: str, more: str, to: u64) {
+    let on = s.home_tab == to
+    let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(if on { grey(52u8) } else { ui.Color.clear() }), hover_bg: .Some(grey(if on { 52u8 } else { 38u8 })) })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(32.0), gap: 7.0, align: .Center, pad: ui.Insets.xy(14.0, 0.0), style: look }) { mut v =>
+        v.on_click(.HomeTab { to })
+        v.describe_click_label(text)
+        line(mut v, "t", text, 13.0, ui.FACE_MEDIUM, white(if on { 1.0 } else { 0.65 }))
+        if more.len() > 0 { line(mut v, "n", more, 12.5, ui.FACE_SEMIBOLD, if s.unseen > 0 { orange() } else { white(0.45) }) }
+    }
+}
+
 fn home_panel(mut v: ui.View<Msg>, s: State, q: f32) {
     let w = HOME_W - 32.0
     let clips = has(s, P_CLIPS)
+    let notes = has(s, P_BELL)
+    let first = !notes || s.home_tab == 0
     // Without the history the rest has the room to itself.
     let right = if clips { RIGHT_W } else { w }
     v.col("in", ui.Box { w: .Fixed(HOME_W), gap: 6.0, pad: ui.Insets { left: 16.0, right: 16.0, top: 12.0, bottom: 0.0 } }) { mut v =>
         v.row("head", ui.Box { w: .Fixed(w), h: .Fixed(46.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { opacity: part(s, q, 0, 4) }) }) { mut v =>
             line(mut v, "g", hello(s), 22.0, ui.FACE_SEMIBOLD, white(1.0))
+            v.space()
+            if notes {
+                v.row("tabs", ui.Box { w: .Hug, h: .Fixed(32.0), gap: 4.0 }) { mut v =>
+                    home_tab(mut v, s, "first", "Overview", "", 0)
+                    home_tab(mut v, s, "notes", "Notifications", if s.notes.len() > 0 { note_count(s) } else { "" }, 1)
+                }
+            }
         }
-        v.row("body", ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
+        if !first { notes_list(mut v, s, w, LIST_H + 88.0, part(s, q, 1, 4)) } else { v.row("body", ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
             if clips {
                 let a = part(s, q, 1, 4)
                 v.col("left", ui.Box { w: .Fixed(LEFT_W), gap: 8.0 }) { mut v =>
@@ -343,17 +363,19 @@ fn home_panel(mut v: ui.View<Msg>, s: State, q: f32) {
                 v.field("new", "Add something to do", s.draft, ui.FieldSpec { w: .Fixed(right), h: .Fixed(36.0), style: look }) { move text => .Draft { text: move text } }
                 v.on_key(.Enter, ui.Mods {}, .TodoAdd)
             }
-        }
+        } }
         v.row("foot", ui.Box { w: .Fixed(w), h: .Fixed(40.0), gap: 20.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { opacity: part(s, q, 3, 4) }) }) { mut v =>
             share(mut v, "mem", s.shares[0], s.shares[1], accent(s), "${std.f32.round(100.0 * s.shares[0] / std.num.max<f32>(s.shares[1], 0.01)).to_u32()}% of memory used")
             share(mut v, "disk", s.shares[2], s.shares[3], green(), "${std.f32.round(s.shares[3] - s.shares[2]).to_u32()} GB free on C:")
             v.space()
-            if clips && s.clips.len() > 0 && s.clip_query.len() == 0 {
+            let wipe = if first { clips && s.clips.len() > 0 && s.clip_query.len() == 0 } else { s.notes.len() > 0 }
+            if wipe {
+                let what = if first { "Clear the clipboard" } else { "Clear all notifications" }
                 let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(white(0.09)) })
                 v.row("clear", ui.Box { w: .Hug, h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
-                    v.on_click(.Clip { id: 0u32, what: 4u32 })
-                    v.describe_click_label("Clear the clipboard history, except what is pinned")
-                    line(mut v, "t", "Clear the clipboard", 12.0, ui.FACE_MEDIUM, white(0.6))
+                    v.on_click(if first { .Clip { id: 0u32, what: 4u32 } } else { .Note { id: 0u32, what: 2u32 } })
+                    v.describe_click_label(what)
+                    line(mut v, "t", what, 12.0, ui.FACE_MEDIUM, white(0.6))
                 }
             }
         }

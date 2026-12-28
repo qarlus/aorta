@@ -31,6 +31,10 @@ pub struct Icon { id: u32 = 0, rev: u32 = 0, w: u32 = 0, h: u32 = 0, tail: u32 =
 @repr(C) @derive(Copy)
 pub struct App { id: u32 = 0, active: u32 = 0, volume: f32 = 0.0, muted: u32 = 0, side: u32 = 0, name: [u8; 64] = [0u8; 64] }
 
+/// Same layout as `BarOut`: something sound can come out of.
+@repr(C) @derive(Copy)
+pub struct Out { id: u32 = 0, used: u32 = 0, form: u32 = 0, maker: [u8; 128] = [0u8; 128], part: [u8; 128] = [0u8; 128] }
+
 /// Same layout as `BarTask` in `win/bar_win.h`.
 @repr(C) @derive(Copy)
 pub struct TaskInfo { id: u32 = 0, side: u32 = 0, windows: u32 = 0, pinned: u32 = 0, active: u32 = 0, asks: u32 = 0, name: [u8; 96] = [0u8; 96] }
@@ -117,6 +121,8 @@ pub extern service Sys {
     fn app_pixels(id: u32, mut out: [u8]) -> u64 = "bar_app_pixels"
     /// Below 0: mutes it, or not.
     fn app_volume(id: u32, v: f32) = "bar_app_volume"
+    fn out_at(i: u64, mut out: Out) -> u32 = "bar_out_at"
+    fn play_on(id: u32) = "bar_play_on"
     fn front_rev() -> u32 = "bar_front_rev"
     fn left() -> u32 = "bar_left"
     fn host(host: u64) = "bar_host"
@@ -139,13 +145,14 @@ pub extern service Sys {
 
 @derive(Copy, Eq) pub enum Win { Bar }
 /// The island that is open as a panel, if any.
-@derive(Copy, Eq) pub enum Panel { None, Start, Menu, Controls, Music, Home, Days, Notes, Tray, Settings }
+@derive(Copy, Eq) pub enum Panel { None, Start, Menu, Controls, Music, Home, Days, Tray, Settings }
 pub enum Msg {
     None, Tick, Song, Mute, Close, Shrink
     Show { panel: Panel }
     Act { what: u32 }
     Volume { to: f32 }
     AppVolume { id: u32, to: f32 }
+    PlayOn { id: u32 }
     Seek { to: f32, done: bool }
     Media { button: u32 }
     Tray { id: u32, button: u32, again: u32, x: f32, y: f32, w: f32, h: f32 }
@@ -161,7 +168,9 @@ pub enum Msg {
     MonthMove { by: i64 }
     /// For `Desk.note`.
     Note { id: u32, what: u32 }
-    NotesMove { by: i64 }
+    /// Home, with its notifications in front, or away again. And its tabs.
+    Bell
+    HomeTab { to: u64 }
     Starts
     /// A setting, and which page of them is open.
     Set { which: u32, to: u32 }
@@ -236,6 +245,8 @@ pub struct State {
     big: ui.ImageId = ui.ImageId.none()
     tray: Vec<Shown> = []
     players: Vec<Player> = []
+    /// What else it could come out of.
+    outs: Vec<Out> = []
     /// What the sound comes out of.
     device: str = ""
     /// Seconds into the song, and its length.
@@ -274,9 +285,10 @@ pub struct State {
     stale: bool = false
     notes: Vec<Note> = []
     notes_rev: u32 = 0
-    /// How many came since the panel was last open, and the first one it shows.
+    /// How many came since they were last on screen.
     unseen: u64 = 0
-    note_first: u64 = 0
+    /// Home shows: 0 the overview, 1 the notifications.
+    home_tab: u64 = 0
     set: [u32; 24] = [0u32; 24]
     page: u64 = 0
     /// What the island of Start holds: Start, or the settings.
@@ -313,8 +325,8 @@ pub struct State {
     ask: u32 = 0
     pass: str = ""
     pass_shown: bool = false
-    pull: u64 = 7
-    moved: u64 = 7
+    pull: u64 = 6
+    moved: u64 = 6
     held_from: f32 = 0.0
     held_x: f32 = 0.0
     focus: bool = false
@@ -345,12 +357,11 @@ pub struct State {
 }
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.6.4"
+const VERSION: str = "0.6.5"
 const WIDE: f32 = 2200.0
 /// Rows that fit in Start.
 const ROWS: u64 = 8
 /// Notifications shown at once.
-const NOTES: u64 = 7
 const SHORT: f32 = 60.0
 /// `Sys.act`: turns Windows light or dark.
 const DARK: u32 = 100
@@ -430,8 +441,7 @@ fn sync_notes(mut s: State, mut sh: ui.Window) needs { Desk, ui.WindowHost } {
         if !kept { sh.release_image(o.image) }
     }
     s.notes = move next
-    s.unseen = if s.open == .Notes { 0 } else { std.num.min<u64>(s.unseen, s.notes.len()) }
-    if s.note_first >= s.notes.len() { s.note_first = 0 }
+    s.unseen = if s.open == .Home && s.home_tab == 1 { 0 } else { std.num.min<u64>(s.unseen, s.notes.len()) }
 }
 
 /// The titles of the windows of the app whose menu is open.
@@ -579,10 +589,18 @@ fn sync(mut s: State, mut sh: ui.Window) needs { Sys, User32, ui.WindowHost } {
         sh.release_image(s.big)
         s.big = ui.ImageId.none()
     }
-    if s.sys.apps_rev != was.apps_rev { sync_players(mut s, mut sh) }
+    if s.sys.apps_rev != was.apps_rev { sync_players(mut s, mut sh); sync_outs(mut s) }
     if s.sys.tray_rev != was.tray_rev { sync_tray(mut s, mut sh) }
     if s.held < 0.0 { Sys.time(mut s.song) }
     s.dark = Sys.dark() != 0u32
+}
+
+fn sync_outs(mut s: State) needs { Sys } {
+    let next: Vec<Out> = []
+    let o = Out {}
+    let i: u64 = 0
+    while Sys.out_at(i, mut o) != 0u32 { if o.used == 0u32 { next.push(o) }; i += 1 }
+    s.outs = move next
 }
 
 fn sync_players(mut s: State, mut sh: ui.Window) needs { Sys, ui.WindowHost } {
@@ -658,7 +676,7 @@ fn sync_tray(mut s: State, mut sh: ui.Window) needs { Sys, ui.WindowHost } {
 fn pressed(s: State, key: u32) -> Msg {
     if key == 1u32 { return .Show { panel: .Start } }
     if key == 2u32 { return .Show { panel: .Controls } }
-    if key == 3u32 { return .Show { panel: .Notes } }
+    if key == 3u32 { return if has(s, P_BELL) { .Bell } else { .None } }
     if key == 4u32 { return if s.tray.len() > 0 { .Show { panel: .Tray } } else { .None } }
     if key == 5u32 { return .Clips }
     let at = (key % 10u32).to_u64()
@@ -675,7 +693,8 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
             Apps.peek(id, x, 0u32)
         }
         .Clips => {
-            s.open = if s.open == .Home { .None } else { .Home }
+            s.open = if s.open == .Home && s.home_tab == 0 { .None } else { .Home }
+            s.home_tab = 0
             s.clip_paste = true
             s.clip_at = 0
             s.clip_query = ""
@@ -818,9 +837,9 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
                 s.replacing = Desk.replacing()
                 s.starts = Desk.starts() != 0u32
             }
-            if s.open == .Notes { s.unseen = 0; s.note_first = 0 }
             if s.open == .Days { s.due = ""; s.day = 0 }
             if s.open == .Home {
+                s.home_tab = 0
                 s.clip_paste = false
                 s.clip_query = ""
                 Clips.find(std.bytes.of_str(""))
@@ -857,6 +876,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
             for i in 0..s.players.len() { if s.players[i].id == id { if to < 0.0 { s.players[i].muted = !s.players[i].muted } else { s.players[i].volume = ui.clamp01(to); if to > 0.0 { s.players[i].muted = false } } } }
             Sys.app_volume(id, to)
         }
+        .PlayOn { id } => Sys.play_on(id)
         .Seek { to, done } => {
             s.held = if done { -1.0 } else { ui.clamp01(to) * s.song[1] }
             s.song[0] = ui.clamp01(to) * s.song[1]
@@ -906,9 +926,18 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
             Desk.note(id, what)
             if what == 0u32 { s.open = .None }
         }
-        .NotesMove { by } => {
-            let most = std.num.max<i64>(s.notes.len().to_i64() - NOTES.to_i64(), 0)
-            s.note_first = std.num.clamp<i64>(s.note_first.to_i64() + by, 0, most).to_u64()
+        .Bell => {
+            s.open = if s.open == .Home && s.home_tab == 1 { .None } else { .Home }
+            s.home_tab = 1
+            s.unseen = 0
+        }
+        .HomeTab { to } => {
+            s.home_tab = to
+            if to == 1 { s.unseen = 0 } else {
+                s.clip_paste = false
+                s.clip_query = ""
+                Clips.find(std.bytes.of_str(""))
+            }
         }
         .Starts => {
             s.starts = !s.starts

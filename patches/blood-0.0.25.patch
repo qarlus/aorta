@@ -1970,7 +1970,7 @@ index a3c1740c06c1fff13588e0f193d65493e8264420..583084c9e46180dd2ab57acef9f157c0
      { "sun.max",                                  "\xEE\x9C\x86", "\xE2\x98\x80", true }, // E706 Brightness / ☀
      { "pencil.and.outline",                       "\xEE\xA4\xA9", "/",            true }, // E929 Handwriting / /
      { "pencil.tip",                               "\xEE\xB5\xA3", "/",            true }, // ED63 Pencil / /
-@@ -4569,6 +4628,15 @@ static const WinIconMap k_win_icon_map[] = {
+@@ -4569,6 +4628,16 @@ static const WinIconMap k_win_icon_map[] = {
      { "person.2.slash",                           "\xEE\xA3\xB8", "x",            true }, // E8F8 BlockContact / x
      { "person.2.wave.2",                          "\xEE\x9C\x96", "o",            true }, // E716 People / o
      { "timer",                                    "\xEE\xA4\x96", "o",            true }, // E916 Stopwatch / o
@@ -1983,6 +1983,7 @@ index a3c1740c06c1fff13588e0f193d65493e8264420..583084c9e46180dd2ab57acef9f157c0
 +    { "backward.fill",                            "\xEE\xA2\x92", "<",            true }, // E892 Previous / <
 +    { "forward.fill",                             "\xEE\xA2\x93", ">",            true }, // E893 Next / >
 +    { "music.note",                               "\xEE\xB1\x8F", "*",            true }, // EC4F MusicNote / *
++    { "headphones",                               "\xEE\x9F\xB6", "*",            true }, // E7F6 Headphone / *
  };
  
  static void *win_ensure_buf(void *ptr, size_t *cap, size_t need, size_t elem_size) {

@@ -1,60 +1,54 @@
-/// The notifications behind the bell.
+/// The notifications: a tab of Home, and the bell in its pill.
 namespace aorta
 
-const NOTE_H: f32 = 72.0
-
-fn notes_height(s: State) -> f32 { 14.0 + 30.0 + 8.0 + std.num.max<u64>(std.num.min<u64>(s.notes.len(), NOTES), 1).to_f32() * (NOTE_H + 6.0) + 8.0 }
+const NOTE_H: f32 = 62.0
 
 fn ago(minutes: u32) -> str {
     if minutes < 1u32 { "now" } else if minutes < 60u32 { "${minutes} min" } else if minutes < 1440u32 { "${minutes / 60u32} h" } else { "${minutes / 1440u32} d" }
 }
 
-fn note_row(mut v: ui.View<Msg>, n: Note, a: f32) {
+fn note_row(mut v: ui.View<Msg>, n: Note, w: f32) {
     let id = n.info.id
-    let look = v.style(ui.Style { opacity: a, radius: 15.0, corners: .Squircle, bg: .Some(card_color()), hover_bg: .Some(lifted()), pressed_bg: .Some(rim()) })
-    v.row_at("note", id.to_u64(), ui.Box { w: .Fixed(332.0), h: .Fixed(NOTE_H), gap: 11.0, align: .Center, pad: ui.Insets { left: 12.0, right: 6.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
+    let look = v.style(ui.Style { radius: 15.0, corners: .Squircle, bg: .Some(card_color()), hover_bg: .Some(lifted()), pressed_bg: .Some(rim()) })
+    let room = w - 116.0
+    v.row_at("note", id.to_u64(), ui.Box { w: .Fixed(w), h: .Fixed(NOTE_H), gap: 13.0, align: .Center, pad: ui.Insets { left: 14.0, right: 8.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
         v.on_click(.Note { id, what: 0u32 })
         v.describe_click_label(n.title)
-        if !n.image.is_none() { v.image("i", ui.Size { w: 26.0, h: 26.0 }, n.image) } else { sign(mut v, "i", "bell", 18.0, white(0.7)) }
-        v.col("t", ui.Box { w: .Fixed(246.0), gap: 1.0 }) { mut v =>
-            v.row("h", ui.Box { w: .Fixed(246.0), gap: 6.0 }) { mut v =>
-                v.row("a", ui.Box { w: .Fixed(180.0) }) { mut v => line(mut v, "t", n.app, 11.0, ui.FACE_MEDIUM, white(0.5)) }
+        if !n.image.is_none() { v.image("i", ui.Size { w: 28.0, h: 28.0 }, n.image) } else { v.row("i", ui.Box { w: .Fixed(28.0), justify: .Center }) { mut v => sign(mut v, "s", "bell", 18.0, white(0.7)) } }
+        v.col("t", ui.Box { w: .Fixed(room), gap: 2.0 }) { mut v =>
+            v.row("s", ui.Box { w: .Fixed(room), gap: 10.0, align: .Center }) { mut v =>
+                v.row("a", ui.Box { w: .Fixed(room - 190.0) }) { mut v => line(mut v, "t", n.title, 13.5, ui.FACE_SEMIBOLD, white(0.95)) }
                 v.space()
-                line(mut v, "w", ago(n.info.minutes), 11.0, 0u8, white(0.45))
+                v.row("w", ui.Box { w: .Fixed(180.0), justify: .End }) { mut v => line(mut v, "t", "${n.app}  ·  ${ago(n.info.minutes)}", 11.5, 0u8, white(0.45)) }
             }
-            v.row("s", ui.Box { w: .Fixed(246.0) }) { mut v => line(mut v, "t", n.title, 13.0, ui.FACE_SEMIBOLD, white(0.95)) }
-            if n.body.len() > 0 { v.row("b", ui.Box { w: .Fixed(246.0) }) { mut v => line(mut v, "t", n.body, 12.0, 0u8, white(0.65)) } }
+            if n.body.len() > 0 { v.row("b", ui.Box { w: .Fixed(room) }) { mut v => line(mut v, "t", n.body, 12.5, 0u8, white(0.65)) } }
         }
-        glyph(mut v, "x", "xmark", "Remove", 26.0, 10.0, 0.6, .Note { id, what: 1u32 })
+        v.space()
+        glyph(mut v, "x", "xmark", "Remove", 28.0, 10.0, 0.6, .Note { id, what: 1u32 })
     }
 }
 
-fn notes_panel(mut v: ui.View<Msg>, s: State, q: f32) {
-    v.col("all", ui.Box { w: .Fixed(360.0), gap: 8.0, pad: ui.Insets { left: 14.0, right: 14.0, top: 14.0, bottom: 14.0 } }) { mut v =>
-        v.row("head", ui.Box { w: .Fixed(332.0), h: .Fixed(30.0), align: .Center, pad: ui.Insets { left: 6.0, right: 0.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: part(s, q, 0, 4) }) }) { mut v =>
-            line(mut v, "t", "Notifications", 14.5, ui.FACE_SEMIBOLD, white(0.95))
-            v.space()
-            if s.notes.len() > 0 {
-                let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(card_color()), hover_bg: .Some(lifted()), pressed_bg: .Some(rim()) })
-                v.row("clear", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: look }) { mut v =>
-                    v.on_click(.Note { id: 0u32, what: 2u32 })
-                    v.describe_click_label("Clear all notifications")
-                    line(mut v, "t", "Clear all", 12.0, ui.FACE_MEDIUM, white(0.85))
-                }
-            }
+fn notes_list(mut v: ui.View<Msg>, s: State, w: f32, h: f32, a: f32) {
+    v.col("notes", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { opacity: a }) }) { mut v =>
+        if s.notes.len() == 0 { nothing(mut v, "bell", "Nothing new", "What your programs tell you waits here", w, h) } else {
+            v.scroll("list", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 6.0 }) { mut v => for n in s.notes { note_row(mut v, n, w) } }
         }
-        v.col("rows", ui.Box { w: .Fixed(332.0), h: .Hug, gap: 6.0 }) { mut v =>
-            if s.notes.len() == 0 {
-                v.row("none", ui.Box { w: .Fixed(332.0), h: .Fixed(NOTE_H), align: .Center, justify: .Center, style: v.style(ui.Style { opacity: part(s, q, 1, 4) }) }) { mut v => line(mut v, "t", "Nothing new", 13.0, 0u8, white(0.5)) }
-            }
-            let last = std.num.min<u64>(s.note_first + NOTES, s.notes.len())
-            for i in s.note_first..last { note_row(mut v, s.notes[i], part(s, q, std.num.min<u64>(i - s.note_first + 1, 3), 4)) }
-        }
-        v.on_input { move e =>
-            match e.kind {
-                .Wheel { dy, .. } => if dy == 0.0 { .Pass } else { .Send(.NotesMove { by: if dy > 0.0 { 1i64 } else { -1i64 } }) }
-                _ => .Pass
-            }
-        }
+    }
+}
+
+/// How many there are, for the bell and the tab.
+fn note_count(s: State) -> str { if s.notes.len() > 9 { "9+" } else { "${s.notes.len()}" } }
+fn has_bell(s: State) -> bool { s.notes.len() > 0 && has(s, P_BELL) }
+/// The room the bell takes in the pill of Home, if anything waits behind it.
+fn bell_width(s: State) -> f32 { if !has_bell(s) { 0.0 } else if s.notes.len() > 9 { 52.0 } else { 45.0 } }
+fn bell(mut v: ui.View<Msg>, s: State, p: Place) {
+    let color = if s.unseen > 0 { orange() } else { white(0.7) }
+    let look = v.style(ui.Style { radius: 13.0, hover_bg: .Some(white(0.16)), pressed_bg: .Some(white(0.26)) })
+    v.row("bell", ui.Box { w: .Fixed(bell_width(s)), h: .Fixed(26.0), gap: 5.0, align: .Center, justify: .Center, style: look }) { mut v =>
+        v.on_click(.Bell)
+        grab(mut v, s, p, .Bell)
+        v.describe_click_label("Notifications")
+        sign(mut v, "i", "bell", 14.0, color)
+        line(mut v, "n", note_count(s), 13.0, ui.FACE_SEMIBOLD, color)
     }
 }

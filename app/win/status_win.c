@@ -19,7 +19,7 @@ typedef M(Manager) Media;
 typedef M() Session;
 typedef __x_ABI_CWindows_CStorage_CStreams_CIRandomAccessStreamReference StreamRef;
 
-enum { VOLUME = 1, DEVICE = 2, NET = 4, SESSION = 8, SONG = 16, PLAY = 32, SET_VOLUME = 64, SET_MUTE = 128, PREV = 256, TOGGLE = 512, NEXT = 1024, TIME = 2048, SEEK = 4096, BIG = 8192, APPS = 16384, APP_SET = 32768 };
+enum { VOLUME = 1, DEVICE = 2, NET = 4, SESSION = 8, SONG = 16, PLAY = 32, SET_VOLUME = 64, SET_MUTE = 128, PREV = 256, TOGGLE = 512, NEXT = 1024, TIME = 2048, SEEK = 4096, BIG = 8192, APPS = 16384, APP_SET = 32768, OUTS = 65536, OUT_SET = 131072 };
 enum { COVER = 56, BIG_COVER = 340, MAX_APPS = 6, APPS_REFRESH_MS = 1000, WIFI_REFRESH_MS = 15000, WINRT_TIMEOUT_MS = 3000 };
 
 static SRWLOCK g_mu = SRWLOCK_INIT;
@@ -35,7 +35,7 @@ static Face g_faces[FACES];                       // Icons of programs with soun
 static double g_pos, g_len;                       // Seconds, `g_pos` as of `g_pos_at`
 static ULONGLONG g_pos_at;
 static volatile LONG g_todo, g_rev, g_want_volume, g_want_mute, g_want_big, g_want_apps, g_want_seek, g_app_volume;
-static volatile LONG g_app_id;
+static volatile LONG g_app_id, g_out_id;
 static HANDLE g_wake;
 static DWORD g_ui_thread;
 
@@ -655,6 +655,7 @@ static DWORD WINAPI run(void *arg) {
     Song song = { 0 };
     bool first = true;
     for (LONG what = DEVICE;;) {
+        if ((what & OUT_SET) && bar_out_use(all, (uint32_t)g_out_id)) what |= DEVICE;
         if (what & DEVICE) {
             if (vol) { (void)IAudioEndpointVolume_UnregisterControlChangeNotify(vol, &g_on_volume); drop(vol); }
             vol = open_sound(all);
@@ -702,6 +703,8 @@ static DWORD WINAPI run(void *arg) {
         bool new_apps = g_want_apps != 0 && (what & (APPS | APP_SET | DEVICE)) != 0;
         if (new_apps) app_n = read_apps(all, apps, (what & APP_SET) ? (uint32_t)g_app_id : 0, (float)g_app_volume / 10000.0f);
 
+        bool new_outs = g_want_apps != 0 && (what & (OUTS | OUT_SET | DEVICE)) != 0 && bar_out_look(all);
+
         AcquireSRWLockExclusive(&g_mu);
         // Just pressed: the program may still be saying what was before.
         if (g_hope_until && (((what & (SESSION | SONG | PLAY)) && (s.playing != 0) == g_hope) || GetTickCount64() >= g_hope_until)) g_hope_until = 0;
@@ -725,6 +728,7 @@ static DWORD WINAPI run(void *arg) {
             g_app_n = app_n;
             s.apps_rev++;
         }
+        if (new_outs) s.apps_rev++;
         bool changed = first || (what & (TIME | SEEK)) != 0 || memcmp(&g_now, &s, sizeof s) != 0 || strcmp(g_text[0], name) != 0 || strcmp(g_text[1], song.title) != 0 || strcmp(g_text[2], song.artist) != 0 || strcmp(g_text[3], device) != 0;
         g_now = s;
         memcpy(g_text[0], name, 256);
@@ -837,7 +841,7 @@ uint32_t bar_big(uint8_t *out, size_t cap) {
     ReleaseSRWLockExclusive(&g_mu);
     return ok ? BIG_COVER : 0;
 }
-void bar_want_apps(uint32_t on) { (void)InterlockedExchange(&g_want_apps, on != 0); todo(APPS); if (on) bar_dial_look(); }
+void bar_want_apps(uint32_t on) { (void)InterlockedExchange(&g_want_apps, on != 0); todo(APPS | OUTS); if (on) bar_dial_look(); }
 uint32_t bar_app_at(size_t i, BarApp *out) {
     AcquireSRWLockShared(&g_mu);
     bool ok = i < g_app_n;
@@ -852,6 +856,7 @@ size_t bar_app_pixels(uint32_t id, uint8_t *out, size_t cap) {
     ReleaseSRWLockShared(&g_mu);
     return n;
 }
+void bar_play_on(uint32_t id) { (void)InterlockedExchange(&g_out_id, (LONG)id); todo(OUT_SET); }
 // Below 0: mutes it, or lets it be heard again.
 void bar_app_volume(uint32_t id, float v) {
     v = v < 1 ? v : 1;

@@ -26,6 +26,10 @@ typedef struct BarStatus {
 } BarStatus;
 
 typedef struct BarApp { uint32_t id, active; float volume; uint32_t muted, side; char name[64]; } BarApp;
+// Same layout as `aorta.Out`: something sound can come out of. form: what Windows takes it for, 3 and 5 are worn on the head, 9 is a screen.
+typedef struct BarOut { uint32_t id, used, form; char maker[128], part[128]; } BarOut;
+bool bar_out_look(void *enumerator);
+bool bar_out_use(void *enumerator, uint32_t id);
 typedef struct BarIcon { uint32_t id, rev, w, h, tail; } BarIcon;   // tail: it is Tailscale's
 
 void bar_changed(void);                           // Wake the UI thread: something above is new.

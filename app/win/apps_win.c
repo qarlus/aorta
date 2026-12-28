@@ -834,6 +834,27 @@ static void show(HWND h) {
 
 void bar_show_window(HWND h) { show(h); }
 
+// The window a click on the app is about: the one in front, to put it out of the way, or else the one to bring back.
+static HWND window_for(uint32_t id, bool *in_front) {
+    HWND front = GetAncestor(GetForegroundWindow(), GA_ROOTOWNER), best = NULL;
+    bool known = front == GetShellWindow();
+    int most = -1;
+    AcquireSRWLockShared(&g_mu);
+    for (uint32_t i = 0; i < g_count && !known; i++) for (uint32_t k = 0; k < g_tasks[i].pub.windows; k++) known |= g_tasks[i].win[k] == front;
+    // A panel of ours or an overlay without a button: the app behind it still counts as the one in front.
+    if (!known) front = g_front;
+    const Task *t = by_id(id);
+    for (uint32_t k = 0; t && k < t->pub.windows; k++) {
+        HWND h = t->win[k];
+        if (h == front && !IsIconic(h)) { best = h; *in_front = true; break; }
+        // A small picture that floats above everything is not what is meant, nor one that was put away while another is open.
+        int good = ((GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOPMOST) ? 0 : 2) + (IsIconic(h) ? 0 : 1);
+        if (good > most) { most = good; best = h; }
+    }
+    ReleaseSRWLockShared(&g_mu);
+    return best;
+}
+
 // what: 0 click, 1 start another, 2 pin or unpin, 3 close all its windows, 4 show window `i`, 5 close window `i`, 6 move to place `i`
 void bar_task_do(uint32_t id, uint32_t what, uint64_t i) {
     uint32_t n = 0;
@@ -846,10 +867,10 @@ void bar_task_do(uint32_t id, uint32_t what, uint64_t i) {
         ReleaseSRWLockShared(&g_mu);
         if (key[0]) bar_open(key, false);
     } else if (what == 0 && h) {
-        HWND front = GetAncestor(GetForegroundWindow(), GA_ROOTOWNER);
-        if (h != front || IsIconic(h)) show(h);
-        // Already in front: the next window of the app, or out of the way if it is the only one.
-        else if (n > 1) show(window_at(id, n - 1, NULL));
+        bool in_front = false;
+        h = window_for(id, &in_front);
+        if (!h) return;
+        if (!in_front) show(h);
         else if (!ShowWindowAsync(h, SW_MINIMIZE)) (void)PostMessageW(h, WM_SYSCOMMAND, SC_MINIMIZE, 0);
     } else if (what == 2) {
         (void)PostMessageW(g_me, DO_PIN, id, 0);
