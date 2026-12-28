@@ -89,6 +89,14 @@ typedef struct BarFar { uint32_t tail, busy, there, rents, boxd, rev; } BarFar;
 typedef struct BarFarRow { uint32_t id, online, ago, slow, kind, ready, site; char name[72], more[72], user[40]; } BarFarRow;
 void bar_far_news(void);
 void bar_copy(const uint8_t *text, size_t len);
+// A headset that keeps its volume to itself, see dial_win.c.
+void bar_dial_use(const GUID *box);
+bool bar_dial_volume(float *out);
+bool bar_dial_set(float v);
+bool bar_dial_step(int by);
+void bar_dial_look(void);
+void bar_sound_news(void);
+void bar_set_mute(uint32_t on);
 enum { BLUE_OTHER, BLUE_HEADPHONES, BLUE_SPEAKER, BLUE_KEYBOARD, BLUE_MOUSE, BLUE_PHONE, BLUE_PC };
 
 // ---- What the Blood side offers here. Any thread may call these. A text is its first byte and its length. ----
@@ -101,4 +109,8 @@ size_t aorta_book_place(const uint8_t *book, size_t book_n, const uint8_t *name,
 size_t aorta_machines(const uint8_t *text, size_t text_n, const uint8_t *why, size_t why_n, uint32_t *state, Way *rows, size_t rows_n, uint8_t *say, size_t say_n);
 size_t aorta_ssh_line(const uint8_t *ssh, size_t ssh_n, const uint8_t *target, size_t target_n, const uint8_t *key, size_t key_n, uint32_t port, const uint8_t *sock, size_t sock_n, uint8_t *out, size_t cap);
 size_t aorta_boxd_line(const uint8_t *exe, size_t exe_n, const uint8_t *target, size_t target_n, uint8_t *out, size_t cap);
+int32_t aorta_dial_heard(const uint8_t *said, size_t said_n);
+size_t aorta_dial_say(int32_t to, uint8_t *out, size_t cap);
+int32_t aorta_dial_at(float volume);
+float aorta_dial_volume(int32_t at);
 size_t aorta_smooth_pins(const uint8_t *toml, size_t toml_n, uint8_t *out, size_t cap);

@@ -14,7 +14,7 @@ Each pill grows into a panel when you click it:
   - *Tailscale:* switch it on and off, see who is online, copy an address.
   - *Servers:* those of your Tailscale network and `.ssh/config`, and your [boxd](https://boxd.sh) machines. Click one for a terminal.
   - *Network:* the cable, and Wi-Fi networks to join. With location switched off, Windows only tells of the saved ones; "All networks" opens its own list.
-  - *Sound:* where it plays and how loud, also of each app. A click on an app's icon mutes it.
+  - *Sound:* where it plays and how loud, also of each app. A click on an app's icon mutes it. An Arctis Nova Pro Wireless, whose volume Windows can't change, is turned at its base station over USB, by the slider and by the volume keys; it needs no SteelSeries program.
   - Bluetooth devices with their battery are behind the arrow; headphones and speakers connect from there.
 - **Bell:** the notifications Windows keeps.
 - **Home:** what you copied, a to-do list, a calendar with your plans (`lunch 13:00`, `gym tomorrow 7am`), a focus timer, memory and free space.
@@ -67,7 +67,7 @@ Aorta itself sends nothing anywhere. Tailscale is asked on this PC; the list of 
 | Folder | What is in it |
 |---|---|
 | `app/*.blood` | what you see, and what it does |
-| `app/servers.blood`, `find.blood`, `prefs.blood`, `sums.blood` | what the bar works out by itself; `tools\test.ps1` tests these in seconds |
+| `app/servers.blood`, `find.blood`, `prefs.blood`, `sums.blood`, `dial.blood` | what the bar works out by itself; `tools\test.ps1` tests these in seconds |
 | `app/win/*.c` | the parts that talk to Windows: one thread each, asleep until Windows reports something. They fetch, Blood decides what it means |
 | `patches` | our changes to Blood 0.0.25 |
 

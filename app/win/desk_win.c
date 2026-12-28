@@ -319,7 +319,8 @@ static void follow(void) {
     }
     take_room(bar_pref(P_ROOM) != 0 && bar_pref(P_HIDE) == 0);
     if (bar_pref(P_HIDE)) (void)SetTimer(g_edge, T_LOOK, LOOK_MS, NULL); else look();
-    bar_keys(!other && (bar_pref(P_WIN) || bar_pref(P_KEYS)));
+    float loud;
+    bar_keys(!other && (bar_pref(P_WIN) || bar_pref(P_KEYS) || bar_dial_volume(&loud)));
     bar_changed();
 }
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {

@@ -1,0 +1,61 @@
+/// The volume of a headset that keeps it to itself: SteelSeries' Arctis Nova Pro Wireless. Windows is told that its
+/// volume can't change, and only its base station, asked over USB, can turn it. It counts from 0, the loudest,
+/// to 56, silence.
+namespace aorta
+
+const DIAL_QUIET: i32 = 56
+const DIAL_ANSWER: u8 = 6u8
+const DIAL_NEWS: u8 = 7u8
+const DIAL_STATE: u8 = 32u8
+const DIAL_TURN: u8 = 37u8
+
+/// The volume in what the base station sent: its answer about everything, or the news that someone turned the knob.
+/// -1: it says something else, or nothing that could be true.
+@export("aorta_dial_heard") pub fn aorta_dial_heard(said: [u8]) -> i32 {
+    if said.len() < 4 { return -1 }
+    let at = if said[0] == DIAL_ANSWER && said[1] == DIAL_STATE { said[3] } else if said[0] == DIAL_NEWS && said[1] == DIAL_TURN { said[2] } else { 255u8 }
+    if at.to_i32() > DIAL_QUIET { -1 } else { at.to_i32() }
+}
+/// What to send: the question how loud it is, or with a volume from 0 to 56 the order to go there.
+/// Zero is the loudest there is, so nothing but a volume that was meant may ever go out.
+@export("aorta_dial_say") pub fn aorta_dial_say(to: i32, mut out: [u8]) -> u64 {
+    if out.len() < 3 || to > DIAL_QUIET { return 0 }
+    for i in 0..out.len() { out[i] = 0u8 }
+    out[0] = DIAL_ANSWER
+    out[1] = if to < 0 { DIAL_STATE } else { DIAL_TURN }
+    out[2] = if to < 0 { 0u8 } else { to.to_u8() }
+    out.len()
+}
+/// From the bar's 0 to 1, and back.
+@export("aorta_dial_at") pub fn aorta_dial_at(volume: f32) -> i32 {
+    if volume >= 1.0 { 0 } else if volume > 0.0 { DIAL_QUIET - std.f32.round(volume * DIAL_QUIET.to_f32()).to_i32() } else { DIAL_QUIET }
+}
+@export("aorta_dial_volume") pub fn aorta_dial_volume(at: i32) -> f32 {
+    if at <= 0 { 1.0 } else if at >= DIAL_QUIET { 0.0 } else { (DIAL_QUIET - at).to_f32() / DIAL_QUIET.to_f32() }
+}
+
+test "what the base station says" {
+    assert aorta_dial_heard([6u8, 32u8, 0u8, 11u8, 1u8]) == 11 && aorta_dial_heard([7u8, 37u8, 56u8, 0u8]) == 56 && aorta_dial_heard([7u8, 37u8, 0u8, 9u8]) == 0
+    for r in [[6u8, 32u8, 0u8, 57u8], [7u8, 37u8, 255u8, 0u8], [7u8, 69u8, 100u8, 100u8], [6u8, 176u8, 0u8, 2u8], [0u8, 0u8, 0u8, 0u8], [6u8, 37u8, 5u8, 5u8]] { assert aorta_dial_heard(r) == -1 }
+    assert aorta_dial_heard([]) == -1 && aorta_dial_heard([7u8, 37u8, 3u8]) == -1
+}
+test "what it is told" {
+    let out: [u8; 64] = [9u8; 64]
+    assert aorta_dial_say(-1, mut out) == 64 && out[0] == 6u8 && out[1] == 32u8 && out[2] == 0u8 && out[63] == 0u8
+    assert aorta_dial_say(17, mut out) == 64 && out[1] == 37u8 && out[2] == 17u8 && out[3] == 0u8
+    assert aorta_dial_say(57, mut out) == 0
+    let small: [u8; 2] = [0u8; 2]
+    assert aorta_dial_say(1, mut small) == 0
+}
+test "from the slider and back" {
+    assert aorta_dial_at(1.0) == 0 && aorta_dial_at(0.0) == 56 && aorta_dial_at(0.5) == 28 && aorta_dial_at(7.0) == 0 && aorta_dial_at(-1.0) == 56
+    // Not a number: silence, not the loudest.
+    let zero: f32 = 0.0
+    assert aorta_dial_at(zero / zero) == 56
+    for i in 0..57 { assert aorta_dial_at(aorta_dial_volume(i.to_i32())) == i.to_i32() }
+    // One notch of the wheel is always heard, both ways.
+    for i in 1..56 {
+        assert aorta_dial_at(aorta_dial_volume(i.to_i32()) + 0.02) == i.to_i32() - 1
+        assert aorta_dial_at(aorta_dial_volume(i.to_i32()) - 0.02) == i.to_i32() + 1
+    }
+}

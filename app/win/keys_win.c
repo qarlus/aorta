@@ -5,6 +5,7 @@
 
 #define OURS ((ULONG_PTR)0x414f5254)
 static volatile LONG g_key;
+static bool g_dial;                               // The volume keys are ours only for a headset Windows can't turn.
 static bool g_clips;                              // Win+V is ours only while there is a history to show.
 static HANDLE g_thread;
 static DWORD g_id;
@@ -13,7 +14,7 @@ static DWORD g_id;
 // with: Ctrl, Alt or Shift was held too, so letting go doesn't mean Start.
 static struct { bool win, seen, used, kept, with, by_hand, alt, shift; DWORD at; bool down[256], eaten[256]; } g;
 
-typedef struct { bool swallow, mask; LONG key; } Verdict;
+typedef struct { bool swallow, mask; LONG key; int turn; } Verdict;
 
 static bool ctrl(void) { return g.down[VK_LCONTROL] || g.down[VK_RCONTROL]; }
 static bool held(int vk) { return GetAsyncKeyState(vk) < 0; }
@@ -54,6 +55,7 @@ static Verdict decide(DWORD vk, bool down, bool was, bool win, bool more, DWORD 
     if (vk == VK_LMENU || vk == VK_RMENU || vk == VK_MENU) { g.alt = down; g.used |= g.win; return no; }
     if (vk == VK_LSHIFT || vk == VK_RSHIFT || vk == VK_SHIFT) { g.shift = down; g.with |= g.win && down; return no; }
     if (vk == VK_LCONTROL || vk == VK_RCONTROL || vk == VK_CONTROL) { g.used |= g.win && down; return no; }
+    if (g_dial && !g.win && (vk == VK_VOLUME_UP || vk == VK_VOLUME_DOWN)) return (Verdict){ .swallow = true, .turn = !down ? 0 : vk == VK_VOLUME_UP ? 1 : -1 };
     // Ctrl+Esc is the other way to Start; Ctrl+Shift+Esc stays Task Manager.
     if (win && vk == VK_ESCAPE && !g.win && !g.alt && !g.shift && ctrl()) return (Verdict){ .swallow = true, .key = down && !was ? KEY_START : 0 };
     if (!g.win) return no;
@@ -102,9 +104,12 @@ static LRESULT CALLBACK hook(int code, WPARAM w, LPARAM l) {
     if (code == HC_ACTION && k->dwExtraInfo != OURS && k->vkCode < 256) {
         agree(k->vkCode, k->time);
         g_clips = bar_pref(P_CLIPS) != 0;
+        float loud;
+        g_dial = bar_dial_volume(&loud);
         Verdict v = step(k->vkCode, w == WM_KEYDOWN || w == WM_SYSKEYDOWN, (k->flags & LLKHF_INJECTED) != 0, bar_pref(P_WIN) != 0, bar_pref(P_KEYS) != 0, k->time);
         if (v.mask) mask();
         if (v.key) { (void)InterlockedExchange(&g_key, v.key); bar_changed(); }
+        if (v.turn && bar_dial_step(v.turn)) { bar_sound_news(); if (v.turn > 0) bar_set_mute(0); }
         if (v.swallow) return 1;
     }
     return CallNextHookEx(NULL, code, w, l);

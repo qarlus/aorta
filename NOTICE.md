@@ -17,6 +17,10 @@ These files follow the rules, and some of the code, of [Smooth](https://github.c
 
 The home panel (`app/home.blood`) and the window previews (`app/win/peek_win.c`) follow its `views/home.rs` and `thumbs.rs`.
 
+## The Arctis base station
+
+What the messages in `app/dial.blood` mean was worked out and published by [nova-chatmix-linux](https://git.dymstro.nl/Dymstro/nova-chatmix-linux) and [GGWP](https://github.com/hughes/GGWP). None of their code is used.
+
 ## Blood
 
 `patches/blood-0.0.25.patch` changes files of [Blood](https://github.com/anomalyco/blood), and a built `Aorta.exe` contains Blood's runtime, standard library and UI. Blood is under this licence:

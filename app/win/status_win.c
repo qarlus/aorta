@@ -126,6 +126,18 @@ static void read_sound(IAudioEndpointVolume *v, BarStatus *s) {
     float lo = 0, hi = 0, step = 0;
     s->fixed = s->has_sound && SUCCEEDED(IAudioEndpointVolume_GetVolumeRange(v, &lo, &hi, &step)) && !(hi > lo);
 }
+// The device behind the sound: what is the same for all parts of one headset. The volume of one such we can still turn.
+static void find_dial(IMMDeviceEnumerator *all, bool fixed) {
+    static const PROPERTYKEY k = { { 0x8c7ed206, 0x3f8a, 0x4827, { 0xb3, 0xab, 0xae, 0x9e, 0x1f, 0xae, 0xfc, 0x6c } }, 2 };
+    IMMDevice *d = NULL;
+    IPropertyStore *p = NULL;
+    PROPVARIANT v = { 0 };
+    bool ok = fixed && SUCCEEDED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(all, eRender, eMultimedia, &d)) && d && SUCCEEDED(IMMDevice_OpenPropertyStore(d, STGM_READ, &p))
+        && SUCCEEDED(IPropertyStore_GetValue(p, &k, &v)) && v.vt == VT_CLSID && v.puuid;
+    bar_dial_use(ok ? v.puuid : NULL);
+    (void)PropVariantClear(&v);
+    drop(p); drop(d);
+}
 
 // "Speakers", "WH-1000XM5": the device itself, without what drives it.
 static void device_name(IMMDeviceEnumerator *all, char out[256]) {
@@ -647,9 +659,14 @@ static DWORD WINAPI run(void *arg) {
             if (vol) { (void)IAudioEndpointVolume_UnregisterControlChangeNotify(vol, &g_on_volume); drop(vol); }
             vol = open_sound(all);
         }
-        if (vol && (what & SET_VOLUME)) (void)IAudioEndpointVolume_SetMasterVolumeLevelScalar(vol, (float)g_want_volume / 10000.0f, NULL);
+        if (what & DEVICE) { read_sound(vol, &s); find_dial(all, s.fixed != 0); }
+        if (vol && (what & SET_VOLUME) && !bar_dial_set((float)g_want_volume / 10000.0f)) (void)IAudioEndpointVolume_SetMasterVolumeLevelScalar(vol, (float)g_want_volume / 10000.0f, NULL);
         if (vol && (what & SET_MUTE)) (void)IAudioEndpointVolume_SetMute(vol, g_want_mute != 0, NULL);
-        if (what & (DEVICE | VOLUME | SET_VOLUME | SET_MUTE)) { read_sound(vol, &s); if (what & DEVICE) device_name(all, device); }
+        if (what & (DEVICE | VOLUME | SET_VOLUME | SET_MUTE)) {
+            read_sound(vol, &s);
+            if (s.fixed && bar_dial_volume(&s.volume)) s.fixed = 0;
+            if (what & DEVICE) device_name(all, device);
+        }
         if (what & NET) { read_net(net, &s, name); bar_far_news(); }
         if ((what & PLAY) && at.other && !alive(at.s)) what |= SESSION;
         if ((what & SESSION) && watch(&at, media)) {
@@ -790,6 +807,7 @@ void bar_set_volume(float v) {
     (void)InterlockedExchange(&g_want_volume, (LONG)(v * 10000.0f + 0.5f));
     todo(SET_VOLUME);
 }
+void bar_sound_news(void) { todo(VOLUME); }
 void bar_set_mute(uint32_t on) { (void)InterlockedExchange(&g_want_mute, on != 0); todo(SET_MUTE); }
 void bar_media(uint32_t button) {
     if (button == 1) {                            // Shown at once; the program follows.
@@ -819,7 +837,7 @@ uint32_t bar_big(uint8_t *out, size_t cap) {
     ReleaseSRWLockExclusive(&g_mu);
     return ok ? BIG_COVER : 0;
 }
-void bar_want_apps(uint32_t on) { (void)InterlockedExchange(&g_want_apps, on != 0); todo(APPS); }
+void bar_want_apps(uint32_t on) { (void)InterlockedExchange(&g_want_apps, on != 0); todo(APPS); if (on) bar_dial_look(); }
 uint32_t bar_app_at(size_t i, BarApp *out) {
     AcquireSRWLockShared(&g_mu);
     bool ok = i < g_app_n;
