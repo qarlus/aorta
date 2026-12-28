@@ -214,14 +214,14 @@ fn few_icons(s: State) -> u64 {
 fn tray(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape) {
     let few = few_icons(s)
     island(mut v, s, p, sh, base(s), { mut v =>
-        v.row("few", ui.Box { w: .Hug, h: .Fixed(PILL), gap: 4.0, align: .Center }) { mut v =>
+        v.row("few", ui.Box { w: .Hug, h: .Fixed(pill_high(s)), gap: z(s, 4.0), align: .Center }) { mut v =>
             let n: u64 = 0
             for i in 0..s.tray.len() {
                 if n == few || (s.tray[i].icon.tail != 0u32 && tail_sign(s)) { continue }
                 n += 1
                 let spot = v.style(ui.Style { radius: 7.0, hover_bg: .Some(white(0.16)) })
-                v.row_at("icon", s.tray[i].icon.id.to_u64(), ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: spot }) { mut v =>
-                    v.image("i", ui.Size { w: 16.0, h: 16.0 }, s.tray[i].image)
+                v.row_at("icon", s.tray[i].icon.id.to_u64(), ui.Box { w: .Fixed(z(s, 24.0)), h: .Fixed(z(s, 24.0)), align: .Center, justify: .Center, style: spot }) { mut v =>
+                    v.image("i", ui.Size { w: z(s, 16.0), h: z(s, 16.0) }, s.tray[i].image)
                     v.describe_image(s.tray[i].tip)
                 }
                 tray_input(mut v, s.tray[i].icon.id)
@@ -229,34 +229,34 @@ fn tray(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape) {
         }
         // The icons belong to their programs; the arrow is where this pill can be held.
         let look = v.style(ui.Style { opacity: 0.8, corners: .Circle, hover_bg: .Some(white(0.16)), pressed_bg: .Some(white(0.26)) })
-        v.row("more", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center, style: look }) { mut v =>
+        v.row("more", ui.Box { w: .Fixed(z(s, 26.0)), h: .Fixed(z(s, 26.0)), align: .Center, justify: .Center, style: look }) { mut v =>
             v.on_click(.Show { panel: .Tray })
             grab(mut v, s, p, .Show { panel: .Tray })
             v.describe_click_label("All icons")
-            sign(mut v, "i", if s.bottom { "chevron.up" } else { "chevron.down" }, 10.0, white(1.0))
+            sign(mut v, "i", if s.bottom { "chevron.up" } else { "chevron.down" }, z(s, 10.0), white(1.0))
         }
     }, { mut v, q => tray_panel(mut v, s, q) })
 }
 
 /// How wide `text` is in the bar's type, at most `most`.
-fn wide(mut v: ui.View<Msg>, text: str, most: f32) -> f32 {
-    std.num.min<f32>(std.f32.ceil(v.measure_text(text, ui.Font.sized(13.0, ui.FACE_SEMIBOLD))) + 1.0, most)
+fn wide(mut v: ui.View<Msg>, s: State, text: str, most: f32) -> f32 {
+    std.num.min<f32>(std.f32.ceil(v.measure_text(text, ui.Font.sized(type_pt(s), ui.FACE_SEMIBOLD))) + 1.0, most)
 }
 
 /// The room a time needs whatever its digits are, so that the bar stands still while it counts.
-fn wide_time(mut v: ui.View<Msg>, text: str, most: f32) -> f32 {
+fn wide_time(mut v: ui.View<Msg>, s: State, text: str, most: f32) -> f32 {
     let zeros = ""
     let fours = ""
     for b in std.bytes.of_str(text) {
         if b == 58u8 { zeros.push(":"); fours.push(":") } else { zeros.push("0"); fours.push("4") }
     }
-    std.num.max<f32>(wide(mut v, zeros, most), wide(mut v, fours, most))
+    std.num.max<f32>(wide(mut v, s, zeros, most), wide(mut v, s, fours, most))
 }
 
 fn draw(_w: Win, s: State, mut v: ui.View<Msg>) {
     if s.open != .None { v.key(.Escape, ui.Mods {}, .Close) }
     v.stack("root", ui.Box { h: .Fill }) { mut v =>
-    v.col("all", ui.Box { h: .Fill, justify: if s.bottom { .End } else { .Start }, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
+    v.col("all", ui.Box { h: .Fill, justify: if s.bottom { .End } else { .Start }, pad: ui.Insets.xy(0.0, away(s)) }) { mut v =>
         v.stack("bar", ui.Box { w: .Fixed(s.wide), h: .Fill }) { mut v => pills(mut v, s) }
     }
     menu(mut v, s)

@@ -152,6 +152,7 @@ fn pill_row(mut v: ui.View<Msg>, s: State, i: u64) {
 fn settings_page(mut v: ui.View<Msg>, s: State) {
     if s.page == 0 {
         choice(mut v, s, "place", "Place", "The edge of the screen it sits at", P_BOTTOM, ["Top", "Bottom"], 74.0)
+        choice(mut v, s, "size", "Size", "How tall it is, and what is in it", P_SIZE, ["Small", "Medium", "Large"], 74.0)
         if s.replacing == 2u32 {
             toggle(mut v, s, "replace", "Hide the Windows taskbar", "Smooth is looking after the taskbar now. Quit it first.", false, .None)
         } else {
@@ -187,7 +188,7 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
             v.space()
             button(mut v, "code", "The code on GitHub", { mut v => if !s.mark.is_none() { v.image("i", ui.Size { w: 16.0, h: 16.0 }, s.mark) } }, .Act { what: 10u32 })
             button(mut v, "files", "The folder with the settings", { mut v => sign(mut v, "i", "folder", 15.0, white(1.0)) }, .Act { what: 105u32 })
-            button(mut v, "win", "The settings of Windows", { mut v => squares(mut v) }, .Act { what: 6u32 })
+            button(mut v, "win", "The settings of Windows", { mut v => squares(mut v, 7.0) }, .Act { what: 6u32 })
             button(mut v, "quit", "Quit Aorta", { mut v => sign(mut v, "i", "xmark", 13.0, white(1.0)) }, .Quit)
         }
         toggle(mut v, s, "starts", "Start with Windows", "From where the program is now", s.starts, .Starts)

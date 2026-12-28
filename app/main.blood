@@ -306,7 +306,7 @@ pub struct State {
     unseen: u64 = 0
     /// Home shows: 0 the overview, 1 the notifications, 2 the settings.
     home_tab: u64 = 0
-    set: [u32; 24] = [0u32; 24]
+    set: [u32; 25] = [0u32; 25]
     page: u64 = 0
     /// What the island of the clock holds: the calendar, or the controls.
     clock_is: Panel = .Days
@@ -372,7 +372,7 @@ pub struct State {
 }
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.6.7"
+const VERSION: str = "0.6.8"
 const WIDE: f32 = 2900.0
 /// Rows that fit in Start.
 const ROWS: u64 = 8
@@ -778,7 +778,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
                 if s.drag != id { s.drag = id; s.drag_from = at }
                 // Pins stay among themselves, in front of what is only open.
                 let pin = s.tasks[at].info.pinned
-                let to = std.num.clamp<i64>(s.drag_from.to_i64() + std.f32.round(by / TASK).to_i64(), 0, s.tasks.len().to_i64() - 1).to_u64()
+                let to = std.num.clamp<i64>(s.drag_from.to_i64() + std.f32.round(by / task_wide(s)).to_i64(), 0, s.tasks.len().to_i64() - 1).to_u64()
                 while at < to && s.tasks[at + 1].info.pinned == pin { s.tasks.swap(at, at + 1); at += 1 }
                 while at > to && s.tasks[at - 1].info.pinned == pin { s.tasks.swap(at, at - 1); at -= 1 }
                 if done {

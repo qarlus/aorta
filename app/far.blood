@@ -50,13 +50,17 @@ fn far_sign(s: State) -> bool { has(s, P_FAR) && (s.servers.len() > 0 || s.info.
 fn dots(mut v: ui.View<Msg>, s: State) {
     let ill = s.info.tail == TAIL_SILENT || s.info.tail == TAIL_SIGNED_OUT
     let on = s.info.tail == TAIL_ON
-    v.col("dots", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), gap: 2.0 }) { mut v =>
+    // Whole points, or they blur.
+    let d: f32 = if pill_high(s) > 32.0 { 4.0 } else { 3.0 }
+    let gap: f32 = if pill_high(s) > 36.0 { 2.0 } else { 1.0 }
+    let w = 3.0 * d + 2.0 * gap
+    v.col("dots", ui.Box { w: .Fixed(w), h: .Fixed(w), gap }) { mut v =>
         for y in 0..3 {
-            v.row_ix(y, ui.Box { w: .Fixed(16.0), h: .Fixed(4.0), gap: 2.0 }) { mut v =>
+            v.row_ix(y, ui.Box { w: .Fixed(w), h: .Fixed(d), gap }) { mut v =>
                 for x in 0..3 {
                     let lit = y == 1 || (y == 2 && x == 1)
                     let color = if ill { orange().with_alpha(if lit { 1.0 } else { 0.4 }) } else { white(if on && lit { 0.95 } else { 0.32 }) }
-                    v.row_ix(x, ui.Box { w: .Fixed(4.0), h: .Fixed(4.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(color) }) }) { mut _v => }
+                    v.row_ix(x, ui.Box { w: .Fixed(d), h: .Fixed(d), style: v.style(ui.Style { corners: .Circle, bg: .Some(color) }) }) { mut _v => }
                 }
             }
         }
@@ -64,10 +68,11 @@ fn dots(mut v: ui.View<Msg>, s: State) {
 }
 /// Two servers on top of each other.
 fn rack(mut v: ui.View<Msg>, w: f32, color: ui.Color) {
-    v.col("rack", ui.Box { w: .Fixed(w), h: .Fixed(15.0), gap: 1.0 }) { mut v =>
+    let h = std.f32.round(w * 0.44)
+    v.col("rack", ui.Box { w: .Fixed(w), h: .Fixed(2.0 * h + 1.0), gap: 1.0 }) { mut v =>
         for i in 0..2 {
             let shell = v.style(ui.Style { radius: 2.0, border_w: 1.2, border: .Some(color) })
-            v.row_ix(i, ui.Box { w: .Fixed(w), h: .Fixed(7.0), align: .Center, pad: ui.Insets.xy(3.0, 0.0), style: shell }) { mut v => v.rect("led", ui.Box { w: .Fixed(2.0), h: .Fixed(2.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(color) }) }) }
+            v.row_ix(i, ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, pad: ui.Insets.xy(3.0, 0.0), style: shell }) { mut v => v.rect("led", ui.Box { w: .Fixed(2.0), h: .Fixed(2.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(color) }) }) }
         }
     }
 }

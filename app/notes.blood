@@ -40,15 +40,15 @@ fn notes_list(mut v: ui.View<Msg>, s: State, w: f32, h: f32, a: f32) {
 fn note_count(s: State) -> str { if s.notes.len() > 9 { "9+" } else { "${s.notes.len()}" } }
 fn has_bell(s: State) -> bool { s.notes.len() > 0 && has(s, P_BELL) }
 /// The room the bell takes in the pill of Home, if anything waits behind it.
-fn bell_width(s: State) -> f32 { if !has_bell(s) { 0.0 } else if s.notes.len() > 9 { 52.0 } else { 45.0 } }
+fn bell_width(s: State) -> f32 { if !has_bell(s) { 0.0 } else if s.notes.len() > 9 { z(s, 52.0) } else { z(s, 45.0) } }
 fn bell(mut v: ui.View<Msg>, s: State, p: Place) {
     let color = if s.unseen > 0 { orange() } else { white(0.7) }
     let look = v.style(ui.Style { radius: 13.0, hover_bg: .Some(white(0.16)), pressed_bg: .Some(white(0.26)) })
-    v.row("bell", ui.Box { w: .Fixed(bell_width(s)), h: .Fixed(26.0), gap: 5.0, align: .Center, justify: .Center, style: look }) { mut v =>
+    v.row("bell", ui.Box { w: .Fixed(bell_width(s)), h: .Fixed(z(s, 26.0)), gap: z(s, 5.0), align: .Center, justify: .Center, style: look }) { mut v =>
         v.on_click(.Bell)
         grab(mut v, s, p, .Bell)
         v.describe_click_label("Notifications")
-        sign(mut v, "i", "bell", 14.0, color)
-        line(mut v, "n", note_count(s), 13.0, ui.FACE_SEMIBOLD, color)
+        sign(mut v, "i", "bell", z(s, 14.0), color)
+        line(mut v, "n", note_count(s), type_pt(s), ui.FACE_SEMIBOLD, color)
     }
 }

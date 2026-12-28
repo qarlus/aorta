@@ -61,7 +61,7 @@ static void show(uint32_t app) {
     int screen = m.rcMonitor.right - m.rcMonitor.left, gap = px(PAD), cw = px(CELL_W);
     if ((int)n * (cw + gap) + gap > screen - 2 * gap) cw = (screen - 3 * gap) / (int)n - gap;
     int ch = cw * CELL_H / CELL_W, w = (int)n * (cw + gap) + gap, h = px(HEAD) + ch + 2 * gap;
-    int x = at.x - w / 2, y = bar_bottom() ? m.rcMonitor.bottom - px(56) - h - bar_lift() : m.rcMonitor.top + px(56);
+    int x = at.x - w / 2, y = bar_bottom() ? m.rcMonitor.bottom - px(bar_room() + 2) - h - bar_lift() : m.rcMonitor.top + px(bar_room() + 2);
     if (x < m.rcMonitor.left + gap) x = m.rcMonitor.left + gap;
     if (x + w > m.rcMonitor.right - gap) x = m.rcMonitor.right - gap - w;
     if (!g_font) {

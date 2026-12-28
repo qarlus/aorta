@@ -1,7 +1,16 @@
 /// The bar's own small parts: colours, text, buttons, sliders, rings, and the island that opens.
 namespace aorta
 
-const PILL: f32 = 40.0
+/// How tall a pill is at each size, and how far it stays from the edge. Same numbers as in `win/desk_win.c`.
+const HIGH: [f32; 3] = [30.0, 34.0, 40.0]
+const AWAY: [f32; 3] = [5.0, 6.0, 8.0]
+const TYPE: [f32; 3] = [11.5, 12.0, 13.0]
+fn pill_high(s: State) -> f32 { HIGH[pref(s, P_SIZE).to_u64()] }
+fn away(s: State) -> f32 { AWAY[pref(s, P_SIZE).to_u64()] }
+/// The size of the words in the bar.
+fn type_pt(s: State) -> f32 { TYPE[pref(s, P_SIZE).to_u64()] }
+/// `v` points in the large bar, in the one there is.
+fn z(s: State, v: f32) -> f32 { std.f32.round(v * pill_high(s) / 40.0) }
 /// An island growing into its panel: quick, a little past its size, then still. Closing never bounces.
 const GROW: motion.Token = motion.Token { enter: motion.Spring { duration: 0.36, bounce: 0.22 }, exit: motion.Spring { duration: 0.3, bounce: 0.0 } }
 /// What is inside follows the shape, and is gone before it has closed.
@@ -146,7 +155,7 @@ fn island(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape, bg: ui.Color, pill
         if sh.q < 0.4 {
             let fade = v.style(ui.Style { opacity: ui.clamp01(1.0 - sh.q * 2.5) })
             v.col("pill", ui.Box { w: .Fixed(sh.w), h: .Fixed(sh.h), justify: if s.bottom { .End } else { .Start }, style: fade }) { mut v =>
-                v.row("in", ui.Box { w: .Fixed(sh.w), h: .Fixed(PILL), align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
+                v.row("in", ui.Box { w: .Fixed(sh.w), h: .Fixed(pill_high(s)), align: .Center, justify: .Center, gap: z(s, 8.0) }) { mut v =>
                     // A button takes left presses before the icons inside it, so the tray has one of its own. Beside the clock each sign has one too.
                     if which != .Tray {
                         let to: Panel = if p.pill == B_CLOCK { .Days } else { which }

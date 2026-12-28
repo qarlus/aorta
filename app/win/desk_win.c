@@ -16,7 +16,7 @@
 #define APPBAR SHAppBarMessage
 #endif
 
-enum { ROOM = 54, WM_EDGE = WM_APP + 1, WM_PREFS, WM_LEAVE, WM_COME, T_LOOK = 1, LOOK_MS = 150, LINGERS = 4, SLIDE_MS = 190 };
+enum { WM_EDGE = WM_APP + 1, WM_PREFS, WM_LEAVE, WM_COME, T_LOOK = 1, LOOK_MS = 150, LINGERS = 4, SLIDE_MS = 190 };
 static HWND g_edge;                               // Holds the room; its messages are this thread's.
 static volatile LONG g_on, g_returned;            // On: we stand in for the taskbar.
 static HWND g_strip;                              // Two pixels at the edge that feel the pointer while the bar is away
@@ -203,6 +203,8 @@ uint32_t bar_helper(void) {
 // ---- The room at the edge ----
 
 static int px(int pt) { UINT dpi = GetDpiForSystem(); return MulDiv(pt, (int)(dpi ? dpi : 96), 96); }
+// The pill, the gap at the edge, and a little less than that on the other side. Same numbers as in `look.blood`.
+int bar_room(void) { uint32_t i = bar_pref(P_SIZE); return i == 0 ? 39 : i == 1 ? 45 : 54; }
 static bool screen(RECT *r) {
     MONITORINFO m = { .cbSize = sizeof m };
     POINT zero = { 0, 0 };
@@ -220,7 +222,7 @@ static void set_room(void) {
     if (InterlockedExchange(&g_lift, lift) != lift) bar_changed();
     if (!g_room) return;
     APPBARDATA d = { .cbSize = sizeof d, .hWnd = g_edge, .uEdge = bar_bottom() ? ABE_BOTTOM : ABE_TOP, .rc = all };
-    if (bar_bottom()) { d.rc.bottom -= lift; d.rc.top = d.rc.bottom - px(ROOM); } else d.rc.bottom = d.rc.top + px(ROOM);
+    if (bar_bottom()) { d.rc.bottom -= lift; d.rc.top = d.rc.bottom - px(bar_room()); } else d.rc.bottom = d.rc.top + px(bar_room());
     (void)APPBAR(ABM_SETPOS, &d);
 }
 static void take_room(bool on) {
@@ -275,7 +277,7 @@ static void look(void) {
     uint32_t how = bar_pref(P_HIDE);
     if (how == 0) { (void)KillTimer(g_edge, T_LOOK); slide(false); return; }
     if (!screen(&zone)) return;
-    if (bar_bottom()) { zone.bottom -= g_lift; zone.top = zone.bottom - px(ROOM); } else zone.bottom = zone.top + px(ROOM);
+    if (bar_bottom()) { zone.bottom -= g_lift; zone.top = zone.bottom - px(bar_room()); } else zone.bottom = zone.top + px(bar_room());
     // Nothing comes out over a film or a game.
     if (g_gone) { (void)ShowWindow(g_strip, bar_under() ? SW_HIDE : SW_SHOWNA); if (how == 2 && !bar_under() && !covered(&zone)) { idle = 0; slide(false); } return; }
     bool stay = bar_panel_open() || bar_peeking() || (GetCursorPos(&p) && PtInRect(&zone, p)) || (how == 2 && !covered(&zone));

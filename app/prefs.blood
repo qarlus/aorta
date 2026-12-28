@@ -26,12 +26,13 @@ const P_PEEK: u32 = 20
 const P_CENTER: u32 = 21
 const P_FAR: u32 = 22
 const P_HOME: u32 = 23
-const PREFS: u64 = 24
+const P_SIZE: u32 = 24
+const PREFS: u64 = 25
 
 /// A setting: its name in the file, what it is at first, and the most it can be.
 struct Pref { name: str, first: u32, most: u32 }
 /// In the order of the constants above.
-const PREF: [Pref; 24] = [
+const PREF: [Pref; 25] = [
     Pref { name: "bar_at_bottom", first: 0u32, most: 1u32 },
     Pref { name: "hide_windows_taskbar", first: 1u32, most: 1u32 },
     Pref { name: "keep_windows_clear", first: 1u32, most: 1u32 },
@@ -56,11 +57,12 @@ const PREF: [Pref; 24] = [
     Pref { name: "home_in_the_middle", first: 1u32, most: 1u32 },
     Pref { name: "show_servers", first: 1u32, most: 1u32 },
     Pref { name: "show_home", first: 1u32, most: 1u32 },
+    Pref { name: "bar_size", first: 1u32, most: 2u32 },
 ]
 
 /// The settings in `text`: a line each, `name = number`. What isn't there, or makes no sense, is as it was at first.
-fn prefs_in(text: str) -> [u32; 24] {
-    let out: [u32; 24] = [0u32; 24]
+fn prefs_in(text: str) -> [u32; 25] {
+    let out: [u32; 25] = [0u32; 25]
     for i in 0..PREFS { out[i] = PREF[i].first }
     for l in text.lines() {
         let at = l.find("=") catch { _ => continue }
@@ -80,7 +82,7 @@ fn prefs_text(set: [u32]) -> str {
 }
 test "settings read back" {
     let set = prefs_in("")
-    assert set[P_REPLACE.to_u64()] == 1u32 && set[P_FOCUS.to_u64()] == 25u32 && set[P_ICONS.to_u64()] == 3u32
+    assert set[P_REPLACE.to_u64()] == 1u32 && set[P_FOCUS.to_u64()] == 25u32 && set[P_ICONS.to_u64()] == 3u32 && set[P_SIZE.to_u64()] == 1u32
     set[P_ACCENT.to_u64()] = 4u32
     set[P_BOTTOM.to_u64()] = 1u32
     assert prefs_in(prefs_text(set)) == set

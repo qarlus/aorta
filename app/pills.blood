@@ -4,7 +4,7 @@ namespace aorta
 const GAP: f32 = 8.0
 
 /// A pill on its way between `rest` points wide and its panel. `q` is how much of the panel is there.
-@derive(Copy) pub struct Shape { rest: f32 = 0.0, w: f32 = 0.0, h: f32 = 40.0, r: f32 = 20.0, q: f32 = 0.0, high: f32 = 40.0, full: f32 = 0.0 }
+@derive(Copy) pub struct Shape { rest: f32 = 0.0, w: f32 = 0.0, h: f32 = 0.0, r: f32 = 0.0, q: f32 = 0.0, high: f32 = 0.0, full: f32 = 0.0 }
 
 /// Where a pill is, and who is beside it, for the pointer that moves it.
 @derive(Copy) pub struct Place {
@@ -30,22 +30,22 @@ fn rest_of(mut v: ui.View<Msg>, s: State, k: u64) -> f32 {
     if k == B_CLOCK {
         let (clock, date) = clock_widths(mut v, s)
         let n = signs(s)
-        return clock + date + 38.0 + (if n > 0 { n.to_f32() * 27.0 - 5.0 } else { 0.0 })
+        return clock + date + z(s, 38.0) + (if n > 0 { n.to_f32() * (z(s, 26.0) + 1.0) - z(s, 5.0) } else { 0.0 })
     }
     if k == B_HOME {
         let (left, words) = home_widths(mut v, s)
         let more = bell_width(s)
-        return left + words + 45.0 + (if more > 0.0 { more - 2.0 } else { 0.0 })
+        return left + words + z(s, 45.0) + (if more > 0.0 { more - 2.0 } else { 0.0 })
     }
     if k == B_MUSIC {
         let (title, artist, art) = song_widths(mut v, s)
-        return title + artist + art + 60.0
+        return title + artist + art + z(s, 60.0)
     }
     if k == B_TRAY {
         let few = few_icons(s)
-        return if few > 0 { few.to_f32() * 28.0 + 44.0 } else { PILL }
+        return if few > 0 { few.to_f32() * (z(s, 24.0) + z(s, 4.0)) + z(s, 44.0) } else { pill_high(s) }
     }
-    PILL
+    pill_high(s)
 }
 
 fn size_of(s: State, k: u64) -> ui.Size {
@@ -67,8 +67,9 @@ fn shape(mut v: ui.View<Msg>, s: State, k: u64, to: f32) -> Shape {
     let q = v.spring("${key}.inside", target * 0.03, SHOW) / 0.03
     let high = points(mut v, "${key}.high", size.h)
     let full = points(mut v, "${key}.full", size.w)
-    let h = PILL + (high - PILL) * p
-    Shape { rest, w: rest + (full - rest) * p, h, r: std.num.min<f32>(20.0 + 6.0 * ui.clamp01(p), h / 2.0), q, high, full: size.w }
+    let low = pill_high(s)
+    let h = low + (high - low) * p
+    Shape { rest, w: rest + (full - rest) * p, h, r: std.num.min<f32>(low / 2.0 + (26.0 - low / 2.0) * ui.clamp01(p), h / 2.0), q, high, full: size.w }
 }
 
 fn pull(s: State, p: Place, e: ui.DragEvent, done: bool) -> Msg {
@@ -155,24 +156,24 @@ fn pills(mut v: ui.View<Msg>, s: State) {
 
 fn pill(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape) {
     if p.pill == B_START {
-        island(mut v, s, p, sh, base(s), { mut v => squares(mut v) }, { mut v, q => start_panel(mut v, s, q) })
+        island(mut v, s, p, sh, base(s), { mut v => squares(mut v, z(s, 7.0)) }, { mut v, q => start_panel(mut v, s, q) })
     } else if p.pill == B_APPS { tasks(mut v, s, sh.w) } else if p.pill == B_MUSIC {
         let (title, artist, _art) = song_widths(mut v, s)
         island(mut v, s, p, sh, if s.open == .Music { tint(s.sys.accent, 0.3) } else { base(s) }, { mut v =>
-            if !s.cover.is_none() { v.image_styled("cover", ui.Size { w: 26.0, h: 26.0 }, s.cover, v.style(ui.Style { radius: 8.0 })) }
-            v.row("title", ui.Box { w: .Fixed(title) }) { mut v => line(mut v, "t", s.title, 13.0, ui.FACE_SEMIBOLD, white(0.95)) }
-            if s.artist.len() > 0 { v.row("artist", ui.Box { w: .Fixed(artist - 8.0) }) { mut v => line(mut v, "t", s.artist, 13.0, 0u8, white(0.55)) } }
-            glyph(mut v, "play", if s.sys.playing != 0u32 { "pause.fill" } else { "play.fill" }, "Play or pause", 26.0, 13.0, 1.0, .Media { button: 1u32 })
+            if !s.cover.is_none() { v.image_styled("cover", ui.Size { w: z(s, 26.0), h: z(s, 26.0) }, s.cover, v.style(ui.Style { radius: 8.0 })) }
+            v.row("title", ui.Box { w: .Fixed(title) }) { mut v => line(mut v, "t", s.title, type_pt(s), ui.FACE_SEMIBOLD, white(0.95)) }
+            if s.artist.len() > 0 { v.row("artist", ui.Box { w: .Fixed(artist - z(s, 8.0)) }) { mut v => line(mut v, "t", s.artist, type_pt(s), 0u8, white(0.55)) } }
+            glyph(mut v, "play", if s.sys.playing != 0u32 { "pause.fill" } else { "play.fill" }, "Play or pause", z(s, 26.0), z(s, 13.0), 1.0, .Media { button: 1u32 })
         }, { mut v, q => music_panel(mut v, s, q) })
     } else if p.pill == B_TRAY { tray(mut v, s, p, sh) } else if p.pill == B_CLOCK {
         island(mut v, s, p, sh, base(s), { mut v =>
             if signs(s) > 0 {
-                v.row("signs", ui.Box { w: .Hug, h: .Fixed(PILL), gap: 1.0, align: .Center }) { mut v =>
+                v.row("signs", ui.Box { w: .Hug, h: .Fixed(pill_high(s)), gap: 1.0, align: .Center }) { mut v =>
                     if tail_sign(s) { door(mut v, s, p, "tail", "Tailscale", .Open { to: .Tail }) { mut v => dots(mut v, s) } }
-                    if far_sign(s) { door(mut v, s, p, "far", "Servers", .Open { to: .Far }) { mut v => rack(mut v, 16.0, white(if s.info.there > 0u32 { 0.95 } else { 0.5 })) } }
-                    door(mut v, s, p, "net", "Network", .Open { to: .Wifi }) { mut v => sign(mut v, "i", net_icon(s), 15.0, white(0.95)) }
-                    if s.sys.has_sound != 0u32 { door(mut v, s, p, "vol", "Sound", .Open { to: .Sound }) { mut v => sign(mut v, "i", speaker(s.sys), 15.0, white(0.95)) } }
-                    door(mut v, s, p, "more", "All controls", .Show { panel: .Controls }) { mut v => sign(mut v, "i", if s.bottom { "chevron.up" } else { "chevron.down" }, 10.0, white(0.8)) }
+                    if far_sign(s) { door(mut v, s, p, "far", "Servers", .Open { to: .Far }) { mut v => rack(mut v, z(s, 16.0), white(if s.info.there > 0u32 { 0.95 } else { 0.5 })) } }
+                    door(mut v, s, p, "net", "Network", .Open { to: .Wifi }) { mut v => sign(mut v, "i", net_icon(s), z(s, 15.0), white(0.95)) }
+                    if s.sys.has_sound != 0u32 { door(mut v, s, p, "vol", "Sound", .Open { to: .Sound }) { mut v => sign(mut v, "i", speaker(s.sys), z(s, 15.0), white(0.95)) } }
+                    door(mut v, s, p, "more", "All controls", .Show { panel: .Controls }) { mut v => sign(mut v, "i", if s.bottom { "chevron.up" } else { "chevron.down" }, z(s, 10.0), white(0.8)) }
                 }
             }
             when(mut v, s)
@@ -183,10 +184,10 @@ fn pill(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape) {
         let (left, words) = home_widths(mut v, s)
         island(mut v, s, p, sh, base(s), { mut v =>
             if left > 0.0 {
-                ring(mut v, "ring", 18.0, 3.0, s.left.to_f32() / s.whole.to_f32(), orange())
-                v.row("left", ui.Box { w: .Fixed(left - 34.0) }) { mut v => line(mut v, "t", countdown(s), 13.0, ui.FACE_SEMIBOLD, orange()) }
-            } else { v.rect("dot", ui.Box { w: .Fixed(7.0), h: .Fixed(7.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(accent(s)) }) }) }
-            v.row("hello", ui.Box { w: .Fixed(words) }) { mut v => line(mut v, "t", hello(s), 13.0, ui.FACE_SEMIBOLD, white(0.95)) }
+                ring(mut v, "ring", z(s, 18.0), 3.0, s.left.to_f32() / s.whole.to_f32(), orange())
+                v.row("left", ui.Box { w: .Fixed(left - z(s, 34.0)) }) { mut v => line(mut v, "t", countdown(s), type_pt(s), ui.FACE_SEMIBOLD, orange()) }
+            } else { v.rect("dot", ui.Box { w: .Fixed(z(s, 7.0)), h: .Fixed(z(s, 7.0)), style: v.style(ui.Style { corners: .Circle, bg: .Some(accent(s)) }) }) }
+            v.row("hello", ui.Box { w: .Fixed(words) }) { mut v => line(mut v, "t", hello(s), type_pt(s), ui.FACE_SEMIBOLD, white(0.95)) }
             if has_bell(s) { bell(mut v, s, p) }
         }, { mut v, q => home_panel(mut v, s, q) })
     }
@@ -195,8 +196,8 @@ fn pill(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape) {
 /// The date and the time, or for a moment how loud it is, in the same room: nothing in the bar moves for it.
 fn when(mut v: ui.View<Msg>, s: State) {
     let (clock, date) = clock_widths(mut v, s)
-    let all = clock + date + 8.0
-    v.row("when", ui.Box { w: .Fixed(all), h: .Fixed(PILL), gap: 8.0, align: .Center, justify: .Center }) { mut v =>
+    let all = clock + date + z(s, 8.0)
+    v.row("when", ui.Box { w: .Fixed(all), h: .Fixed(pill_high(s)), gap: z(s, 8.0), align: .Center, justify: .Center }) { mut v =>
         if s.loud_until != 0 {
             let muted = s.sys.muted != 0u32
             let rail = all - 40.0
@@ -205,10 +206,10 @@ fn when(mut v: ui.View<Msg>, s: State) {
                     v.row("fill", ui.Box { w: .Fixed(rail * ui.clamp01(s.sys.volume)), h: .Fixed(4.0), style: v.style(ui.Style { radius: 2.0, bg: .Some(if muted { white(0.35) } else { accent(s) }) }) }) { mut _v => }
                 }
             }
-            v.row("n", ui.Box { w: .Fixed(std.num.min<f32>(all, 32.0)), justify: .End }) { mut v => line(mut v, "t", if muted { "Off" } else { "${std.f32.round(s.sys.volume * 100.0).to_u32()}" }, 13.0, ui.FACE_SEMIBOLD, white(0.95)) }
+            v.row("n", ui.Box { w: .Fixed(std.num.min<f32>(all, 32.0)), justify: .End }) { mut v => line(mut v, "t", if muted { "Off" } else { "${std.f32.round(s.sys.volume * 100.0).to_u32()}" }, type_pt(s), ui.FACE_SEMIBOLD, white(0.95)) }
         } else {
-            if date > 0.0 { v.row("date", ui.Box { w: .Fixed(date) }) { mut v => line(mut v, "t", date_text(s), 13.0, 0u8, if s.due.len() > 0 { orange() } else { white(0.55) }) } }
-            v.row("clock", ui.Box { w: .Fixed(clock) }) { mut v => line(mut v, "t", s.clock, 13.0, ui.FACE_SEMIBOLD, white(0.95)) }
+            if date > 0.0 { v.row("date", ui.Box { w: .Fixed(date) }) { mut v => line(mut v, "t", date_text(s), type_pt(s), 0u8, if s.due.len() > 0 { orange() } else { white(0.55) }) } }
+            v.row("clock", ui.Box { w: .Fixed(clock) }) { mut v => line(mut v, "t", s.clock, type_pt(s), ui.FACE_SEMIBOLD, white(0.95)) }
         }
     }
 }
@@ -216,8 +217,8 @@ fn when(mut v: ui.View<Msg>, s: State) {
 fn hello(s: State) -> str { if s.name.len() > 0 { "${greeting(s.now.hour)}, ${s.name}" } else { greeting(s.now.hour) } }
 /// The focus timer, if there is something to tell of it, and the greeting.
 fn home_widths(mut v: ui.View<Msg>, s: State) -> (f32, f32) {
-    let left: f32 = if s.ends != 0 || s.left != s.whole { wide_time(mut v, countdown(s), 90.0) + 19.0 } else { 0.0 }
-    (if left > 0.0 { left + 15.0 } else { 0.0 }, wide(mut v, hello(s), 220.0))
+    let left: f32 = if s.ends != 0 || s.left != s.whole { wide_time(mut v, s, countdown(s), 90.0) + z(s, 34.0) } else { 0.0 }
+    (left, wide(mut v, s, hello(s), 220.0))
 }
 
 /// How many signs the controls have in the bar, the arrow to all of them included.
@@ -228,7 +229,7 @@ fn signs(s: State) -> u64 {
 /// A sign in the bar that opens a panel of its own.
 fn door(mut v: ui.View<Msg>, s: State, p: Place, key: str, label: str, move msg: Msg, body: |mut ui.View<Msg>| -> ()) {
     let look = v.style(ui.Style { corners: .Circle, hover_bg: .Some(white(0.16)), pressed_bg: .Some(white(0.26)) })
-    v.row(key, ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center, style: look }) { mut v =>
+    v.row(key, ui.Box { w: .Fixed(z(s, 26.0)), h: .Fixed(z(s, 26.0)), align: .Center, justify: .Center, style: look }) { mut v =>
         v.on_click(msg.clone())
         grab(mut v, s, p, msg.clone())
         v.describe_click_label(label)
@@ -240,12 +241,12 @@ fn date_text(s: State) -> str { if s.due.len() > 0 { s.due.clone() } else { "${D
 /// The clock, and the date beside it: less than nothing without one, as there is no gap either.
 fn clock_widths(mut v: ui.View<Msg>, s: State) -> (f32, f32) {
     let due = s.due.len() > 0
-    let date: f32 = if has(s, P_DATE) || due { wide(mut v, date_text(s), if due { 200.0 } else { 90.0 }) } else { -8.0 }
-    (wide_time(mut v, s.clock, 90.0), date)
+    let date: f32 = if has(s, P_DATE) || due { wide(mut v, s, date_text(s), if due { 200.0 } else { 90.0 }) } else { -z(s, 8.0) }
+    (wide_time(mut v, s, s.clock, 90.0), date)
 }
 fn song_widths(mut v: ui.View<Msg>, s: State) -> (f32, f32, f32) {
-    let artist: f32 = if s.artist.len() > 0 { wide(mut v, s.artist, 130.0) + 8.0 } else { 0.0 }
-    (wide(mut v, s.title, 190.0), artist, if s.cover.is_none() { 0.0 } else { 34.0 })
+    let artist: f32 = if s.artist.len() > 0 { wide(mut v, s, s.artist, 130.0) + z(s, 8.0) } else { 0.0 }
+    (wide(mut v, s, s.title, 190.0), artist, if s.cover.is_none() { 0.0 } else { z(s, 26.0) + z(s, 8.0) })
 }
 
 // ---- The order ----
