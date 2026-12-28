@@ -41,13 +41,6 @@ fn time_text(s: State, at: i64) -> str {
     if has(s, P_H12) { "${(h + 11) % 12 + 1}:${two((at % 60).to_u64())} ${if h < 12 { "am" } else { "pm" }}" } else { "${two(h.to_u64())}:${two((at % 60).to_u64())}" }
 }
 
-/// The number that `t` starts with from `i` on, and where it ends. No digits: it ends where it began.
-fn digits(t: [u8], i: u64) -> (i64, u64) {
-    let n: i64 = 0
-    let k = i
-    while k < t.len() && t[k] >= 48u8 && t[k] <= 57u8 && k - i < 9 { n = n * 10 + (t[k] - 48u8).to_i64(); k += 1 }
-    (n, k)
-}
 /// "13:00", "9.30", "3pm", "3:30pm" or "15h" as minutes after midnight, or -1.
 fn time_of(word: str) -> i64 {
     let t = std.bytes.of_str(word)

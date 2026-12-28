@@ -1,4 +1,4 @@
-// Pinned and open apps for the bar, and the list of installed ones that Start searches. One thread that sleeps
+// Pinned and open apps for the bar, and the list of installed ones, which find.blood searches for Start. One thread that sleeps
 // until Windows says a window came, went, moved to the front or asks for attention.
 // The rules for which windows count and whose they are come from Smooth (GPL-3.0): crates/platform/src/wins.rs,
 // crates/platform/src/apps.rs and crates/core/src/tasks.rs.
@@ -14,7 +14,7 @@
 #include <math.h>
 #include <stdio.h>
 
-enum { MAX_TASKS = 48, MAX_WINS = 24, MAX_KNOWN = 256, MAX_FOUND = 8, KEY = 320, NAME = 96, SETTLE_MS = 40 };
+enum { MAX_TASKS = 48, MAX_WINS = 24, MAX_KNOWN = 256, MAX_FACES = 512, KEY = 320, NAME = 96, SETTLE_MS = 40 };
 enum { DO_PIN = WM_APP + 1, DO_LIST, DO_ICONS, DO_DROP, DO_MOVE };
 
 static const PROPERTYKEY k_target = { { 0xb9b4b3fc, 0x2b51, 0x4a42, { 0xb5, 0xd8, 0x32, 0x41, 0x46, 0xaf, 0xcf, 0x25 } }, 2 };
@@ -44,12 +44,13 @@ typedef struct Task {
     uint8_t *px;
 } Task;
 typedef struct Owner { HWND h; wchar_t id[KEY], exe[MAX_PATH]; } Owner;
-typedef struct App { bool page; wchar_t *id, *program, *low; char name[NAME]; uint8_t *px; bool looked; } App;
+typedef struct App { wchar_t *id, *program, *name; } App;
+typedef struct Face { wchar_t id[KEY]; uint8_t *px; bool looked; } Face;
 
 static SRWLOCK g_mu = SRWLOCK_INIT;
 static Task g_tasks[MAX_TASKS];
 static uint32_t g_count, g_next_id = 1;
-static volatile LONG g_rev, g_found_rev;
+static volatile LONG g_rev, g_list_rev, g_icon_rev;
 static HWND g_me, g_front;                        // g_front: the last window in front that has a button
 static DWORD g_thread;
 static uint32_t g_icon = 26, g_row_icon = 26;     // Pixels
@@ -58,10 +59,12 @@ static uint32_t g_known_n;
 static App *g_apps;
 static uint32_t g_app_n;
 static ULONGLONG g_listed;
-static uint32_t g_found[MAX_FOUND], g_found_n;    // What Start shows now
+static Face *g_faces;                             // The icons Start has asked for
+static uint32_t g_face_n;
 
 uint32_t bar_task_rev(void) { return (uint32_t)g_rev; }
-uint32_t bar_found_rev(void) { return (uint32_t)g_found_rev; }
+uint32_t bar_list_rev(void) { return (uint32_t)g_list_rev; }
+uint32_t bar_icon_rev(void) { return (uint32_t)g_icon_rev; }
 
 static void drop(void *p) { if (p) (void)IUnknown_Release((IUnknown *)p); }
 static bool same(const wchar_t *a, const wchar_t *b) { return CompareStringOrdinal(a, -1, b, -1, TRUE) == CSTR_EQUAL; }
@@ -462,6 +465,16 @@ static void add_pin8(const char *s, size_t n) {
     if (m > 0) { w[m] = 0; add_pin(w); }
 }
 
+// One to a line
+static void add_pins(const char *p) {
+    while (*p) {
+        size_t n = strcspn(p, "\r\n");
+        if (n) add_pin8(p, n);
+        p += n;
+        p += strspn(p, "\r\n");
+    }
+}
+
 static void save_pins(void) {
     wchar_t path[MAX_PATH + 40];
     char *text = malloc(MAX_TASKS * KEY * 3);
@@ -477,21 +490,16 @@ static void save_pins(void) {
 
 // The first run takes over what is pinned in Smooth, else on the Windows taskbar.
 static bool pins_of_smooth(void) {
+    static uint8_t pins[MAX_TASKS * KEY];
     wchar_t path[MAX_PATH + 40];
     DWORD m = GetEnvironmentVariableW(L"LOCALAPPDATA", path, MAX_PATH);
     if (m == 0 || m >= MAX_PATH) return false;
     (void)wcscat_s(path, MAX_PATH + 40, L"\\Smooth\\config.toml");
-    char *t = read_file(path), *hidden = t ? strstr(t, "\nhidden_apps = [") : NULL, *hidden_end = hidden ? strchr(hidden, ']') : NULL;
-    char *p = t ? strstr(t, "\npins = [") : NULL, *end = p ? strchr(p, ']') : NULL;
+    char *t = read_file(path);
+    size_t n = t ? aorta_smooth_pins((const uint8_t *)t, strlen(t), pins, sizeof pins - 1) : 0;
     uint32_t before = g_count;
-    while (p && end && (p = strpbrk(p, "\"'")) != NULL && p < end) {
-        char quote = *p++, *q = strchr(p, quote);
-        if (!q || q > end) break;
-        bool out = false;
-        for (char *h = hidden; h && hidden_end && h + (q - p) < hidden_end && !out; h++) out = strncmp(h, p, (size_t)(q - p)) == 0 && h[-1] == '"';
-        if (!out) add_pin8(p, (size_t)(q - p));
-        p = q + 1;
-    }
+    pins[n] = 0;
+    add_pins((char *)pins);
     free(t);
     return g_count > before;
 }
@@ -533,12 +541,7 @@ static void load_pins(void) {
         save_pins();
         return;
     }
-    for (char *p = t; *p;) {
-        size_t n = strcspn(p, "\r\n");
-        if (n) add_pin8(p, n);
-        p += n;
-        p += strspn(p, "\r\n");
-    }
+    add_pins(t);
     free(t);
 }
 
@@ -546,60 +549,9 @@ static void load_pins(void) {
 
 static wchar_t *copy(const wchar_t *s) { return _wcsdup(s ? s : L""); }
 static void forget_apps(App *a, uint32_t n) {
-    for (uint32_t i = 0; i < n; i++) { free(a[i].id); free(a[i].program); free(a[i].low); free(a[i].px); }
+    for (uint32_t i = 0; i < n; i++) { free(a[i].id); free(a[i].program); free(a[i].name); }
     free(a);
 }
-static int by_name(const void *a, const void *b) { return CompareStringEx(LOCALE_NAME_USER_DEFAULT, LINGUISTIC_IGNORECASE | SORT_DIGITSASNUMBERS, ((const App *)a)->low, -1, ((const App *)b)->low, -1, NULL, NULL, 0) - CSTR_EQUAL; }
-static bool clutter(const wchar_t *t) {
-    static const wchar_t *const ends[] = { L".url", L".chm", L".txt", L".pdf", L".html", L".htm", L".rtf" };
-    if (_wcsnicmp(t, L"http", 4) == 0) return true;
-    size_t n = wcslen(t);
-    for (int i = 0; i < 7; i++) { size_t m = wcslen(ends[i]); if (n > m && _wcsicmp(t + n - m, ends[i]) == 0) return true; }
-    return false;
-}
-// Pages of Windows' settings: name, address, and other words somebody may look for them by.
-static const wchar_t *const k_pages[][3] = {
-    { L"Bluetooth settings", L"ms-settings:bluetooth", L"devices pair headphones" },
-    { L"Wi-Fi settings", L"ms-settings:network-wifi", L"internet wireless network" },
-    { L"Network settings", L"ms-settings:network-status", L"internet ethernet connection" },
-    { L"VPN settings", L"ms-settings:network-vpn", L"" },
-    { L"Mobile hotspot settings", L"ms-settings:network-mobilehotspot", L"share internet" },
-    { L"Display settings", L"ms-settings:display", L"screen resolution scale monitor hdr brightness" },
-    { L"Night light settings", L"ms-settings:nightlight", L"blue light warm" },
-    { L"Sound settings", L"ms-settings:sound", L"audio volume speaker microphone output input" },
-    { L"Volume mixer", L"ms-settings:apps-volume", L"audio app sound" },
-    { L"Notifications settings", L"ms-settings:notifications", L"do not disturb focus" },
-    { L"Power and sleep settings", L"ms-settings:powersleep", L"battery screen off standby" },
-    { L"Storage settings", L"ms-settings:storagesense", L"disk space clean drive" },
-    { L"Clipboard settings", L"ms-settings:clipboard", L"copy history" },
-    { L"Installed apps", L"ms-settings:appsfeatures", L"uninstall remove program" },
-    { L"Default apps", L"ms-settings:defaultapps", L"browser open with file type" },
-    { L"Startup apps", L"ms-settings:startupapps", L"autostart boot login" },
-    { L"Background picture settings", L"ms-settings:personalization-background", L"wallpaper desktop" },
-    { L"Colours settings", L"ms-settings:colors", L"color accent dark mode light theme" },
-    { L"Lock screen settings", L"ms-settings:lockscreen", L"picture" },
-    { L"Themes settings", L"ms-settings:themes", L"icons cursor" },
-    { L"Fonts settings", L"ms-settings:fonts", L"typeface" },
-    { L"Mouse settings", L"ms-settings:mousetouchpad", L"pointer scroll speed" },
-    { L"Touchpad settings", L"ms-settings:devices-touchpad", L"gestures" },
-    { L"Typing settings", L"ms-settings:typing", L"keyboard autocorrect" },
-    { L"Printers settings", L"ms-settings:printers", L"scanner print" },
-    { L"Date and time settings", L"ms-settings:dateandtime", L"clock timezone" },
-    { L"Language and region settings", L"ms-settings:regionlanguage", L"keyboard layout" },
-    { L"Windows Update", L"ms-settings:windowsupdate", L"updates restart" },
-    { L"Your account", L"ms-settings:yourinfo", L"user name picture" },
-    { L"Sign-in options settings", L"ms-settings:signinoptions", L"password pin fingerprint hello" },
-    { L"About this PC", L"ms-settings:about", L"system name specs version processor ram" },
-    { L"Troubleshoot", L"ms-settings:troubleshoot", L"fix problem" },
-    { L"Recovery", L"ms-settings:recovery", L"reset" },
-    { L"Microphone privacy settings", L"ms-settings:privacy-microphone", L"access" },
-    { L"Camera privacy settings", L"ms-settings:privacy-webcam", L"access" },
-    { L"Mouse pointer size settings", L"ms-settings:easeofaccess-mousepointer", L"cursor accessibility" },
-    { L"Text size settings", L"ms-settings:easeofaccess-display", L"larger font accessibility" },
-    { L"Game Mode", L"ms-settings:gaming-gamemode", L"xbox" },
-};
-static bool is_page(const wchar_t *id) { return wcsncmp(id, L"ms-settings:", 12) == 0; }
-
 static void list_apps(void) {
     IShellItem *dir = NULL;
     IEnumShellItems *e = NULL;
@@ -615,16 +567,13 @@ static void list_apps(void) {
                 name_of(it, SIGDN_PARENTRELATIVEPARSING, id, KEY);
                 name_of(it, SIGDN_NORMALDISPLAY, name, 256);
                 text_of(it, &k_target, target, MAX_PATH);
-                if (id[0] && name[0] && !clutter(target) && !clutter(id)) {
+                if (id[0] && name[0]) {
                     if (n == cap) {
                         App *more = realloc(v, (cap = cap ? cap * 2 : 128) * sizeof(App));
                         if (!more) { drop(it); drop(one); break; }
                         v = more;
                     }
-                    App *a = &v[n++];
-                    *a = (App){ .id = copy(id), .program = copy(target), .low = copy(name) };
-                    utf8(name, a->name, NAME);
-                    if (a->low) (void)CharLowerW(a->low);
+                    v[n++] = (App){ .id = copy(id), .program = copy(target), .name = copy(name) };
                 }
                 drop(it);
             }
@@ -635,52 +584,42 @@ static void list_apps(void) {
     drop(e);
     drop(dir);
     if (!v) return;
-    qsort(v, n, sizeof(App), by_name);
-    // After the apps, so that Start can leave them out until something is typed.
-    enum { PAGES = sizeof k_pages / sizeof *k_pages };
-    App *more = realloc(v, (n + PAGES) * sizeof(App));
-    if (more) v = more;
-    for (uint32_t i = 0; more && i < PAGES; i++) {
-        wchar_t low[160];
-        (void)swprintf_s(low, 160, L"%s %s", k_pages[i][0], k_pages[i][2]);
-        (void)CharLowerW(low);
-        v[n] = (App){ .page = true, .id = copy(k_pages[i][1]), .program = copy(L""), .low = copy(low) };
-        utf8(k_pages[i][0], v[n++].name, NAME);
-    }
     AcquireSRWLockExclusive(&g_mu);
     App *old = g_apps;
     uint32_t old_n = g_app_n;
     g_apps = v;
     g_app_n = n;
-    g_found_n = 0;
     ReleaseSRWLockExclusive(&g_mu);
     forget_apps(old, old_n);
     g_listed = GetTickCount64();
-    InterlockedIncrement(&g_found_rev);
+    InterlockedIncrement(&g_list_rev);
     bar_changed();
 }
 
-// Icons only for the rows on screen.
+// The icons somebody waits for, one at a time so that each shows up as soon as it is there.
 static void find_icons(void) {
     for (;;) {
         wchar_t id[KEY] = L"";
         uint32_t at = 0;
         AcquireSRWLockExclusive(&g_mu);
-        for (uint32_t i = 0; i < g_found_n && !id[0]; i++) if (g_found[i] < g_app_n && !g_apps[g_found[i]].looked) {
-            at = g_found[i];
-            g_apps[at].looked = true;
-            (void)wcsncpy_s(id, KEY, g_apps[at].id, _TRUNCATE);
-        }
+        while (at < g_face_n && g_faces[at].looked) at++;
+        if (at < g_face_n) { g_faces[at].looked = true; memcpy(id, g_faces[at].id, sizeof id); }
         ReleaseSRWLockExclusive(&g_mu);
         if (!id[0]) return;
-        uint8_t *px = item_icon(is_page(id) ? L"windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel" : id, (int)g_row_icon);
+        uint8_t *px = item_icon(id, (int)g_row_icon);
         AcquireSRWLockExclusive(&g_mu);
-        if (at < g_app_n && same(g_apps[at].id, id)) { free(g_apps[at].px); g_apps[at].px = px; px = NULL; }
+        g_faces[at].px = px;                      // Only this thread takes them away.
         ReleaseSRWLockExclusive(&g_mu);
-        free(px);
-        InterlockedIncrement(&g_found_rev);
-        bar_changed();
+        if (px) { InterlockedIncrement(&g_icon_rev); bar_changed(); }
     }
+}
+static void forget_icons(void) {
+    AcquireSRWLockExclusive(&g_mu);
+    for (uint32_t i = 0; i < g_face_n; i++) free(g_faces[i].px);
+    free(g_faces);
+    g_faces = NULL;
+    g_face_n = 0;
+    ReleaseSRWLockExclusive(&g_mu);
 }
 
 // Pins or unpins. An open program is pinned as the installed app it belongs to, so it starts the right way.
@@ -767,9 +706,10 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         App *old = g_apps;
         uint32_t n = g_app_n;
         g_apps = NULL;
-        g_app_n = g_found_n = 0;
+        g_app_n = 0;
         ReleaseSRWLockExclusive(&g_mu);
         forget_apps(old, n);
+        forget_icons();
         CoFreeUnusedLibrariesEx(0, 0);
         // Reading 200 apps leaves Windows' heaps full of holes; this hands the empty pages back.
         HEAP_OPTIMIZE_RESOURCES_INFORMATION all = { HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, 0 };
@@ -927,66 +867,53 @@ void bar_task_do(uint32_t id, uint32_t what, uint64_t i) {
 // Start opens or closes.
 void bar_find_open(uint32_t on) { (void)PostMessageW(g_me, on ? DO_LIST : DO_DROP, 0, 0); }
 
-static int rank(const wchar_t *low, const wchar_t *q, size_t n) {
-    if (n == 0) return 1;
-    if (wcsncmp(low, q, n) == 0) return 1;
-    for (const wchar_t *p = low; (p = wcsstr(p, q)) != NULL; p++) if (!IsCharAlphaNumericW(p[-1])) return 2;
-    // First letters: "vsc" for Visual Studio Code
-    size_t k = 0;
-    for (const wchar_t *p = low; *p && k < n; p++) if ((p == low || !IsCharAlphaNumericW(p[-1])) && *p == q[k]) k++;
-    if (k == n && n > 1) return 3;
-    return n > 1 && wcsstr(low, q) ? 4 : 0;
+// The installed apps as text: id, name and program with tabs between, one to a line. Says how long that is.
+size_t bar_list(uint8_t *out, size_t cap) {
+    size_t n = 0;
+    AcquireSRWLockShared(&g_mu);
+    for (uint32_t i = 0; i < g_app_n; i++) {
+        const wchar_t *part[3] = { g_apps[i].id, g_apps[i].name, g_apps[i].program };
+        for (int k = 0; k < 3; k++) {
+            int len = part[k] ? (int)wcslen(part[k]) : 0, m = len ? WideCharToMultiByte(CP_UTF8, 0, part[k], len, NULL, 0, NULL, NULL) : 0;
+            if (n + (size_t)m + 1 <= cap) { if (m) (void)WideCharToMultiByte(CP_UTF8, 0, part[k], len, (char *)out + n, m, NULL, NULL); out[n + (size_t)m] = k < 2 ? '\t' : '\n'; }
+            n += (size_t)m + 1;
+        }
+    }
+    ReleaseSRWLockShared(&g_mu);
+    return n;
 }
-// Looks up `text` and keeps up to MAX_FOUND rows from `first` on. Says how many match in all.
-uint32_t bar_find(const uint8_t *text, size_t len, uint32_t first) {
-    wchar_t q[128];
-    int n = len ? MultiByteToWideChar(CP_UTF8, 0, (const char *)text, (int)(len < 120 ? len : 120), q, 127) : 0;
-    while (n > 0 && q[n - 1] == L' ') n--;
-    q[n > 0 ? n : 0] = 0;
-    (void)CharLowerW(q);
-    uint32_t total = 0;
+static uint32_t face_at(const wchar_t *id) { uint32_t i = 0; while (i < g_face_n && wcscmp(g_faces[i].id, id) != 0) i++; return i; }
+static bool wide_id(const uint8_t *s, size_t n, wchar_t out[KEY]) {
+    int m = n && n < KEY * 3 ? MultiByteToWideChar(CP_UTF8, 0, (const char *)s, (int)n, out, KEY - 1) : 0;
+    out[m > 0 ? m : 0] = 0;
+    return m > 0;
+}
+void bar_want_icons(const uint8_t *ids, size_t len) {
     AcquireSRWLockExclusive(&g_mu);
-    g_found_n = 0;
-    // Settings stand behind the apps that are called that, and in front of those that only resemble it.
-    static const int app[5] = { 0, 1, 2, 4, 5 }, page[5] = { 0, 3, 6, 0, 0 };
-    for (int r = 1; r <= 6; r++) for (uint32_t i = 0; i < g_app_n; i++) if ((g_apps[i].page ? (q[0] ? page : app)[q[0] ? rank(g_apps[i].low, q, wcslen(q)) : 0] : app[rank(g_apps[i].low, q, wcslen(q))]) == r) {
-        if (total >= first && g_found_n < MAX_FOUND) g_found[g_found_n++] = i;
-        total++;
+    if (!g_faces) g_faces = calloc(MAX_FACES, sizeof *g_faces);
+    for (size_t i = 0; g_faces && i < len && g_face_n < MAX_FACES;) {
+        const uint8_t *end = memchr(ids + i, '\n', len - i);
+        size_t n = end ? (size_t)(end - ids) - i : len - i;
+        wchar_t id[KEY];
+        if (wide_id(ids + i, n, id) && face_at(id) == g_face_n) (void)wcscpy_s(g_faces[g_face_n++].id, KEY, id);
+        i += n + 1;
     }
     ReleaseSRWLockExclusive(&g_mu);
     (void)PostMessageW(g_me, DO_ICONS, 0, 0);
-    return total;
 }
-// Row `i` of what was found: its name, and its icon when it is there. `side` is 0 while it isn't.
-uint32_t bar_found_at(uint64_t i, BarFound *out, uint8_t *px, size_t cap) {
+// Its side, or 0 while it isn't there.
+uint32_t bar_icon(const uint8_t *s, size_t len, uint8_t *px, size_t cap) {
+    wchar_t id[KEY];
+    uint32_t side = 0;
+    if (!wide_id(s, len, id) || cap < g_row_icon * g_row_icon * 4) return 0;
     AcquireSRWLockShared(&g_mu);
-    bool ok = i < g_found_n && g_found[i] < g_app_n;
-    if (ok) {
-        const App *a = &g_apps[g_found[i]];
-        out->app = g_found[i] + 1;
-        out->side = a->px && cap >= g_row_icon * g_row_icon * 4 ? g_row_icon : 0;
-        memcpy(out->name, a->name, NAME);
-        if (out->side) memcpy(px, a->px, g_row_icon * g_row_icon * 4);
-    }
+    uint32_t i = face_at(id);
+    if (i < g_face_n && g_faces[i].px) { side = g_row_icon; memcpy(px, g_faces[i].px, side * side * 4); }
     ReleaseSRWLockShared(&g_mu);
-    return ok;
+    return side;
 }
-void bar_found_start(uint32_t app) {
-    wchar_t key[KEY] = L"";
-    AcquireSRWLockShared(&g_mu);
-    if (app > 0 && app <= g_app_n) (void)wcsncpy_s(key, KEY, g_apps[app - 1].id, _TRUNCATE);
-    ReleaseSRWLockShared(&g_mu);
-    if (key[0]) bar_open(key, is_page(key));
-}
-// Hands the words to the browser, which is the only thing here that leaves the PC, and only when chosen.
-void bar_web(const uint8_t *text, size_t len) {
-    wchar_t url[KEY] = L"https://www.google.com/search?q=";
-    size_t n = wcslen(url);
-    for (size_t i = 0; i < len && n + 4 < KEY; i++) {
-        uint8_t c = text[i];
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) url[n++] = c;
-        else n += (size_t)swprintf_s(url + n, KEY - n, L"%%%02X", c);
-    }
-    url[n] = 0;
-    bar_open(url, true);
+void bar_start_app(const uint8_t *what, size_t len, uint32_t link) {
+    wchar_t w[1024];
+    int n = len ? MultiByteToWideChar(CP_UTF8, 0, (const char *)what, (int)len, w, 1023) : 0;
+    if (n > 0) { w[n] = 0; bar_open(w, link != 0); }
 }

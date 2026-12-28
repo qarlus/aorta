@@ -1,0 +1,217 @@
+/// What Start finds: the installed apps, which Windows lists, and the pages of its settings.
+namespace aorta
+
+/// An app, or a page. `low`: what it is looked for by, in small letters.
+pub struct Entry { id: str, name: str, low: str, page: bool }
+
+pub extern service Order {
+    /// Bytes that sort the way the user's language does. Windows also takes "10" to come after "9".
+    fn key(locale: u64, how: u32, @ptr text: [u16], n: i32, @ptr mut out: [u8], cap: i32, version: u64, none: u64, handle: u64) -> i32 = "LCMapStringEx"
+}
+/// LCMAP_SORTKEY, LINGUISTIC_IGNORECASE and SORT_DIGITSASNUMBERS.
+const SORT_KEY: u32 = 0x418
+
+struct Page { name: str, id: str, also: str }
+/// Pages of Windows' settings, and other words somebody may look for them by.
+const SETTINGS: [Page; 38] = [
+    Page { name: "Bluetooth settings", id: "ms-settings:bluetooth", also: "devices pair headphones" },
+    Page { name: "Wi-Fi settings", id: "ms-settings:network-wifi", also: "internet wireless network" },
+    Page { name: "Network settings", id: "ms-settings:network-status", also: "internet ethernet connection" },
+    Page { name: "VPN settings", id: "ms-settings:network-vpn", also: "" },
+    Page { name: "Mobile hotspot settings", id: "ms-settings:network-mobilehotspot", also: "share internet" },
+    Page { name: "Display settings", id: "ms-settings:display", also: "screen resolution scale monitor hdr brightness" },
+    Page { name: "Night light settings", id: "ms-settings:nightlight", also: "blue light warm" },
+    Page { name: "Sound settings", id: "ms-settings:sound", also: "audio volume speaker microphone output input" },
+    Page { name: "Volume mixer", id: "ms-settings:apps-volume", also: "audio app sound" },
+    Page { name: "Notifications settings", id: "ms-settings:notifications", also: "do not disturb focus" },
+    Page { name: "Power and sleep settings", id: "ms-settings:powersleep", also: "battery screen off standby" },
+    Page { name: "Storage settings", id: "ms-settings:storagesense", also: "disk space clean drive" },
+    Page { name: "Clipboard settings", id: "ms-settings:clipboard", also: "copy history" },
+    Page { name: "Installed apps", id: "ms-settings:appsfeatures", also: "uninstall remove program" },
+    Page { name: "Default apps", id: "ms-settings:defaultapps", also: "browser open with file type" },
+    Page { name: "Startup apps", id: "ms-settings:startupapps", also: "autostart boot login" },
+    Page { name: "Background picture settings", id: "ms-settings:personalization-background", also: "wallpaper desktop" },
+    Page { name: "Colours settings", id: "ms-settings:colors", also: "color accent dark mode light theme" },
+    Page { name: "Lock screen settings", id: "ms-settings:lockscreen", also: "picture" },
+    Page { name: "Themes settings", id: "ms-settings:themes", also: "icons cursor" },
+    Page { name: "Fonts settings", id: "ms-settings:fonts", also: "typeface" },
+    Page { name: "Mouse settings", id: "ms-settings:mousetouchpad", also: "pointer scroll speed" },
+    Page { name: "Touchpad settings", id: "ms-settings:devices-touchpad", also: "gestures" },
+    Page { name: "Typing settings", id: "ms-settings:typing", also: "keyboard autocorrect" },
+    Page { name: "Printers settings", id: "ms-settings:printers", also: "scanner print" },
+    Page { name: "Date and time settings", id: "ms-settings:dateandtime", also: "clock timezone" },
+    Page { name: "Language and region settings", id: "ms-settings:regionlanguage", also: "keyboard layout" },
+    Page { name: "Windows Update", id: "ms-settings:windowsupdate", also: "updates restart" },
+    Page { name: "Your account", id: "ms-settings:yourinfo", also: "user name picture" },
+    Page { name: "Sign-in options settings", id: "ms-settings:signinoptions", also: "password pin fingerprint hello" },
+    Page { name: "About this PC", id: "ms-settings:about", also: "system name specs version processor ram" },
+    Page { name: "Troubleshoot", id: "ms-settings:troubleshoot", also: "fix problem" },
+    Page { name: "Recovery", id: "ms-settings:recovery", also: "reset" },
+    Page { name: "Microphone privacy settings", id: "ms-settings:privacy-microphone", also: "access" },
+    Page { name: "Camera privacy settings", id: "ms-settings:privacy-webcam", also: "access" },
+    Page { name: "Mouse pointer size settings", id: "ms-settings:easeofaccess-mousepointer", also: "cursor accessibility" },
+    Page { name: "Text size settings", id: "ms-settings:easeofaccess-display", also: "larger font accessibility" },
+    Page { name: "Game Mode", id: "ms-settings:gaming-gamemode", also: "xbox" },
+]
+/// Whose icon a page has.
+const SETTINGS_APP: str = "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel"
+
+/// Manuals and links that installers leave behind among the apps.
+fn clutter(target: str) -> bool {
+    let t = std.text.ascii_lower_str(target)
+    if t.starts_with("http") { return true }
+    for end in [".url", ".chm", ".txt", ".pdf", ".html", ".htm", ".rtf"] { if t.len() > end.len() && t.ends_with(end) { return true } }
+    false
+}
+
+/// The apps in what Windows listed, one per line: its id, its name and the program behind it, with tabs between.
+fn listed_in(text: str) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    for l in text.split("\n") {
+        let f: Vec<str> = l.split("\t")
+        if f.len() != 3 || f[0].len() == 0 || f[1].len() == 0 || clutter(f[0]) || clutter(f[2]) { continue }
+        out.push(Entry { id: f[0].clone(), name: f[1].clone(), low: std.text.lower(f[1]), page: false })
+    }
+    out
+}
+fn sort_key(name: str) -> Vec<u8> needs { Order } {
+    let wide = std.utf16.utf8_to_utf16(name)
+    let out: Vec<u8> = Vec.filled(wide.len() * 8 + 64, 0u8)
+    if wide.len() == 0 { return [] }
+    let room = out.len().to_i32()
+    let n = Order.key(0, SORT_KEY, wide, wide.len().to_i32(), mut out, room, 0, 0, 0)
+    // What is longer than that is sorted by its letters.
+    if n > 0i32 { out.truncate(n.to_u64()) } else { out = std.bytes.of_str(name) }
+    out
+}
+/// All that can be found, in the order in which Start shows it.
+fn entries(text: str) -> Vec<Entry> needs { Order } {
+    let keyed: Vec<(Vec<u8>, Entry)> = []
+    for e in move listed_in(text) { keyed.push((sort_key(e.low), move e)) }
+    keyed.sort_by({ (a: (Vec<u8>, Entry), b: (Vec<u8>, Entry)) -> Ordering => std.bytes.cmp(a.0, b.0) })
+    let out: Vec<Entry> = []
+    for k in move keyed { out.push(k.1) }
+    for p in SETTINGS { out.push(Entry { id: p.id.clone(), name: p.name.clone(), low: std.text.lower("${p.name} ${p.also}"), page: true }) }
+    out
+}
+
+fn is_letter(b: u8) -> bool { b >= 128u8 || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') }
+/// How well `low` fits what is looked for: 1 best, 4 least, 0 not at all.
+fn rank(low: str, wanted: str) -> u64 {
+    if low.starts_with(wanted) { return 1 }
+    let t = std.bytes.of_str(low)
+    let q = std.bytes.of_str(wanted)
+    let within = false
+    let from: u64 = 0
+    while t.len() - from >= q.len() {
+        let at = std.bytes.find(t, from, t.len(), q)
+        if at >= t.len() { break }
+        // At the start of a word
+        if at > 0 && !is_letter(t[at - 1]) { return 2 }
+        within = true
+        from = at + 1
+    }
+    if q.len() < 2 { return 0 }
+    // First letters: "vsc" for Visual Studio Code
+    let k: u64 = 0
+    for i in 0..t.len() { if k < q.len() && (i == 0 || !is_letter(t[i - 1])) && t[i] == q[k] { k += 1 } }
+    if k == q.len() { 3 } else if within { 4 } else { 0 }
+}
+/// Which of `all` fit `query`, the best first.
+fn matches(all: Vec<Entry>, query: str) -> Vec<u64> {
+    let wanted = std.text.lower(query.trim_end())
+    let out: Vec<u64> = []
+    if wanted.len() == 0 {
+        for i in 0..all.len() { if !all[i].page { out.push(i) } }
+        return out
+    }
+    // Settings stand behind the apps that are called that, and in front of those that only resemble it.
+    let app: [u64; 5] = [0, 1, 2, 4, 5]
+    let page: [u64; 5] = [0, 3, 6, 0, 0]
+    let place: Vec<u64> = []
+    for e in all { let r = rank(e.low, wanted); place.push(if e.page { page[r] } else { app[r] }) }
+    for p in 1..7 { for i in 0..place.len() { if place[i] == p { out.push(i) } } }
+    out
+}
+/// The address that looks `words` up. This is the only thing here that leaves the PC, and only when chosen.
+fn web_address(words: str) -> str {
+    let out = "https://www.google.com/search?q="
+    let t = std.bytes.of_str(words)
+    for i in 0..std.num.min<u64>(t.len(), 250) {
+        let b = t[i]
+        if b < 128u8 && (is_letter(std.text.ascii_lower(b))) { out.push_byte(b) } else {
+            out.push("%")
+            out.push_byte(HEX[(b / 16u8).to_u64()])
+            out.push_byte(HEX[(b % 16u8).to_u64()])
+        }
+    }
+    out
+}
+const HEX: [u8; 16] = b"0123456789ABCDEF"
+
+/// The pins in Smooth's settings, for the first run: one per line, without those it hides.
+fn pins_of_smooth(toml: str) -> str {
+    let hidden = quoted(toml, "hidden_apps")
+    let out = ""
+    for p in quoted(toml, "pins") { if !hidden.any({ h => h == p }) { out.push("${p}\n") } }
+    out
+}
+/// The words of the list `name = [...]`.
+fn quoted(toml: str, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let head = "\n${name} = ["
+    let from = toml.find(head) catch { _ => return out }
+    let t = std.bytes.of_str(toml)
+    let i = from + head.len()
+    while i < t.len() && t[i] != ']' {
+        if t[i] == '"' || t[i] == '\'' {
+            let end = std.bytes.find_byte(t, i + 1, t.len(), t[i])
+            if end >= t.len() { break }
+            out.push(std.text.from_utf8_lossy(t[i + 1..end]))
+            i = end
+        }
+        i += 1
+    }
+    out
+}
+@export("aorta_smooth_pins")
+pub fn smooth_pins(toml: [u8], mut out: [u8]) -> u64 { hand(mut out, pins_of_smooth(std.text.from_utf8_lossy(toml))) }
+
+test "how well a name fits" {
+    assert rank("visual studio code", "vis") == 1
+    assert rank("visual studio code", "code") == 2
+    assert rank("visual studio code", "vsc") == 3
+    assert rank("visual studio code", "tudi") == 4
+    assert rank("visual studio code", "t") == 0
+    assert rank("visual studio code", "xyz") == 0
+    assert rank("a", "a longer one") == 0
+    assert rank("café über", "über") == 2
+}
+fn sample() -> Vec<Entry> {
+    listed_in("a!x\tSound Forge\tC:\\s.exe\nb\tUltrasound\tC:\\u.exe\nc\tManual\tC:\\m.pdf\nhttp://x\tSite\t\nbroken\n\tnameless\t\nd\tMy Sound\t\n")
+}
+test "manuals and broken lines are left out" {
+    let all = sample()
+    assert all.len() == 3 && all[0].id == "a!x" && all[1].name == "Ultrasound" && all[2].low == "my sound"
+}
+test "the order of what is found" {
+    let all = sample()
+    all.push(Entry { id: "ms-settings:sound", name: "Sound settings", low: "sound settings audio", page: true })
+    assert matches(all, "") == [0, 1, 2]
+    assert matches(all, "Sound ") == [0, 2, 3, 1]
+    assert matches(all, "audio") == [3]
+    assert matches(all, "zzz").len() == 0
+}
+test "an app list from Windows" {
+    provide { Order } {
+        let all = entries("1\tnode 10\t\n2\tNode 9\t\n3\tÉcran\t\n4\tzebra\t\n5\tEdge\t\n")
+        assert all.len() == 5 + SETTINGS.len()
+        assert all[0].name == "Écran" && all[1].name == "Edge" && all[2].name == "Node 9" && all[3].name == "node 10" && all[4].name == "zebra"
+        assert all[5].page
+    }
+}
+test "web addresses" { assert web_address("a b&c\"ü") == "https://www.google.com/search?q=a%20b%26c%22%C3%BC" }
+test "pins of Smooth" {
+    assert pins_of_smooth("x = 1\npins = [\"a!b\", 'C:\\x.exe', \"gone\"]\nhidden_apps = [\"gone\"]\n") == "a!b\nC:\\x.exe\n"
+    assert pins_of_smooth("\npins = [\"a") == "" && pins_of_smooth("") == ""
+}

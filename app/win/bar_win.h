@@ -35,8 +35,6 @@ uint32_t bar_tray_rev(void);
 
 // Same layout as `aorta.TaskInfo`: an app with a button in the bar.
 typedef struct BarTask { uint32_t id, side, windows, pinned, active, asks; char name[96]; } BarTask;
-// Same layout as `aorta.Found`: a row of what Start shows.
-typedef struct BarFound { uint32_t app, side; char name[96]; } BarFound;
 void bar_apps_start(void);
 bool bar_data_path(const wchar_t *file, wchar_t out[MAX_PATH + 40], bool make);
 void bar_write(const wchar_t *path, const void *text, size_t len);
@@ -50,7 +48,7 @@ void bar_notes_start(void);
 void bar_desk_start(void);
 uint32_t bar_bottom(void);
 
-// The settings, see prefs_win.c. Same order as the P_ constants in settings.blood.
+// The settings, see settings.blood. Same order as the P_ constants in settings.blood.
 enum { P_BOTTOM, P_REPLACE, P_ROOM, P_HIDE, P_WIN, P_KEYS, P_MIDDLE, P_MUSIC, P_TRAY, P_CONTROLS, P_BELL, P_ICONS, P_H12, P_SECONDS, P_DATE, P_SUNDAY, P_ACCENT, P_SHADE, P_FOCUS, P_CLIPS, P_PEEK, P_CENTER, P_FAR, P_N };
 uint32_t bar_pref(uint32_t i);
 void bar_desk_prefs(void);                        // Settings have changed: put the bar and the taskbar where they say.
@@ -92,3 +90,15 @@ typedef struct BarFarRow { uint32_t id, online, ago, slow, kind, ready, site; ch
 void bar_far_news(void);
 void bar_copy(const uint8_t *text, size_t len);
 enum { BLUE_OTHER, BLUE_HEADPHONES, BLUE_SPEAKER, BLUE_KEYBOARD, BLUE_MOUSE, BLUE_PHONE, BLUE_PC };
+
+// ---- What the Blood side offers here. Any thread may call these. A text is its first byte and its length. ----
+
+// Same layout as `aorta.Way` and `aorta.Looked`, see servers.blood.
+typedef struct Way { BarFarRow row; char target[320], key[160], url[160]; uint32_t port; } Way;
+typedef struct Looked { uint32_t tail, there, devices, servers; char me[160], ill[160]; } Looked;
+size_t aorta_look(const uint8_t *status, size_t status_n, const uint8_t *config, size_t config_n, const uint8_t *book, size_t book_n, const uint8_t *history, size_t history_n, int64_t now, Way *rows, size_t rows_n, Looked *out, uint8_t *add, size_t add_n);
+size_t aorta_book_place(const uint8_t *book, size_t book_n, const uint8_t *name, size_t name_n, uint8_t *out, size_t cap);
+size_t aorta_machines(const uint8_t *text, size_t text_n, const uint8_t *why, size_t why_n, uint32_t *state, Way *rows, size_t rows_n, uint8_t *say, size_t say_n);
+size_t aorta_ssh_line(const uint8_t *ssh, size_t ssh_n, const uint8_t *target, size_t target_n, const uint8_t *key, size_t key_n, uint32_t port, const uint8_t *sock, size_t sock_n, uint8_t *out, size_t cap);
+size_t aorta_boxd_line(const uint8_t *exe, size_t exe_n, const uint8_t *target, size_t target_n, uint8_t *out, size_t cap);
+size_t aorta_smooth_pins(const uint8_t *toml, size_t toml_n, uint8_t *out, size_t cap);

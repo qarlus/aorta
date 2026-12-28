@@ -1,0 +1,125 @@
+/// Sums typed into Start: "12*7", "(3+4)/2", "15% of 80", "2^10".
+namespace aorta
+
+/// How far a sum has been read. `ops`: without one it is only a number, and no answer is needed.
+struct Sum { at: u64 = 0, deep: u64 = 0, ops: u64 = 0, bad: bool = false }
+
+fn gap(t: [u8], mut m: Sum) { while m.at < t.len() && t[m.at] == ' ' { m.at += 1 } }
+/// Is `sign` next? Then it goes on behind it. Capitals count as small letters.
+fn take(t: [u8], mut m: Sum, sign: str) -> bool {
+    gap(t, mut m)
+    let w = std.bytes.of_str(sign)
+    if t.len() - m.at < w.len() { return false }
+    for i in 0..w.len() { if std.text.ascii_lower(t[m.at + i]) != w[i] { return false } }
+    m.at += w.len()
+    true
+}
+fn is_digit(t: [u8], i: u64) -> bool { i < t.len() && t[i] >= '0' && t[i] <= '9' }
+
+fn number(t: [u8], mut m: Sum) -> f64 {
+    let v: f64 = 0.0
+    let any = false
+    // "1,000": a comma counts between digits, in front of three of them.
+    while is_digit(t, m.at) || (any && t.len() - m.at > 3 && t[m.at] == ',' && is_digit(t, m.at + 1) && is_digit(t, m.at + 2) && is_digit(t, m.at + 3)) {
+        if t[m.at] != ',' { v = v * 10.0 + (t[m.at] - '0').to_f64() }
+        any = true
+        m.at += 1
+    }
+    if m.at < t.len() && t[m.at] == '.' {
+        m.at += 1
+        let whole: f64 = 1.0
+        while is_digit(t, m.at) {
+            v = v * 10.0 + (t[m.at] - '0').to_f64()
+            whole *= 10.0
+            any = true
+            m.at += 1
+        }
+        v /= whole
+    }
+    if !any { m.bad = true }
+    v
+}
+fn one(t: [u8], mut m: Sum) -> f64 {
+    if m.deep >= 60 { m.bad = true }
+    if m.bad { return 0.0 }
+    m.deep += 1
+    let v: f64 = 0.0
+    if take(t, mut m, "-") { v = -one(t, mut m) } else if take(t, mut m, "+") { v = one(t, mut m) } else if take(t, mut m, "(") {
+        v = total(t, mut m)
+        // The last bracket may still be missing while somebody types.
+        if !take(t, mut m, ")") && m.at < t.len() { m.bad = true }
+    } else { v = number(t, mut m) }
+    m.deep -= 1
+    v
+}
+fn power_of(t: [u8], mut m: Sum) -> f64 {
+    let v = one(t, mut m)
+    while take(t, mut m, "%") { v /= 100.0; m.ops += 1 }
+    if !m.bad && take(t, mut m, "^") {
+        m.ops += 1
+        v = std.f64.pow(v, power_of(t, mut m))
+    }
+    v
+}
+fn product(t: [u8], mut m: Sum) -> f64 {
+    let v = power_of(t, mut m)
+    while !m.bad {
+        if take(t, mut m, "*") || take(t, mut m, "×") || take(t, mut m, "x") || take(t, mut m, "of ") { v *= power_of(t, mut m) } else if take(t, mut m, "/") || take(t, mut m, "÷") { v /= power_of(t, mut m) } else { break }
+        m.ops += 1
+    }
+    v
+}
+fn total(t: [u8], mut m: Sum) -> f64 {
+    let v = product(t, mut m)
+    while !m.bad {
+        if take(t, mut m, "+") { v += product(t, mut m) } else if take(t, mut m, "-") { v -= product(t, mut m) } else { break }
+        m.ops += 1
+    }
+    v
+}
+
+/// A number as somebody would write it: 0.1 + 0.2 is 0.3.
+fn written(v: f64) -> str {
+    let size = std.f64.abs(v)
+    if size < 1.0e-12 { return "0" }
+    if size < 1.0e15 && v == std.f64.floor(v) { return "${v.to_i64()}" }
+    let r = v
+    if size < 1.0e15 {
+        // Ten digits in all, but at least two behind the point.
+        let scale = std.f64.pow(10.0, std.f64.max(9.0 - std.f64.floor(std.f64.log10(size)), 2.0))
+        r = std.f64.round(v * scale) / scale
+    }
+    let out = "${r}"
+    if out.ends_with(".0") { out[0..out.len() - 2].clone() } else { out }
+}
+/// The answer, or nothing when `text` isn't a sum.
+fn sum_of(text: str) -> str {
+    let t = std.bytes.of_str(text)
+    if t.len() == 0 || t.len() > 120 { return "" }
+    let m = Sum {}
+    let v = total(t, mut m)
+    gap(t, mut m)
+    if m.bad || m.at < t.len() || m.ops == 0 || !std.f64.is_finite(v) { "" } else { written(v) }
+}
+
+test "sums" {
+    assert sum_of("12*7") == "84"
+    assert sum_of("(3+4)/2") == "3.5"
+    assert sum_of("15% of 80") == "12"
+    assert sum_of("2^10") == "1024"
+    assert sum_of("2^3^2") == "512"
+    assert sum_of("-2 - -3") == "1"
+    assert sum_of("0.1+0.2") == "0.3"
+    assert sum_of("1/3") == "0.3333333333"
+    assert sum_of("1,000 x 2") == "2000"
+    assert sum_of("6 ÷ 4 × 2") == "3"
+    assert sum_of("(2+3") == "5"
+    assert sum_of("10000000000 + 0.55") == "10000000000.55"
+    assert sum_of("5-5") == "0"
+}
+test "what isn't a sum" {
+    for t in ["", "7", "-7", "word", "2+", "1/0", "3 4", "2x4b", "1.2.3+1", ")", "((((", "%", "vs code", "2+3)", "9^999"] { assert sum_of(t) == "" }
+    let deep = ""
+    for _ in 0..100 { deep.push("(") }
+    assert sum_of(deep) == ""
+}

@@ -396,3 +396,17 @@ void bar_set_starts(uint32_t on) {
     if (!on) (void)RegDeleteKeyValueW(HKEY_CURRENT_USER, k_run, L"Aorta");
     else if (run_line(want)) (void)RegSetKeyValueW(HKEY_CURRENT_USER, k_run, L"Aorta", REG_SZ, want, (DWORD)((wcslen(want) + 1) * sizeof *want));
 }
+
+// ---- The settings. Blood reads and writes the file; this copy is for the threads here. ----
+
+static volatile LONG g_prefs[P_N];
+uint32_t bar_pref(uint32_t i) { return i < P_N ? (uint32_t)g_prefs[i] : 0; }
+uint32_t bar_bottom(void) { return bar_pref(P_BOTTOM); }
+void bar_take_prefs(const uint32_t *all, size_t n) { for (size_t i = 0; i < n && i < P_N; i++) (void)InterlockedExchange(&g_prefs[i], (LONG)all[i]); }
+void bar_set_pref(uint32_t i, uint32_t v) {
+    if (i >= P_N || (uint32_t)InterlockedExchange(&g_prefs[i], (LONG)v) == v) return;
+    bar_desk_prefs();
+    if (i == P_CLIPS) bar_clips_prefs();
+    if (i == P_FAR) bar_far_news();
+    bar_changed();
+}

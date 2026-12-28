@@ -1,6 +1,6 @@
 Package {
     name: "aorta"
-    version: "0.6.1"
+    version: "0.6.2"
     entry: "aorta.main"
     deps: [
         Dep { name: "motion" },
@@ -8,9 +8,9 @@ Package {
         Dep { name: "ui.app", allow_ffi: true },
     ]
     ffi: Ffi {
-        symbols: ["GetLocalTime", "GetSystemMetrics", "GetTickCount64", "MessageBeep", "bar_*"]
+        symbols: ["GetLocalTime", "GetSystemMetrics", "GetTickCount64", "MessageBeep", "LCMapStringEx", "bar_*", "aorta_*"]
         windows: Link {
-            c_sources: ["win/status_win.c", "win/tray_win.c", "win/panel_win.c", "win/apps_win.c", "win/notes_win.c", "win/desk_win.c", "win/prefs_win.c", "win/keys_win.c", "win/clips_win.c", "win/peek_win.c", "win/sum_win.c", "win/net_win.c", "win/far_win.c"]
+            c_sources: ["win/status_win.c", "win/tray_win.c", "win/panel_win.c", "win/apps_win.c", "win/notes_win.c", "win/desk_win.c", "win/keys_win.c", "win/clips_win.c", "win/peek_win.c", "win/net_win.c", "win/far_win.c"]
             include_dirs: ["win"]
             c_flags: ["-std=c23", "-DUNICODE", "-D_UNICODE"]
             libs: ["user32", "kernel32", "gdi32", "ole32", "shell32", "runtimeobject", "delayimp", "advapi32", "version", "powrprof", "dwmapi", "propsys", "shlwapi", "crypt32", "wlanapi", "cfgmgr32"]

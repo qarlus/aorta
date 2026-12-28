@@ -1,17 +1,6 @@
 /// The row of pills: which are there, in what order, where each of them is, and moving them with the pointer.
 namespace aorta
 
-const B_START: u64 = 0
-const B_APPS: u64 = 1
-const B_HOME: u64 = 2
-const B_MUSIC: u64 = 3
-const B_TRAY: u64 = 4
-const B_CONTROLS: u64 = 5
-const B_BELL: u64 = 6
-/// How many there are; as one of them, none.
-const PILLS: u64 = 7
-/// Their names in order.txt.
-const PILL_KEYS: [str; 7] = ["start", "apps", "clock", "music", "programs", "controls", "bell"]
 const GAP: f32 = 8.0
 
 /// A pill on its way between `rest` points wide and its panel. `q` is how much of the panel is there.
@@ -223,20 +212,6 @@ fn song_widths(mut v: ui.View<Msg>, s: State) -> (f32, f32, f32) {
 
 // ---- The order ----
 
-fn order_at_first() -> Vec<u64> { [B_START, B_APPS, B_HOME, B_MUSIC, B_TRAY, B_CONTROLS, B_BELL] }
-
-/// The names in `text`, each once; what isn't named comes last.
-fn order_of(text: str) -> Vec<u64> {
-    let out: Vec<u64> = []
-    for word in text.split(" ") { for k in 0..PILLS { if word.trim() == PILL_KEYS[k] && place_in(out, k) == out.len() { out.push(k) } } }
-    if out.len() == 0 { return order_at_first() }
-    for k in 0..PILLS { if place_in(out, k) == out.len() { out.push(k) } }
-    out
-}
-fn place_in(order: Vec<u64>, k: u64) -> u64 {
-    for i in 0..order.len() { if order[i] == k { return i } }
-    order.len()
-}
 /// Puts `k` where `past` is, and that one on the other side of it.
 fn move_past(mut s: State, k: u64, past: u64) {
     let from = place_in(s.order, k)
@@ -256,9 +231,4 @@ fn save_order(s: State) needs { Sys } {
     for k in s.order { out.push("${PILL_KEYS[k]} ") }
     out.push("\r\n")
     Sys.save(2u32, std.bytes.of_str(out))
-}
-
-test "an order reads back, and forgets nothing" {
-    assert order_of("") == order_at_first()
-    assert order_of("bell clock bell nonsense") == [B_BELL, B_HOME, B_START, B_APPS, B_MUSIC, B_TRAY, B_CONTROLS]
 }

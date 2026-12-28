@@ -4,9 +4,6 @@ namespace aorta
 /// Same layout as `BarFar` in `win/bar_win.h`, which says what the numbers mean.
 @repr(C) @derive(Copy)
 pub struct FarInfo { tail: u32 = 0, busy: u32 = 0, there: u32 = 0, rents: u32 = 0, boxd: u32 = 0, rev: u32 = 0 }
-/// Same layout as `BarFarRow`.
-@repr(C) @derive(Copy)
-pub struct FarRow { id: u32 = 0, online: u32 = 0, ago: u32 = 0, slow: u32 = 0, kind: u32 = 0, ready: u32 = 0, site: u32 = 0, name: [u8; 72] = [0u8; 72], more: [u8; 72] = [0u8; 72], user: [u8; 40] = [0u8; 40] }
 pub struct Away { info: FarRow, name: str, more: str, user: str }
 
 /// `win/far_win.c`: asks Tailscale now and then, and boxd only while the servers are on screen.
@@ -27,11 +24,6 @@ const FAR_SIGN_IN: u32 = 5
 const FAR_BOXD_IN: u32 = 6
 const FAR_SITE: u32 = 7
 const FAR_ADMIN: u32 = 8
-
-const TAIL_OFF: u32 = 1
-const TAIL_SILENT: u32 = 2
-const TAIL_SIGNED_OUT: u32 = 3
-const TAIL_ON: u32 = 4
 
 fn sync_far(mut s: State) needs { Far } {
     Far.read(mut s.info)

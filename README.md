@@ -67,7 +67,8 @@ Aorta itself sends nothing anywhere. Tailscale is asked on this PC; the list of 
 | Folder | What is in it |
 |---|---|
 | `app/*.blood` | what you see, and what it does |
-| `app/win/*.c` | the parts that talk to Windows: one thread each, asleep until Windows reports something |
+| `app/servers.blood`, `find.blood`, `prefs.blood`, `sums.blood` | what the bar works out by itself; `tools\test.ps1` tests these in seconds |
+| `app/win/*.c` | the parts that talk to Windows: one thread each, asleep until Windows reports something. They fetch, Blood decides what it means |
 | `patches` | our changes to Blood 0.0.25 |
 
 ## Licence

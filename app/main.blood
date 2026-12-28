@@ -34,10 +34,6 @@ pub struct App { id: u32 = 0, active: u32 = 0, volume: f32 = 0.0, muted: u32 = 0
 /// Same layout as `BarTask` in `win/bar_win.h`.
 @repr(C) @derive(Copy)
 pub struct TaskInfo { id: u32 = 0, side: u32 = 0, windows: u32 = 0, pinned: u32 = 0, active: u32 = 0, asks: u32 = 0, name: [u8; 96] = [0u8; 96] }
-/// Same layout as `BarFound`.
-@repr(C) @derive(Copy)
-pub struct Found { app: u32 = 0, side: u32 = 0, name: [u8; 96] = [0u8; 96] }
-
 /// Pinned and open apps, and the installed ones: `win/apps_win.c`.
 pub extern service Apps {
     fn rev() -> u32 = "bar_task_rev"
@@ -46,15 +42,17 @@ pub extern service Apps {
     fn title(id: u32, i: u64, mut out: [u8]) -> u64 = "bar_task_title"
     fn act(id: u32, what: u32, i: u64) = "bar_task_do"
     fn open(on: u32) = "bar_find_open"
-    fn find(text: [u8], first: u32) -> u32 = "bar_find"
-    fn found_rev() -> u32 = "bar_found_rev"
-    fn found_at(i: u64, mut out: Found, mut px: [u8]) -> u32 = "bar_found_at"
-    fn start(app: u32) = "bar_found_start"
-    fn web(text: [u8]) = "bar_web"
+    fn list_rev() -> u32 = "bar_list_rev"
+    /// The installed apps, for `entries`. Says how long that is, also when it doesn't fit.
+    fn list(mut out: [u8]) -> u64 = "bar_list"
+    /// Fetches the icons of these apps, one id per line. `icon` has them when `icon_rev` changes: its side, or 0.
+    fn want_icons(ids: [u8]) = "bar_want_icons"
+    fn icon_rev() -> u32 = "bar_icon_rev"
+    fn icon(id: [u8], mut px: [u8]) -> u32 = "bar_icon"
+    /// Starts an app by its id, or opens a link.
+    fn start(what: [u8], link: u32) = "bar_start_app"
     /// The pictures of the windows of app `id`, whose button has its middle at `x`: `win/peek_win.c`.
     fn peek(id: u32, x: f32, now: u32) = "bar_peek"
-    /// The answer, if `text` is a sum: `win/sum_win.c`.
-    fn sum(text: [u8], mut out: [u8]) -> u64 = "bar_sum"
 }
 
 /// Same layout as `BarClip`.
@@ -86,8 +84,8 @@ pub extern service Desk {
     /// Not 0: this copy only had an errand, or there is a bar already.
     fn helper() -> u32 = "bar_helper"
     fn replacing() -> u32 = "bar_replacing"
-    /// The bar's settings, by the constants in `settings.blood`.
-    fn pref(which: u32) -> u32 = "bar_pref"
+    /// The bar's settings, by the constants in `settings.blood`: all of them at the start, and one that has changed.
+    fn take_prefs(all: [u32]) = "bar_take_prefs"
     fn set_pref(which: u32, to: u32) = "bar_set_pref"
     /// A key that was pressed for the bar, once: see `pressed`.
     fn key() -> u32 = "bar_key"
@@ -128,7 +126,7 @@ pub extern service Sys {
     fn dark() -> u32 = "bar_dark"
     /// Opens one of the pages in `win/panel_win.c`, or acts.
     fn act(what: u32) = "bar_do"
-    /// 0: the to-do list. 1: the calendar.
+    /// 0: the to-do list. 1: the calendar. 2: the order of the pills. 3: the settings.
     fn load(which: u32, mut out: [u8]) -> u64 = "bar_load"
     fn save(which: u32, text: [u8]) = "bar_save"
     fn tray_at(i: u64, mut icon: Icon) -> u32 = "bar_tray_at"
@@ -209,7 +207,8 @@ pub enum Msg {
 }
 pub struct Shown { icon: Icon, image: ui.ImageId, tip: str }
 pub struct Task { info: TaskInfo, image: ui.ImageId, name: str }
-pub struct Row { app: u32, image: ui.ImageId, side: u32, name: str }
+/// A row of Start. `app`: its place in `State.apps` and one, or 0. `side`: of its icon, once it is there.
+pub struct Row { app: u64, image: ui.ImageId, side: u32, name: str }
 pub struct Note { info: NoteInfo, image: ui.ImageId, app: str, title: str, body: str }
 pub struct Player { id: u32, active: bool, volume: f32, muted: bool, image: ui.ImageId, name: str }
 pub struct Todo { text: str, done: bool }
@@ -262,7 +261,11 @@ pub struct State {
     /// Start: what is typed, the rows on screen, the first of them, the chosen one and how many there are in all.
     query: str = ""
     found: Vec<Row> = []
-    found_rev: u32 = 0
+    /// All that can be found, while Start is open, and what of it is on screen.
+    apps: Vec<Entry> = []
+    apps_rev: u32 = 0
+    hits: Vec<u64> = []
+    icon_rev: u32 = 0
     first: u64 = 0
     chosen: u64 = 0
     total: u64 = 0
@@ -336,7 +339,7 @@ pub struct State {
 }
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.6.1"
+const VERSION: str = "0.6.2"
 const WIDE: f32 = 2200.0
 /// Rows that fit in Start.
 const ROWS: u64 = 8
@@ -364,20 +367,14 @@ fn look(mut s: State) needs { User32 } {
     }
 }
 
-fn read_prefs(mut s: State) needs { Desk } {
-    for i in 0..PREFS { s.set[i] = Desk.pref(i.to_u32()) }
+/// What follows from the settings.
+fn use_prefs(mut s: State) {
     s.bottom = has(s, P_BOTTOM)
     let whole = pref(s, P_FOCUS).to_u64() * 60000
     if whole != s.whole && s.ends == 0 && s.left == s.whole {
         s.whole = whole
         s.left = whole
     }
-}
-
-fn name_of(name: [u8]) -> str {
-    let n: u64 = 0
-    while n < name.len() && name[n] != 0u8 { n += 1 }
-    std.text.from_utf8_lossy(name[0..n])
 }
 
 fn sync_tasks(mut s: State, mut sh: ui.Window) needs { Apps, ui.WindowHost } {
@@ -487,30 +484,49 @@ fn look_ahead(mut s: State) needs { User32 } {
     }
 }
 
+fn icon_id(e: Entry) -> str { if e.page { SETTINGS_APP } else { e.id.clone() } }
+fn run_app(s: State, app: u64) needs { Apps } {
+    if app > 0 && app <= s.apps.len() { Apps.start(std.bytes.of_str(s.apps[app - 1].id), if s.apps[app - 1].page { 1u32 } else { 0u32 }) }
+}
 fn look_up(mut s: State) needs { Apps } {
-    let buf: [u8; 64] = [0u8; 64]
-    let n = Apps.sum(std.bytes.of_str(s.query), mut buf)
-    s.answer = std.text.from_utf8_lossy(buf[0..n])
-    s.total = Apps.find(std.bytes.of_str(s.query), s.first.to_u32()).to_u64()
+    s.answer = sum_of(s.query)
+    let all = matches(s.apps, s.query)
+    s.total = all.len()
+    s.hits = []
+    let ids = ""
+    for i in s.first..std.num.min<u64>(s.first + ROWS, all.len()) {
+        s.hits.push(all[i])
+        ids.push("${icon_id(s.apps[all[i]])}\n")
+    }
+    if ids.len() > 0 { Apps.want_icons(std.bytes.of_str(ids)) }
     s.stale = true
+}
+/// The installed apps, which Windows has listed anew.
+fn sync_apps(mut s: State) needs { Apps, Order } {
+    let none: [u8; 1] = [0u8; 1]
+    let buf: Vec<u8> = Vec.filled(Apps.list(mut none), 0u8)
+    let n = std.num.min<u64>(Apps.list(mut buf), buf.len())
+    s.apps = if n > 0 { entries(std.text.from_utf8_lossy(buf[0..n])) } else { [] }
+    for i in 0..s.found.len() { s.found[i].app = 0 }
+    look_up(mut s)
 }
 /// The rows of Start, with the pictures that are ready.
 fn sync_found(mut s: State, mut sh: ui.Window) needs { Apps, ui.WindowHost } {
     s.stale = false
     let px: Vec<u8> = Vec.filled(64 * 64 * 4, 0u8)
-    let f = Found {}
     let n: u64 = 0
-    while n < ROWS && Apps.found_at(n, mut f, mut px) != 0u32 {
-        if n == s.found.len() { s.found.push(Row { app: 0u32, image: ui.ImageId.none(), side: 0u32, name: "" }) }
-        if s.found[n].app != f.app {
-            s.found[n].app = f.app
+    while n < s.hits.len() && s.hits[n] < s.apps.len() {
+        let at = s.hits[n]
+        if n == s.found.len() { s.found.push(Row { app: 0, image: ui.ImageId.none(), side: 0u32, name: "" }) }
+        if s.found[n].app != at + 1 {
+            s.found[n].app = at + 1
             s.found[n].side = 0u32
-            s.found[n].name = name_of(f.name)
+            s.found[n].name = s.apps[at].name.clone()
         }
-        if s.found[n].side != f.side {
-            let side = f.side.to_u64()
-            s.found[n].image = sh.replace_image(s.found[n].image, px[0..side * side * 4], side, side)
-            s.found[n].side = f.side
+        if s.found[n].side == 0u32 {
+            s.found[n].side = Apps.icon(std.bytes.of_str(icon_id(s.apps[at])), mut px)
+            let side = s.found[n].side.to_u64()
+            if side > 0 { s.found[n].image = sh.replace_image(s.found[n].image, px[0..side * side * 4], side, side) }
         }
         n += 1
     }
@@ -692,8 +708,8 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
             save_events(s)
         }
         .Set { which, to } => {
-            Desk.set_pref(which, to)
-            read_prefs(mut s)
+            set_pref(mut s, which, to)
+            use_prefs(mut s)
             look(mut s)
         }
         .Page { page } => { s.page = page }
@@ -866,7 +882,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
             look_up(mut s)
         }
         .FindRun { row } => {
-            if row < s.found.len() { Apps.start(s.found[row].app) } else if s.answer.len() > 0 { Clips.copy(std.bytes.of_str(s.answer)) } else if s.query.len() > 0 { Apps.web(std.bytes.of_str(s.query)) }
+            if row < s.found.len() { run_app(s, s.found[row].app) } else if s.answer.len() > 0 { Clips.copy(std.bytes.of_str(s.answer)) } else if s.query.len() > 0 { Apps.start(std.bytes.of_str(web_address(s.query)), 1u32) }
             s.open = .None
         }
         .Power { what } => {
@@ -955,12 +971,13 @@ fn follow(mut s: State, host: u64) needs { Sys, Apps, Net, Far } {
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, User32, Sys, Apps, Desk, Clips, Net, Far } {
+    provide { ui.WindowHost, User32, Sys, Apps, Desk, Clips, Net, Far, Order } {
         if Desk.helper() != 0u32 { return 0u8 }
         let r = ui.app.Runner.open<Win, Msg>()
         defer r.close()
         let s = State {}
-        read_prefs(mut s)
+        load_prefs(mut s)
+        use_prefs(mut s)
         load_order(mut s)
         look(mut s)
         s.wide = std.num.min<f32>(User32.metric(0i32).to_f32(), WIDE)
@@ -1024,10 +1041,12 @@ pub fn main() -> u8 {
                         sync_notes(mut s, mut sh)
                         s.notes_rev = notes
                     }
-                    let found = Apps.found_rev()
-                    if found != s.found_rev {
-                        s.found_rev = found
-                        if s.total == 0 && s.open == .Start { look_up(mut s) }
+                    let apps = Apps.list_rev()
+                    let icons = Apps.icon_rev()
+                    if apps != s.apps_rev || icons != s.icon_rev {
+                        if apps != s.apps_rev && s.open == .Start { sync_apps(mut s) }
+                        s.apps_rev = apps
+                        s.icon_rev = icons
                         sync_found(mut s, mut sh)
                     }
                 })
@@ -1053,7 +1072,11 @@ pub fn main() -> u8 {
                 r.invalidate(.Bar)
             }
             // Start has closed and the window is small again: its pictures go too.
-            if !s.tall && s.found.len() > 0 { r.with_window(.Bar, |mut sh| sync_found(mut s, mut sh)) }
+            if !s.tall && s.apps.len() > 0 {
+                s.apps = []
+                s.hits = []
+                r.with_window(.Bar, |mut sh| sync_found(mut s, mut sh))
+            }
         }
         0u8
     }

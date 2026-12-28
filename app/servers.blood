@@ -1,0 +1,661 @@
+/// Who the other computers are and how to sign in to them, worked out from what Tailscale, `ssh`, the user's list and
+/// boxd say. `win/far_win.c` fetches all of that and calls the exports here on threads of its own; nothing here asks,
+/// opens or runs anything.
+namespace aorta
+
+/// Same layout as `BarFarRow`.
+@repr(C) @derive(Copy)
+pub struct FarRow { id: u32 = 0, online: u32 = 0, ago: u32 = 0, slow: u32 = 0, kind: u32 = 0, ready: u32 = 0, site: u32 = 0, name: [u8; 72] = [0u8; 72], more: [u8; 72] = [0u8; 72], user: [u8; 40] = [0u8; 40] }
+/// Same layout as `Way` in `win/bar_win.h`: a row of the panel, and what it takes to go there.
+@repr(C) @derive(Copy)
+pub struct Way { row: FarRow = FarRow {}, target: [u8; 320] = [0u8; 320], key: [u8; 160] = [0u8; 160], url: [u8; 160] = [0u8; 160], port: u32 = 0 }
+/// Same layout as `Looked`. `me` is this PC, `ill` what Tailscale complains about.
+@repr(C) @derive(Copy)
+pub struct Looked { tail: u32 = 0, there: u32 = 0, devices: u32 = 0, servers: u32 = 0, me: [u8; 160] = [0u8; 160], ill: [u8; 160] = [0u8; 160] }
+
+const TAIL_OFF: u32 = 1
+const TAIL_SILENT: u32 = 2
+const TAIL_SIGNED_OUT: u32 = 3
+const TAIL_ON: u32 = 4
+
+/// Computers looked at, at most.
+const MOST: u64 = 64
+
+struct Peer { name: str = "", full: str = "", ip: str = "", online: bool = false, slow: bool = false, shell: bool = false, ago: u32 = 0, os: u32 = 0 }
+struct Host { alias: str, name: str, user: str = "" }
+struct Login { name: str = "", user: str = "", address: str = "", key: str = "", port: u32 = 0 }
+
+// ---- Text ----
+
+/// The same but for capitals, and not empty.
+fn same(a: str, b: str) -> bool { a.len() > 0 && a.len() == b.len() && std.text.ascii_lower_str(a) == std.text.ascii_lower_str(b) }
+/// Fit to be handed to `ssh` or `boxd`: nothing they would take for an option, and nothing a command line would.
+fn plain(s: str) -> bool {
+    let t = std.bytes.of_str(s)
+    if t.len() == 0 || t.len() >= 160 || t[0] == '-' || t[0] == '.' { return false }
+    for b in t { if !harmless(b) { return false } }
+    true
+}
+fn harmless(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '.' || b == '_' || b == '-' }
+/// "web" or "ada@web", and nothing else.
+fn good_target(t: str) -> bool {
+    let at = t.find("@") catch { _ => return plain(t) }
+    plain(t[0..at]) && plain(t[at + 1..t.len()])
+}
+/// `s` in single quotes for PowerShell. Nothing if it has something no quoting makes safe on every command line on the way.
+fn quote(s: str) -> Option<str> {
+    if s.contains("\"") || s.contains("\r") || s.contains("\n") { return .None }
+    .Some("'${s.replace("'", "''")}'")
+}
+/// The order of names, capitals or not.
+fn by_letters(a: str, b: str) -> Ordering { std.text.cmp(std.text.ascii_lower_str(a), std.text.ascii_lower_str(b)) }
+/// The same computer keeps its number, whatever else changes. Each list has its own `kind`.
+fn id_of(kind: u32, name: str) -> u32 {
+    let h: u64 = (2166136261u32 ^ kind).to_u64()
+    for b in std.bytes.of_str(name) { h = ((h ^ b.to_u64()) * 16777619) & 0xffffffff }
+    if h == 0 { 1u32 } else { h.to_u32() }
+}
+
+// ---- What Tailscale says ----
+
+fn text_in(c: std.json.Cursor, name: str) -> str { (c.opt_str(name) catch { _ => .None }) ?? "" }
+fn yes(c: std.json.Cursor, name: str) -> bool { (c.opt_bool(name) catch { _ => .None }) ?? false }
+fn part_of(c: std.json.Cursor, name: str) -> Option<std.json.Cursor> { c.opt_field(name) catch { _ => .None } }
+fn first_in(c: std.json.Cursor, name: str) -> Option<str> {
+    let list = part_of(c, name) ?? return .None
+    let e = (list.next_elem() catch { _ => .None }) ?? return .None
+    .Some(e.as_str() catch { _ => "" })
+}
+
+/// Minutes since `when`, in steps that get coarser, so that a list at rest stays as it is. 0: never.
+fn minutes_since(when: str, now: i64) -> u32 {
+    let t = std.time.parse_rfc3339(when) catch { _ => return 0u32 }
+    if t.ns < 0 { return 0u32 }
+    let m = std.num.clamp<i64>((now - t.ns / 1000000000) / 60, 1, 5000000)
+    (if m < 60 { m } else if m < 1440 { m - m % 60 } else { m - m % 1440 }).to_u32()
+}
+fn os_of(s: str) -> u32 {
+    if same(s, "windows") { 1u32 } else if same(s, "macos") { 2u32 } else if same(s, "linux") || same(s, "freebsd") || same(s, "openbsd") { 3u32 } else if same(s, "ios") || same(s, "android") { 4u32 } else { 0u32 }
+}
+fn peer_in(c: std.json.Cursor, now: i64) -> Option<Peer> {
+    let full = text_in(c, "DNSName")
+    if full.ends_with(".") { full = full[0..full.len() - 1].clone() }
+    let name = full[0..(full.find(".") catch { _ => full.len() })].clone()
+    // Those that only pass traffic on belong to somebody else.
+    if name.len() == 0 || std.text.ascii_lower_str(full).ends_with(".mullvad.ts.net") || yes(c, "ShareeNode") { return .None }
+    let os = os_of(text_in(c, "OS"))
+    let online = yes(c, "Online")
+    .Some(Peer {
+        name, full, ip: first_in(c, "TailscaleIPs") ?? "", online, os
+        shell: os == 3u32 || first_in(c, "sshHostKeys").is_some()
+        // While something is being sent: straight there, or through a relay.
+        slow: online && yes(c, "Active") && text_in(c, "CurAddr").len() == 0
+        ago: if online { 0u32 } else { minutes_since(text_in(c, "LastSeen"), now) }
+    })
+}
+/// `named`: the network's names can be used in place of addresses.
+struct Network { tail: u32, me: str = "", ill: str = "", named: bool = false, peers: Vec<Peer> = [] }
+fn network_in(status: [u8], now: i64) -> Network {
+    let c = std.json.Cursor.new(status)
+    let st = text_in(c, "BackendState")
+    let n = Network { tail: if same(st, "Running") { TAIL_ON } else if same(st, "Stopped") { TAIL_OFF } else if same(st, "NeedsLogin") || same(st, "NeedsMachineAuth") { TAIL_SIGNED_OUT } else { TAIL_SILENT } }
+    // Without the network nobody can say who is there.
+    if n.tail != TAIL_ON { return n }
+    if part_of(c, "Self") is .Some(v) { if peer_in(v, now) is .Some(p) { n.me = "${p.name}, ${p.ip}" } }
+    if part_of(c, "CurrentTailnet") is .Some(v) { n.named = yes(v, "MagicDNSEnabled") }
+    n.ill = first_in(c, "Health") ?? ""
+    let list = part_of(c, "Peer") ?? return n
+    while n.peers.len() < MOST {
+        let f = (list.next_field() catch { _ => .None }) ?? break
+        if peer_in(f.value, now) is .Some(p) { n.peers.push(p) }
+    }
+    n
+}
+
+// ---- What `ssh` knows ----
+
+/// The next word of a command line from `at` on, quotes taken off. Nothing at its end, or where another command begins.
+fn next_word(l: [u8], mut at: u64) -> Option<str> {
+    let out = std.bytes.Bytes.with_capacity(32)
+    let q = 0u8
+    let any = false
+    while at < l.len() && (l[at] == ' ' || l[at] == '\t') { at += 1 }
+    while at < l.len() {
+        let c = l[at]
+        if q != 0u8 && c == q { q = 0u8 } else if q == 0u8 && (c == '"' || c == '\'') { q = c; any = true } else if q == 0u8 && (c == ' ' || c == '\t' || c == '|' || c == ';' || c == '&' || c == '>') { break } else { out.push_byte(c); any = true }
+        at += 1
+    }
+    if any { .Some(std.text.from_utf8_lossy(out.view_of())) } else { .None }
+}
+
+/// The settings of `ssh`: only what a list needs, `ssh` itself reads the rest. The second is who signs in everywhere.
+fn hosts_in(config: str) -> (Vec<Host>, str) {
+    let out: Vec<Host> = []
+    let anybody = ""
+    let from: u64 = 0
+    let all = true
+    for line in config.lines() {
+        let l = std.bytes.of_str(line)
+        let i: u64 = 0
+        while i < l.len() && (l[i] == ' ' || l[i] == '\t') { i += 1 }
+        let start = i
+        while i < l.len() && l[i] != ' ' && l[i] != '\t' && l[i] != '=' { i += 1 }
+        if i == start || l[start] == '#' { continue }
+        let what = std.text.from_utf8_lossy(l[start..i])
+        while i < l.len() && (l[i] == ' ' || l[i] == '\t' || l[i] == '=') { i += 1 }
+        if i == l.len() { continue }
+        if same(what, "host") {
+            from = out.len()
+            all = std.text.from_utf8_lossy(l[i..l.len()]).trim() == "*"
+            while next_word(l, mut i) is .Some(w) { if plain(w) && out.len() < MOST { out.push(Host { alias: w.clone(), name: w }) } }
+        } else if same(what, "match") {
+            from = out.len()
+            all = false
+        } else if same(what, "hostname") {
+            let w = next_word(l, mut i) ?? ""
+            if w.len() > 0 && !w.contains("%") { for k in from..out.len() { out[k].name = w.clone() } }
+        } else if same(what, "user") {
+            // The first word on something is the one that counts.
+            let w = next_word(l, mut i) ?? ""
+            if all { if anybody.len() == 0 { anybody = w } } else { for k in from..out.len() { if out[k].user.len() == 0 { out[k].user = w.clone() } } }
+        }
+    }
+    (out, anybody)
+}
+/// Places for code have no shell, and boxd's machines have a list of their own.
+fn no_server(h: Host) -> bool {
+    for w in ["github.com", "gitlab.com", "bitbucket.org", "ssh.dev.azure.com"] { if same(h.name, w) { return true } }
+    let a = std.text.ascii_lower_str(h.alias)
+    same(h.user, "git") || a == "boxd.sh" || a.ends_with(".boxd") || a.ends_with(".boxd.sh")
+}
+
+/// Is this line an `ssh` command that says who signs in where?
+fn typed(line: str) -> Option<Login> {
+    let l = std.bytes.of_str(line)
+    let at: u64 = 0
+    let o = Login {}
+    let what = next_word(l, mut at) ?? return .None
+    if !same(what, "ssh") && !same(what, "ssh.exe") { return .None }
+    while next_word(l, mut at) is .Some(w) {
+        if !w.starts_with("-") {
+            // The computer. What follows is for it to run.
+            o.name = w.clone()
+            let k = w.rfind("@") catch { _ => w.len() }
+            if k < w.len() {
+                o.user = w[0..k].clone()
+                o.name = w[k + 1..w.len()].clone()
+            }
+            return if plain(o.name) && plain(o.user) && !o.key.contains("'") && !o.key.contains("\"") { .Some(o) } else { .None }
+        }
+        // Several options can be in one word, the last of them with its value: `-Nti key`.
+        let t = std.bytes.of_str(w)
+        let i: u64 = 1
+        while i < t.len() && !takes_value(t[i]) { i += 1 }
+        if i >= t.len() { continue }
+        let v = if i + 1 < t.len() { std.text.from_utf8_lossy(t[i + 1..t.len()]) } else { next_word(l, mut at) ?? return .None }
+        if t[i] == 'l' { o.user = v } else if t[i] == 'p' {
+            let (n, _end) = digits(std.bytes.of_str(v), 0)
+            o.port = if n > 0 && n < 65536 && n != 22 { n.to_u32() } else { 0u32 }
+        } else if t[i] == 'i' {
+            o.key = v.replace("\\", "/")
+            for home in ["$$env:userprofile/", "%userprofile%/", "$$home/"] { if std.text.ascii_lower_str(o.key).starts_with(home) { o.key = "~/${o.key[home.len()..o.key.len()]}" } }
+        }
+    }
+    .None
+}
+fn takes_value(b: u8) -> bool { b < 128u8 && "BbcDEeFIiJLlmOoPpQRSWw".contains(std.text.from_utf8_lossy([b])) }
+
+// ---- Who signs in where: servers.toml. It is only ever added to. ----
+
+const BOOK_HEAD: str = "# Who signs in to which server. Aorta adds servers it finds in the ssh commands you have typed.\r\n# It never changes or removes what is here, so you can: name and user are enough, the rest is optional.\r\n#\r\n# [[server]]\r\n# name = \"web\"\r\n# user = \"ada\"\r\n# address = \"203.0.113.7\"\r\n# key = \"~/.ssh/id_ed25519\"\r\n# port = 22\r\n"
+
+/// The word in quotes that `v` starts with.
+fn quoted_word(v: str) -> str {
+    let t = std.bytes.of_str(v)
+    if t.len() == 0 || (t[0] != '"' && t[0] != '\'') { return "" }
+    let out = std.bytes.Bytes.with_capacity(32)
+    let i: u64 = 1
+    while i < t.len() && t[i] != t[0] {
+        if t[0] == '"' && t[i] == '\\' && i + 1 < t.len() { i += 1 }
+        out.push_byte(t[i])
+        i += 1
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+fn logins_in(book: str) -> Vec<Login> {
+    let out: Vec<Login> = []
+    let in_one = false
+    for line in book.lines() {
+        let l = line.trim()
+        if l.starts_with("[") {
+            in_one = l.starts_with("[[server]]") && out.len() < MOST
+            if in_one { out.push(Login {}) }
+            continue
+        }
+        if !in_one || l.starts_with("#") { continue }
+        let at = l.find("=") catch { _ => continue }
+        let name = l[0..at].trim()
+        let v = l[at + 1..l.len()].trim()
+        let o = out.len() - 1
+        if name == "port" {
+            let (n, _end) = digits(std.bytes.of_str(v), 0)
+            if n < 65536 { out[o].port = n.to_u32() }
+        } else if name == "name" { out[o].name = quoted_word(v) } else if name == "user" { out[o].user = quoted_word(v) } else if name == "address" { out[o].address = quoted_word(v) } else if name == "key" { out[o].key = quoted_word(v) }
+    }
+    out
+}
+fn book_entry(l: Login) -> str {
+    let out = "\r\n[[server]]\r\nname = \"${l.name}\"\r\nuser = \"${l.user}\"\r\n"
+    if l.address.len() > 0 { out.push("address = \"${l.address}\"\r\n") }
+    if l.key.len() > 0 { out.push("key = '${l.key}'\r\n") }
+    if l.port != 0u32 { out.push("port = ${l.port}\r\n") }
+    out
+}
+
+// ---- Putting it together ----
+
+/// Everything a computer goes by.
+fn names_of(p: Option<Peer>, h: Option<Host>) -> Vec<str> {
+    let out: Vec<str> = []
+    if p is .Some(v) { out.push(v.name.clone()); out.push(v.full.clone()); out.push(v.ip.clone()) }
+    if h is .Some(v) { out.push(v.alias.clone()); out.push(v.name.clone()) }
+    out
+}
+fn named(l: Login, names: Vec<str>) -> bool { names.any({ n => same(n, l.name) || same(n, l.address) }) }
+fn host_of(p: Peer, hosts: Vec<Host>) -> Option<Host> {
+    for h in hosts { for n in [p.name.clone(), p.full.clone(), p.ip.clone()] { if same(n, h.alias) || same(n, h.name) { return .Some(h.clone()) } } }
+    .None
+}
+/// What was typed last about the computer that goes by `names`. A key it was once given still fits the same user.
+fn learned(commands: Vec<Login>, names: Vec<str>) -> Option<Login> {
+    let best: Option<Login> = .None
+    for c in commands {
+        if !named(c, names) { continue }
+        let l = c.clone()
+        if best is .Some(b) { if l.key.len() == 0 && same(l.user, b.user) { l.key = b.key.clone() } }
+        best = .Some(l)
+    }
+    if best is .Some(b) {
+        let l = b.clone()
+        if !same(l.name, names[0]) { l.address = l.name.clone() }
+        // What a peer or `ssh` calls it, so the list and the file say the same.
+        l.name = names[0].clone()
+        return .Some(l)
+    }
+    .None
+}
+
+/// Who most of the others are signed in to as.
+fn usual_user(logins: Vec<Login>) -> str {
+    let best = ""
+    let most: u64 = 0
+    for l in logins {
+        let n: u64 = 0
+        for o in logins { if same(o.user, l.user) { n += 1 } }
+        if n > most && plain(l.user) { most = n; best = l.user.clone() }
+    }
+    best
+}
+/// Fills in who signs in there and how, as far as anything says so.
+fn way_to(mut w: Way, p: Option<Peer>, h: Option<Host>, names: Vec<str>, logins: Vec<Login>, anybody: str, by_name: bool) {
+    let place = ""
+    let own = anybody.clone()
+    if p is .Some(v) { place = if by_name { v.name.clone() } else { v.ip.clone() } }
+    if h is .Some(v) { place = v.alias.clone(); if v.user.len() > 0 { own = v.user.clone() } }
+    let known: Option<Login> = .None
+    for l in logins { if known.is_none() && plain(l.user) && named(l, names) { known = .Some(l.clone()) } }
+    let user = own.clone()
+    let target = ""
+    if known is .Some(l) {
+        user = l.user.clone()
+        target = "${l.user}@${if l.address.len() > 0 { l.address.clone() } else { place }}"
+        put(mut w.key, l.key)
+        w.port = l.port
+    } else if own.len() > 0 {
+        // `ssh` knows the way itself when its settings name the user.
+        target = place
+    } else {
+        // Whoever signs in to most of the others most likely does here too.
+        if p.is_some() { user = usual_user(logins) }
+        if user.len() > 0 { target = "${user}@${place}" }
+    }
+    if good_target(target) { put(mut w.target, target); w.row.ready = 1u32 }
+    put(mut w.row.user, user)
+}
+/// Those that are there first, then those nobody knows of, then the others.
+fn by_row(a: Way, b: Way) -> Ordering {
+    let place: [u64; 3] = [2, 0, 1]
+    let x = place[(a.row.online % 3u32).to_u64()]
+    let y = place[(b.row.online % 3u32).to_u64()]
+    if x != y { return x.cmp(y) }
+    let c = by_letters(name_of(a.row.name), name_of(b.row.name))
+    if c is .Equal { a.row.id.cmp(b.row.id) } else { c }
+}
+
+/// Everything there is to know, as the C side has fetched it, and the lists it makes: first the devices, then the servers.
+/// The last is what to add to servers.toml.
+fn look_around(status: [u8], config: str, book: str, history: str, now: i64) -> (Network, Vec<Way>, Vec<Way>, str) {
+    let net = network_in(status, now)
+    let (hosts, anybody) = hosts_in(config)
+    hosts.retain({ h => !no_server(h) })
+    let logins = logins_in(book)
+    let commands: Vec<Login> = []
+    for l in history.lines() { if typed(l) is .Some(c) { commands.push(c) } }
+    let add = ""
+
+    let devices: Vec<Way> = []
+    for p in net.peers {
+        let w = Way { row: FarRow { id: id_of(1u32, p.full), online: if p.online { 1u32 } else { 0u32 }, ago: p.ago, slow: if p.slow { 1u32 } else { 0u32 }, kind: p.os } }
+        put(mut w.row.name, p.name)
+        put(mut w.row.more, p.ip)
+        devices.push(w)
+    }
+    // Every computer once: those of the network, then what only `ssh` knows.
+    let all: Vec<(Option<Peer>, Option<Host>)> = []
+    let taken: Vec<str> = []
+    for p in net.peers {
+        let h = host_of(p, hosts)
+        if h is .Some(v) { taken.push(v.alias.clone()) }
+        all.push((.Some(p.clone()), move h))
+    }
+    for h in hosts {
+        let there = false
+        for p in net.peers { for n in [p.name.clone(), p.full.clone(), p.ip.clone()] { if same(n, h.alias) || same(n, h.name) { there = true } } }
+        if !there { all.push((.None, .Some(h.clone()))) }
+    }
+    for c in all {
+        let names = names_of(c.0, c.1)
+        let has_user = if c.1 is .Some(h) { h.user.len() > 0 } else { false }
+        if has_user || logins.len() >= MOST || logins.any({ l => named(l, names) }) { continue }
+        if learned(commands, names) is .Some(l) {
+            add.push(book_entry(l))
+            logins.push(l)
+        }
+    }
+    let servers: Vec<Way> = []
+    for c in all {
+        if servers.len() >= MOST { break }
+        let names = names_of(c.0, c.1)
+        let w = Way {}
+        if c.0 is .Some(p) {
+            // A device counts as a server if it has a shell to sign in to, or somebody does.
+            if !p.shell && c.1.is_none() && !logins.any({ l => named(l, names) }) { continue }
+            w.row = FarRow { id: id_of(2u32, p.full), online: if p.online { 1u32 } else { 0u32 }, ago: p.ago, slow: if p.slow { 1u32 } else { 0u32 } }
+            put(mut w.row.name, p.name)
+            put(mut w.row.more, p.ip)
+        } else if c.1 is .Some(h) {
+            w.row = FarRow { id: id_of(2u32, h.alias), online: 2u32 }
+            put(mut w.row.name, h.alias)
+            put(mut w.row.more, h.name)
+        }
+        way_to(mut w, c.0, c.1, names, logins, anybody, net.named)
+        servers.push(w)
+    }
+    devices.sort_by({ (a: Way, b: Way) -> Ordering => by_row(a, b) })
+    servers.sort_by({ (a: Way, b: Way) -> Ordering => by_row(a, b) })
+    (net, devices, servers, add)
+}
+/// `rows` has room for `MOST` devices, then as many servers. Gives the length of what belongs at the end of servers.toml.
+@export("aorta_look")
+pub fn aorta_look(status: [u8], config: [u8], book: [u8], history: [u8], now: i64, mut rows: [Way], mut out: Looked, mut add: [u8]) -> u64 {
+    let (net, devices, servers, more) = look_around(status, std.text.from_utf8_lossy(config), std.text.from_utf8_lossy(book), std.text.from_utf8_lossy(history), now)
+    out.tail = net.tail
+    out.there = 0u32
+    out.devices = devices.len().to_u32()
+    out.servers = servers.len().to_u32()
+    put(mut out.me, net.me)
+    put(mut out.ill, net.ill)
+    if rows.len() < MOST * 2 { return 0 }
+    for i in 0..devices.len() { rows[i] = devices[i] }
+    for i in 0..servers.len() {
+        rows[MOST + i] = servers[i]
+        if servers[i].row.online == 1u32 { out.there += 1u32 }
+    }
+    if more.len() > 0 && book.len() == 0 { more = "${BOOK_HEAD}${more}" }
+    hand(mut add, more)
+}
+/// What the file still lacks for somebody to write down who signs in to `name`, or to find out how. Nothing if it has it.
+@export("aorta_book_place")
+pub fn aorta_book_place(book: [u8], name: [u8], mut out: [u8]) -> u64 {
+    let who = std.text.from_utf8_lossy(name)
+    let add = if book.len() == 0 { BOOK_HEAD.clone() } else { "" }
+    let have = false
+    for l in logins_in(std.text.from_utf8_lossy(book)) { if same(l.name, who) { have = true } }
+    if plain(who) && !have { add.push(book_entry(Login { name: who })) }
+    hand(mut out, add)
+}
+
+// ---- boxd ----
+
+/// Only a website, and nothing but its name and path.
+fn site(url: str) -> str {
+    let u = if url.starts_with("https://") { url[8..url.len()].clone() } else { url.clone() }
+    if u.len() > 150 || !plain(u[0..(u.find("/") catch { _ => u.len() })]) { return "" }
+    for b in std.bytes.of_str(u) { if b != '/' && !harmless(b) { return "" } }
+    "https://${u}"
+}
+/// The answer of `boxd machine list --json`, or nothing if it isn't one.
+fn machines_in(text: [u8]) -> Option<Vec<Way>> {
+    let list = std.json.Cursor.new(text)
+    let kind = list.kind() catch { _ => return .None }
+    if !(kind is .Array) { return .None }
+    let out: Vec<Way> = []
+    let regions: Vec<str> = []
+    while out.len() < MOST {
+        let c = (list.next_elem() catch { _ => .None }) ?? break
+        let name = text_in(c, "name")
+        let place = text_in(c, "region")
+        let target = if place.len() > 0 { "${name}.${place}" } else { name.clone() }
+        // It ends up on a command line.
+        if !plain(target) { continue }
+        let st = text_in(c, "status")
+        let at = if same(st, "running") { 0u32 } else if same(st, "standby") || same(st, "suspended") { 1u32 } else if same(st, "hibernated") { 2u32 } else if same(st, "stopped") { 3u32 } else { 4u32 }
+        let w = Way { row: FarRow { id: id_of(3u32, target), kind: at, online: if at == 0u32 { 1u32 } else { 0u32 }, ready: if at != 3u32 { 1u32 } else { 0u32 } } }
+        let url = site(text_in(c, "url"))
+        w.row.site = if url.len() > 0 { 1u32 } else { 0u32 }
+        put(mut w.url, url)
+        put(mut w.target, target)
+        put(mut w.row.name, name)
+        put(mut w.row.more, text_in(c, "size"))
+        out.push(w)
+        if !regions.any({ r => r == place }) { regions.push(place) }
+    }
+    // The region only matters where there are several.
+    if regions.len() > 1 { for i in 0..out.len() { let t = name_of(out[i].target); put(mut out[i].row.name, t) } }
+    out.sort_by({ (a: Way, b: Way) -> Ordering =>
+        if a.row.kind != b.row.kind { a.row.kind.cmp(b.row.kind) } else {
+            let c = by_letters(name_of(a.row.name), name_of(b.row.name))
+            if c is .Equal { a.row.id.cmp(b.row.id) } else { c }
+        }
+    })
+    .Some(out)
+}
+const BOXD_SIGNED_OUT: u32 = 2
+const BOXD_SILENT: u32 = 3
+const BOXD_TOLD: u32 = 4
+/// What boxd's complaint comes down to: is somebody signed in, and its first line.
+fn complaint(why: str) -> (u32, str) {
+    let l = why.trim()
+    if std.text.ascii_lower_str(l).starts_with("error:") { l = l[6..l.len()].trim() }
+    let line = l[0..(l.find("\n") catch { _ => l.len() })].trim().clone()
+    for w in ["auth login", "logged in", "login expired", "invalid or expired"] { if why.contains(w) { return (BOXD_SIGNED_OUT, line) } }
+    (BOXD_SILENT, line)
+}
+/// `text`: its answer, or nothing when there was none, with the reason in `why`. Gives how many rows there are.
+@export("aorta_machines")
+pub fn aorta_machines(text: [u8], why: [u8], mut state: u32, mut rows: [Way], mut say: [u8]) -> u64 {
+    put(mut say, "")
+    if machines_in(text) is .Some(all) {
+        state = BOXD_TOLD
+        let n = std.num.min<u64>(all.len(), rows.len())
+        for i in 0..n { rows[i] = all[i] }
+        return n
+    }
+    let (st, line) = complaint(std.text.from_utf8_lossy(why))
+    state = st
+    put(mut say, line)
+    0
+}
+
+// ---- What the terminal runs ----
+
+/// Signs in, and leaves the reason on the screen when that didn't work. `sock`: an agent that is given what the user
+/// unlocks. Nothing if anything in it could be taken for more than it is.
+fn ssh_line(ssh: str, target: str, key: str, port: u32, sock: str) -> Option<str> {
+    if !good_target(target) { return .None }
+    let out = ""
+    if sock.len() > 0 { out.push("$$env:SSH_AUTH_SOCK = ${quote(sock) ?? return .None}; ") }
+    out.push("& ${quote(ssh) ?? return .None} ")
+    if sock.len() > 0 { out.push("-o AddKeysToAgent=yes ") }
+    if key.len() > 0 { out.push("-i ${quote(key) ?? return .None} ") }
+    if port != 0u32 { out.push("-p ${port} ") }
+    out.push("${target}; if ($$LASTEXITCODE -eq 255) { pause }")
+    .Some(out)
+}
+@export("aorta_ssh_line")
+pub fn aorta_ssh_line(ssh: [u8], target: [u8], key: [u8], port: u32, sock: [u8], mut out: [u8]) -> u64 {
+    hand(mut out, ssh_line(std.text.from_utf8_lossy(ssh), std.text.from_utf8_lossy(target), std.text.from_utf8_lossy(key), port, std.text.from_utf8_lossy(sock)) ?? "")
+}
+/// The shell there hands on how its last command ended, so only a visit that is over at once has a reason that must stay.
+/// Without a `target` it signs in to boxd.
+fn boxd_line(exe: str, target: str) -> Option<str> {
+    if target.len() > 0 && !plain(target) { return .None }
+    let what = if target.len() > 0 { "connect ${target}" } else { "auth login" }
+    .Some("$$t = Get-Date; & ${quote(exe) ?? return .None} ${what}; if ($$LASTEXITCODE -ne 0 -and ((Get-Date) - $$t).TotalSeconds -lt 15) { pause }")
+}
+@export("aorta_boxd_line")
+pub fn aorta_boxd_line(exe: [u8], target: [u8], mut out: [u8]) -> u64 { hand(mut out, boxd_line(std.text.from_utf8_lossy(exe), std.text.from_utf8_lossy(target)) ?? "") }
+
+// ---- Tests ----
+
+const SAMPLE: str = r#"{"Version":"1","BackendState":"Running","Self":{"DNSName":"desk.tail1.ts.net.","OS":"windows","TailscaleIPs":["100.1.1.9","fd7a::9"]},"Health":null,"CurrentTailnet":{"Name":"a\"},b","MagicDNSEnabled":true},
+"Peer":{"k1":{"DNSName":"studio.tail1.ts.net.","OS":"linux","TailscaleIPs":["100.1.1.1"],"Online":true,"Active":true,"CurAddr":"1.2.3.4:1","Tags":[{"x":[1,2]}]},
+"k2":{"DNSName":"attic.tail1.ts.net.","OS":"linux","TailscaleIPs":["100.1.1.2"],"Online":false,"LastSeen":"2026-12-25T10:00:00.1Z"},
+"k3":{"DNSName":"phone.tail1.ts.net.","OS":"android","TailscaleIPs":["100.1.1.3"],"Online":true},
+"k4":{"DNSName":"laptop.tail1.ts.net.","OS":"macOS","TailscaleIPs":["100.1.1.4"],"Online":true,"Active":true,"CurAddr":""},
+"k5":{"DNSName":"se-1.mullvad.ts.net.","OS":"linux","TailscaleIPs":["100.1.1.5"],"Online":true},
+"k6":{"DNSName":"web.tail1.ts.net.","OS":"linux","TailscaleIPs":["100.1.1.6"],"Online":true}}}"#
+/// 2026-12-28, 12:00
+const SAMPLE_NOW: i64 = 1798459200
+
+fn names(rows: Vec<Way>) -> str {
+    let out = ""
+    for r in rows { out.push("${name_of(r.row.name)} ") }
+    out
+}
+fn row_of(rows: Vec<Way>, name: str) -> Way {
+    for r in rows { if name_of(r.row.name) == name { return r } }
+    Way {}
+}
+
+test "the network" {
+    let (net, devices, servers, add) = look_around(std.bytes.of_str(SAMPLE), "", "", "", SAMPLE_NOW)
+    assert net.tail == TAIL_ON && net.me == "desk, 100.1.1.9" && net.ill == "" && net.named
+    assert names(devices) == "laptop phone studio web attic "
+    assert row_of(devices, "laptop").row.slow == 1u32 && row_of(devices, "studio").row.slow == 0u32
+    assert row_of(devices, "phone").row.kind == 4u32 && name_of(row_of(devices, "phone").row.more) == "100.1.1.3"
+    assert row_of(devices, "attic").row.ago == 4320u32
+    assert names(servers) == "studio web attic " && servers[0].row.ready == 0u32
+    assert add == ""
+}
+test "a network that isn't there" {
+    for st in [("Stopped", TAIL_OFF), ("NeedsLogin", TAIL_SIGNED_OUT), ("Starting", TAIL_SILENT)] {
+        let net = network_in(std.bytes.of_str("{\"BackendState\":\"${st.0}\",\"Peer\":{\"a\":{\"DNSName\":\"x.y\"}}}"), 0)
+        assert net.tail == st.1 && net.peers.len() == 0
+    }
+}
+test "half an answer never brings it down" {
+    let t = std.bytes.of_str(SAMPLE)
+    for n in 0..t.len() { let _ = network_in(t[0..n], SAMPLE_NOW) }
+    for bad in ["", "{", "[", "{\"a\"", "{\"a\":\"\\u12", "[[[", "}{", "nul", "{\"BackendState\":\"Running\",\"Peer\":[1]}", "{\"BackendState\":\"Running\",\"Peer\":null,\"Health\":[7]}"] {
+        assert network_in(std.bytes.of_str(bad), 0).peers.len() == 0
+        let _ = machines_in(std.bytes.of_str(bad))
+    }
+}
+test "damaged answers" (seed: u64) {
+    let t = std.bytes.of_str(SAMPLE)
+    let r = seed * 7919 + 17
+    for _ in 0..60 {
+        let b: Vec<u8> = []
+        for c in t { b.push(c) }
+        for _ in 0..4 {
+            r = (r * 1103515245 + 12345) % 2147483648
+            b[(r / 8) % b.len()] = (r % 256).to_u8()
+        }
+        let (_net, _devices, _servers, _add) = look_around(b, std.text.from_utf8_lossy(b), std.text.from_utf8_lossy(b), std.text.from_utf8_lossy(b), SAMPLE_NOW)
+    }
+}
+test "times" {
+    assert minutes_since("0001-01-01T00:00:00Z", SAMPLE_NOW) == 0u32 && minutes_since("x", SAMPLE_NOW) == 0u32
+    assert minutes_since("2026-12-28T11:59:50Z", SAMPLE_NOW) == 1u32 && minutes_since("2026-12-28T09:30:00Z", SAMPLE_NOW) == 120u32
+}
+test "the settings of ssh" {
+    let (h, anybody) = hosts_in("User ada\nHost web w2\n  HostName 10.0.0.1\r\n  User=root\n  User late\nHost *\n User all\nHost \"q\" -bad a*b\n\tHostName q.example\nHost github.com\n User git\nMatch host x\n User no\nHost x.boxd x.boxd.sh\n#Host c\nHost")
+    assert anybody == "ada" && h.len() == 6
+    assert h[1].alias == "w2" && h[1].name == "10.0.0.1" && h[1].user == "root" && h[2].name == "q.example" && h[2].user == ""
+    assert !no_server(h[0]) && no_server(h[3]) && no_server(h[4]) && no_server(h[5])
+}
+test "the list of servers" {
+    let l = logins_in("# x\n[[server]]\nname = \"web\" # c\nuser='ada'\nport = 2222\nkey = \"~/.ssh/a b\"\nnonsense\n[other]\nname=\"z\"\n[[server]]\r\nname=\"b\\\"c\"\nport=99999")
+    assert l.len() == 2 && l[0].name == "web" && l[0].user == "ada" && l[0].port == 2222u32 && l[0].key == "~/.ssh/a b" && l[1].name == "b\"c" && l[1].port == 0u32
+    let again = logins_in("${BOOK_HEAD}${book_entry(Login { name: "a", user: "b", address: "c.d", key: "~/k", port: 23u32 })}")
+    assert again.len() == 1 && again[0].address == "c.d" && again[0].key == "~/k" && again[0].port == 23u32
+}
+test "commands somebody has typed" {
+    let a = typed("ssh -p 2200 -i $$env:USERPROFILE\\.ssh\\k ada@10.0.0.7 uptime\r") ?? Login {}
+    assert a.name == "10.0.0.7" && a.user == "ada" && a.port == 2200u32 && a.key == "~/.ssh/k"
+    let b = typed("  ssh.exe -Nti 'C:/a b/k' -l bob web|cat") ?? Login {}
+    assert b.user == "bob" && b.key == "C:/a b/k" && b.name == "web"
+    for l in ["ssh web", "sshd a@b", "ssh a@$$(x)", "ssh -i", "ssh", "", "ssh -oProxyCommand=x -i \"a'b\" u@h", "echo ssh a@b"] { assert typed(l).is_none() }
+}
+test "who signs in is learned, and kept" {
+    let history = "ls\nssh old@studio\nssh -i ~/.ssh/k root@100.1.1.1\nssh root@studio.tail1.ts.net\nssh nobody@elsewhere\nssh -p 23 me@box.example\n"
+    let config = "Host box\n HostName box.example\n"
+    let (_n, _d, servers, add) = look_around(std.bytes.of_str(SAMPLE), config, "", history, SAMPLE_NOW)
+    let w = row_of(servers, "studio")
+    assert w.row.ready == 1u32 && name_of(w.target) == "root@studio.tail1.ts.net" && name_of(w.key) == "~/.ssh/k" && name_of(w.row.user) == "root"
+    assert name_of(row_of(servers, "box").target) == "me@box.example" && row_of(servers, "box").port == 23u32 && row_of(servers, "box").row.online == 2u32
+    assert add == "\r\n[[server]]\r\nname = \"studio\"\r\nuser = \"root\"\r\naddress = \"studio.tail1.ts.net\"\r\nkey = '~/.ssh/k'\r\n\r\n[[server]]\r\nname = \"box\"\r\nuser = \"me\"\r\naddress = \"box.example\"\r\nport = 23\r\n"
+    // Nobody ever typed anything about "web": the usual user is a good guess.
+    assert name_of(row_of(servers, "web").target) == "root@web"
+    let (_n2, _d2, again, more) = look_around(std.bytes.of_str(SAMPLE), config, add, history, SAMPLE_NOW)
+    assert more == "" && names(again) == names(servers) && name_of(row_of(again, "studio").target) == name_of(w.target)
+}
+test "ssh knows the way" {
+    let (_n, _d, servers, add) = look_around(std.bytes.of_str(SAMPLE), "Host st\n HostName studio.tail1.ts.net\n User eve\n", "", "ssh root@studio", SAMPLE_NOW)
+    let w = row_of(servers, "studio")
+    assert add == "" && name_of(w.target) == "st" && name_of(w.row.user) == "eve" && servers.len() == 3
+    let (_n2, _d2, all, _a) = look_around(std.bytes.of_str(SAMPLE), "User ada\n", "", "", SAMPLE_NOW)
+    assert name_of(row_of(all, "web").target) == "web" && name_of(row_of(all, "web").row.user) == "ada"
+}
+test "machines of boxd" {
+    let all = machines_in(b"[{\"name\":\"old\",\"status\":\"stopped\",\"size\":\"1x4G\",\"url\":\"\",\"region\":\"fra\"},{\"name\":\"nap\",\"region\":\"fra\",\"status\":\"suspended\",\"url\":\"https://nap.boxd.sh\"},{\"name\":\"site\",\"region\":\"fra\",\"status\":\"running\",\"url\":\"site.boxd.sh\"},{\"name\":\"-x; calc\",\"status\":\"running\"}]") ?? []
+    assert names(all) == "site nap old " && all[0].row.site == 1u32 && name_of(all[0].url) == "https://site.boxd.sh" && name_of(all[1].target) == "nap.fra" && all[1].row.kind == 1u32 && all[2].row.ready == 0u32
+    assert names(machines_in(b"[{\"name\":\"a\",\"region\":\"x\"},{\"name\":\"a\",\"region\":\"y\"}]") ?? []) == "a.x a.y "
+    assert machines_in(b"{}").is_none() && (machines_in(b"[]") ?? all).len() == 0
+    let (st, line) = complaint("\nError: machine limit reached\nmore")
+    assert st == BOXD_SILENT && line == "machine limit reached"
+    let (st2, _line) = complaint("not logged in. Run `boxd auth login`")
+    assert st2 == BOXD_SIGNED_OUT
+}
+test "only websites" {
+    assert site("https://web.boxd.sh/a-b") == "https://web.boxd.sh/a-b"
+    for u in ["file:///c:/x", "http://x", "https://a b", "https://a@b", "", "https://", "https://x/\" calc", "https://ü"] { assert site(u) == "" }
+}
+test "nothing slips into the command" {
+    assert (ssh_line("C:\\Bob's\\ssh.exe", "ada@web", "C:/k 1", 2200u32, "C:/a.sock") ?? "") == "$$env:SSH_AUTH_SOCK = 'C:/a.sock'; & 'C:\\Bob''s\\ssh.exe' -o AddKeysToAgent=yes -i 'C:/k 1' -p 2200 ada@web; if ($$LASTEXITCODE -eq 255) { pause }"
+    for t in ["-oProxyCommand=calc", "a;b", "a@b@c", "a@-b", "", "@", "a@", "a b", "a$$b"] { assert ssh_line("ssh", t, "", 0u32, "").is_none() }
+    assert ssh_line("ssh", "a", "k\"x", 0u32, "").is_none() && ssh_line("ssh", "a", "", 0u32, "s\nx").is_none()
+    assert boxd_line("b.exe", "a;b").is_none() && (boxd_line("b.exe", "nap.fra") ?? "").contains("& 'b.exe' connect nap.fra;") && (boxd_line("b.exe", "") ?? "").contains("auth login")
+}
+test "what the C side is handed" {
+    let small: [u8; 8] = [1u8; 8]
+    put(mut small, "abcdefü")
+    assert name_of(small) == "abcdef" && small[7] == 0u8
+    let out: [u8; 900] = [0u8; 900]
+    let n = aorta_book_place([], b"web", mut out)
+    let text = std.text.from_utf8_lossy(out[0..n])
+    assert text.starts_with("# Who signs in") && text.ends_with("name = \"web\"\r\nuser = \"\"\r\n")
+    assert aorta_book_place(std.bytes.of_str(text), b"web", mut out) == 0
+    assert aorta_ssh_line(b"ssh", b"a;b", b"", 0u32, b"", mut out) == 0
+}

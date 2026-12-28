@@ -1,37 +1,26 @@
 /// The bar's own settings: pages on the left, switches and choices on the right. All of it applies at once.
 namespace aorta
 
-/// Same order as in `win/bar_win.h`.
-const P_BOTTOM: u32 = 0
-const P_REPLACE: u32 = 1
-const P_ROOM: u32 = 2
-const P_HIDE: u32 = 3
-const P_WIN: u32 = 4
-const P_KEYS: u32 = 5
-const P_MIDDLE: u32 = 6
-const P_MUSIC: u32 = 7
-const P_TRAY: u32 = 8
-const P_CONTROLS: u32 = 9
-const P_BELL: u32 = 10
-const P_ICONS: u32 = 11
-const P_H12: u32 = 12
-const P_SECONDS: u32 = 13
-const P_DATE: u32 = 14
-const P_SUNDAY: u32 = 15
-const P_ACCENT: u32 = 16
-const P_SHADE: u32 = 17
-const P_FOCUS: u32 = 18
-const P_CLIPS: u32 = 19
-const P_PEEK: u32 = 20
-const P_CENTER: u32 = 21
-const P_FAR: u32 = 22
-const PREFS: u64 = 23
-
 const SET_W: f32 = 660.0
 const SET_H: f32 = 452.0
 const PAGE_W: f32 = 456.0
 const PAGES: [str; 6] = ["Bar", "Pills", "Look", "Clock", "Keys and mouse", "About"]
 const PAGE_ICONS: [str; 6] = ["display", "list.bullet", "circle.lefthalf.filled", "timer", "globe", "gear"]
+
+/// The C side has a copy of them, because its threads need some.
+fn load_prefs(mut s: State) needs { Sys, Desk } {
+    let buf: Vec<u8> = Vec.filled(8192, 0u8)
+    let n = Sys.load(3u32, mut buf)
+    s.set = prefs_in(std.text.from_utf8_lossy(buf[0..n]))
+    Desk.take_prefs(s.set)
+}
+fn set_pref(mut s: State, which: u32, to: u32) needs { Sys, Desk } {
+    let i = which.to_u64()
+    if i >= PREFS || to > PREF[i].most || s.set[i] == to { return }
+    s.set[i] = to
+    Sys.save(3u32, std.bytes.of_str(prefs_text(s.set)))
+    Desk.set_pref(which, to)
+}
 
 fn pref(s: State, i: u32) -> u32 { s.set[i.to_u64()] }
 fn has(s: State, i: u32) -> bool { s.set[i.to_u64()] != 0u32 }

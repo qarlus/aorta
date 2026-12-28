@@ -1,0 +1,34 @@
+/// Small things several of the files need.
+namespace aorta
+
+/// The text in a field of the C side, which ends at the first zero.
+fn name_of(name: [u8]) -> str {
+    let n: u64 = 0
+    while n < name.len() && name[n] != 0u8 { n += 1 }
+    std.text.from_utf8_lossy(name[0..n])
+}
+
+/// The number that `t` starts with from `i` on, and where it ends. No digits: it ends where it began.
+fn digits(t: [u8], i: u64) -> (i64, u64) {
+    let n: i64 = 0
+    let k = i
+    while k < t.len() && t[k] >= 48u8 && t[k] <= 57u8 && k - i < 9 { n = n * 10 + (t[k] - 48u8).to_i64(); k += 1 }
+    (n, k)
+}
+
+/// Copies `s` for the C side, unless it doesn't fit.
+fn hand(mut out: [u8], s: str) -> u64 {
+    let b = std.bytes.of_str(s)
+    if b.len() > out.len() { return 0 }
+    for i in 0..b.len() { out[i] = b[i] }
+    b.len()
+}
+
+/// Fills a field of the C side, with a zero at the end. Cuts whole characters only.
+fn put(mut out: [u8], s: str) {
+    let b = std.bytes.of_str(s)
+    let n = std.num.min<u64>(b.len(), out.len() - 1)
+    while n > 0 && n < b.len() && b[n] >= 128u8 && b[n] < 192u8 { n -= 1 }
+    for i in 0..n { out[i] = b[i] }
+    for i in n..out.len() { out[i] = 0u8 }
+}

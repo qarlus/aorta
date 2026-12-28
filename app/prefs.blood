@@ -1,0 +1,124 @@
+/// The settings: what there is, and the file they are kept in. Also the order of the pills.
+namespace aorta
+
+/// Same order as in `win/bar_win.h`.
+const P_BOTTOM: u32 = 0
+const P_REPLACE: u32 = 1
+const P_ROOM: u32 = 2
+const P_HIDE: u32 = 3
+const P_WIN: u32 = 4
+const P_KEYS: u32 = 5
+const P_MIDDLE: u32 = 6
+const P_MUSIC: u32 = 7
+const P_TRAY: u32 = 8
+const P_CONTROLS: u32 = 9
+const P_BELL: u32 = 10
+const P_ICONS: u32 = 11
+const P_H12: u32 = 12
+const P_SECONDS: u32 = 13
+const P_DATE: u32 = 14
+const P_SUNDAY: u32 = 15
+const P_ACCENT: u32 = 16
+const P_SHADE: u32 = 17
+const P_FOCUS: u32 = 18
+const P_CLIPS: u32 = 19
+const P_PEEK: u32 = 20
+const P_CENTER: u32 = 21
+const P_FAR: u32 = 22
+const PREFS: u64 = 23
+
+/// A setting: its name in the file, what it is at first, and the most it can be.
+struct Pref { name: str, first: u32, most: u32 }
+/// In the order of the constants above.
+const PREF: [Pref; 23] = [
+    Pref { name: "bar_at_bottom", first: 0u32, most: 1u32 },
+    Pref { name: "hide_windows_taskbar", first: 1u32, most: 1u32 },
+    Pref { name: "keep_windows_clear", first: 1u32, most: 1u32 },
+    Pref { name: "hide_bar", first: 0u32, most: 2u32 },
+    Pref { name: "windows_key", first: 1u32, most: 1u32 },
+    Pref { name: "shortcuts", first: 1u32, most: 1u32 },
+    Pref { name: "middle_click_closes", first: 0u32, most: 1u32 },
+    Pref { name: "show_music", first: 1u32, most: 1u32 },
+    Pref { name: "show_tray", first: 1u32, most: 1u32 },
+    Pref { name: "show_controls", first: 1u32, most: 1u32 },
+    Pref { name: "show_bell", first: 1u32, most: 1u32 },
+    Pref { name: "tray_icons", first: 3u32, most: 8u32 },
+    Pref { name: "clock_12_hours", first: 0u32, most: 1u32 },
+    Pref { name: "clock_seconds", first: 0u32, most: 1u32 },
+    Pref { name: "show_date", first: 1u32, most: 1u32 },
+    Pref { name: "week_starts_sunday", first: 0u32, most: 1u32 },
+    Pref { name: "accent", first: 0u32, most: 5u32 },
+    Pref { name: "background", first: 0u32, most: 3u32 },
+    Pref { name: "focus_minutes", first: 25u32, most: 180u32 },
+    Pref { name: "clipboard_history", first: 1u32, most: 1u32 },
+    Pref { name: "window_previews", first: 1u32, most: 1u32 },
+    Pref { name: "clock_in_the_middle", first: 1u32, most: 1u32 },
+    Pref { name: "show_servers", first: 1u32, most: 1u32 },
+]
+
+/// The settings in `text`: a line each, `name = number`. What isn't there, or makes no sense, is as it was at first.
+fn prefs_in(text: str) -> [u32; 23] {
+    let out: [u32; 23] = [0u32; 23]
+    for i in 0..PREFS { out[i] = PREF[i].first }
+    for l in text.lines() {
+        let at = l.find("=") catch { _ => continue }
+        let name = l[0..at].trim()
+        let rest = l[at + 1..l.len()].trim()
+        let (n, end) = digits(std.bytes.of_str(rest), 0)
+        if end == 0 { continue }
+        for i in 0..PREFS { if PREF[i].name == name && n <= PREF[i].most.to_i64() { out[i] = n.to_u32() } }
+    }
+    if out[P_FOCUS.to_u64()] == 0u32 { out[P_FOCUS.to_u64()] = PREF[P_FOCUS.to_u64()].first }
+    out
+}
+fn prefs_text(set: [u32]) -> str {
+    let out = ""
+    for i in 0..PREFS { out.push("${PREF[i].name} = ${set[i]}\r\n") }
+    out
+}
+test "settings read back" {
+    let set = prefs_in("")
+    assert set[P_REPLACE.to_u64()] == 1u32 && set[P_FOCUS.to_u64()] == 25u32 && set[P_ICONS.to_u64()] == 3u32
+    set[P_ACCENT.to_u64()] = 4u32
+    set[P_BOTTOM.to_u64()] = 1u32
+    assert prefs_in(prefs_text(set)) == set
+}
+test "settings somebody has typed" {
+    let set = prefs_in("accent=2\n  focus_minutes =  50 # long\nbackground = 9\nnonsense\nclock_seconds = x\n = 1\nshow_date = 0")
+    assert set[P_ACCENT.to_u64()] == 2u32 && set[P_FOCUS.to_u64()] == 50u32 && set[P_SHADE.to_u64()] == 0u32 && set[P_SECONDS.to_u64()] == 0u32 && set[P_DATE.to_u64()] == 0u32
+    assert prefs_in("focus_minutes = 0")[P_FOCUS.to_u64()] == 25u32
+}
+
+// ---- Pills ----
+
+const B_START: u64 = 0
+const B_APPS: u64 = 1
+const B_HOME: u64 = 2
+const B_MUSIC: u64 = 3
+const B_TRAY: u64 = 4
+const B_CONTROLS: u64 = 5
+const B_BELL: u64 = 6
+/// How many there are; as one of them, none.
+const PILLS: u64 = 7
+/// Their names in order.txt.
+const PILL_KEYS: [str; 7] = ["start", "apps", "clock", "music", "programs", "controls", "bell"]
+
+fn order_at_first() -> Vec<u64> { [B_START, B_APPS, B_HOME, B_MUSIC, B_TRAY, B_CONTROLS, B_BELL] }
+
+/// The names in `text`, each once; what isn't named comes last.
+fn order_of(text: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for word in text.split(" ") { for k in 0..PILLS { if word.trim() == PILL_KEYS[k] && place_in(out, k) == out.len() { out.push(k) } } }
+    if out.len() == 0 { return order_at_first() }
+    for k in 0..PILLS { if place_in(out, k) == out.len() { out.push(k) } }
+    out
+}
+fn place_in(order: Vec<u64>, k: u64) -> u64 {
+    for i in 0..order.len() { if order[i] == k { return i } }
+    order.len()
+}
+
+test "an order reads back, and forgets nothing" {
+    assert order_of("") == order_at_first()
+    assert order_of("bell clock bell nonsense") == [B_BELL, B_HOME, B_START, B_APPS, B_MUSIC, B_TRAY, B_CONTROLS]
+}
