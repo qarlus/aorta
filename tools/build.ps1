@@ -1,13 +1,13 @@
-# Builds Valance: fetches Blood's source at the version below, applies our changes to it, and compiles the app with it.
+# Builds Aorta: fetches Blood's source at the version below, applies our changes to it, and compiles the app with it.
 #   tools\build.ps1 [-Out <file.exe>] [-Blood <folder>]
-# -Blood uses a copy of Blood's source that already has the changes, and doesn't touch it apart from apps\valance.
+# -Blood uses a copy of Blood's source that already has the changes, and doesn't touch it apart from apps\aorta.
 param([string]$Out, [string]$Blood)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $version = '0.0.25'
 $root = Split-Path $PSScriptRoot
 $target = Join-Path $root 'target'
-if (-not $Out) { $Out = Join-Path $target 'Valance.exe' }
+if (-not $Out) { $Out = Join-Path $target 'Aorta.exe' }
 $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
 New-Item -ItemType Directory -Force $target | Out-Null
 
@@ -41,13 +41,13 @@ if (-not $Blood) {
     }
 }
 
-$app = Join-Path $Blood 'apps\valance'
+$app = Join-Path $Blood 'apps\aorta'
 if (Test-Path $app) { Remove-Item -Recurse -Force $app }
 Copy-Item -Recurse (Join-Path $root 'app') $app
 
 $env:BLOOD_CC = $clang
 $env:BLOOD_TOOLCHAIN = 'local'
 Push-Location $Blood
-try { & $compiler build valance.main -o $Out } finally { Pop-Location }
+try { & $compiler build aorta.main -o $Out } finally { Pop-Location }
 if ($LASTEXITCODE) { throw 'The build failed.' }
 "Built $Out"

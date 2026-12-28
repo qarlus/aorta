@@ -1,4 +1,4 @@
-namespace valance
+namespace aorta
 
 @repr(C) @derive(Copy)
 pub struct Now { year: u16, month: u16, weekday: u16, day: u16, hour: u16, minute: u16, second: u16, ms: u16 }
@@ -67,7 +67,11 @@ pub extern service Desk {
     /// Not 0: this copy only had an errand, or there is a bar already.
     fn helper() -> u32 = "bar_helper"
     fn replacing() -> u32 = "bar_replacing"
-    fn replace(on: u32) = "bar_replace"
+    /// The bar's settings, by the constants in `settings.blood`.
+    fn pref(which: u32) -> u32 = "bar_pref"
+    fn set_pref(which: u32, to: u32) = "bar_set_pref"
+    /// A key that was pressed for the bar, once: see `pressed`.
+    fn key() -> u32 = "bar_key"
     fn leave() = "bar_leave"
     fn starts() -> u32 = "bar_starts"
     fn set_starts(on: u32) = "bar_set_starts"
@@ -96,12 +100,11 @@ pub extern service Sys {
     fn left() -> u32 = "bar_left"
     fn host(host: u64) = "bar_host"
     fn make_way() = "bar_make_way"
-    fn frame(host: u64, w: f32, h: f32, bottom: u32) = "bar_frame"
+    /// Puts the window at its edge, with room for a panel or not, and says how wide it is.
+    fn frame(host: u64, tall: u32) -> f32 = "bar_frame"
     fn keyboard(on: u32) = "bar_keyboard"
     fn shares(@ptr mut out: [f32]) = "bar_shares"
     fn dark() -> u32 = "bar_dark"
-    /// Started with `--bottom`: sit at the bottom of the screen.
-    fn bottom() -> u32 = "bar_bottom"
     /// Opens one of the pages in `win/panel_win.c`, or acts.
     fn act(what: u32) = "bar_do"
     fn load(mut out: [u8]) -> u64 = "bar_load"
@@ -114,9 +117,9 @@ pub extern service Sys {
 
 @derive(Copy, Eq) pub enum Win { Bar }
 /// The island that is open as a panel, if any.
-@derive(Copy, Eq) pub enum Panel { None, Start, Menu, Controls, Music, Home, Notes, Tray }
+@derive(Copy, Eq) pub enum Panel { None, Start, Menu, Controls, Music, Home, Notes, Tray, Settings }
 pub enum Msg {
-    Tick, Song, Mute, Close, Shrink
+    None, Tick, Song, Mute, Close, Shrink
     Show { panel: Panel }
     Act { what: u32 }
     Volume { to: f32 }
@@ -138,7 +141,14 @@ pub enum Msg {
     /// For `Desk.note`.
     Note { id: u32, what: u32 }
     NotesMove { by: i64 }
-    Replace, Starts
+    Starts
+    /// A setting, and which page of them is open.
+    Set { which: u32, to: u32 }
+    Page { page: u64 }
+    /// Holds an app button, `by` points from where it was.
+    Drag { id: u32, by: f32, done: bool }
+    /// The keyboard goes to the search field, now that it is there.
+    Focus
     Quit
     TimerRun, TimerReset
     TimerAdd { minutes: i64 }
@@ -208,7 +218,15 @@ pub struct State {
     /// How many came since the panel was last open, and the first one it shows.
     unseen: u64 = 0
     note_first: u64 = 0
-    /// `Desk.replacing` and `Desk.starts`, for the menu of Start.
+    set: [u32; 19] = [0u32; 19]
+    page: u64 = 0
+    /// What the island of Start holds: Start, or the settings.
+    first_is: Panel = .Start
+    /// The app button that is being moved, and the place it had.
+    drag: u32 = 0
+    drag_from: u64 = 0
+    focus: bool = false
+    /// `Desk.replacing` and `Desk.starts`, for the settings.
     replacing: u32 = 0
     starts: bool = false
     /// The power button that was pressed once.
@@ -219,13 +237,13 @@ pub struct State {
 }
 
 const STEP: f32 = 0.02
+const VERSION: str = "0.2.0"
 const WIDE: f32 = 2200.0
 /// Rows that fit in Start.
 const ROWS: u64 = 8
 /// Notifications shown at once.
 const NOTES: u64 = 7
 const SHORT: f32 = 60.0
-const TALL: f32 = 780.0
 /// `Sys.act`: turns Windows light or dark.
 const DARK: u32 = 100
 
@@ -233,7 +251,9 @@ fn two(n: u64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
 
 fn look(mut s: State) needs { User32 } {
     User32.now(mut s.now)
-    s.clock = "${s.now.hour}:${two(s.now.minute.to_u64())}"
+    let hour = if has(s, P_H12) { (s.now.hour + 11u16) % 12u16 + 1u16 } else { s.now.hour }
+    s.clock = "${hour}:${two(s.now.minute.to_u64())}"
+    if has(s, P_SECONDS) { s.clock.push(":${two(s.now.second.to_u64())}") }
     if s.ends != 0 {
         let t = User32.ticks()
         s.left = if s.ends > t { s.ends - t } else { 0 }
@@ -242,6 +262,16 @@ fn look(mut s: State) needs { User32 } {
             s.left = s.whole
             let _ = User32.beep(0x40u32)
         }
+    }
+}
+
+fn read_prefs(mut s: State) needs { Desk } {
+    for i in 0..PREFS { s.set[i] = Desk.pref(i.to_u32()) }
+    s.bottom = has(s, P_BOTTOM)
+    let whole = pref(s, P_FOCUS).to_u64() * 60000
+    if whole != s.whole && s.ends == 0 && s.left == s.whole {
+        s.whole = whole
+        s.left = whole
     }
 }
 
@@ -439,8 +469,43 @@ fn sync_tray(mut s: State, mut sh: ui.Window) needs { Sys, ui.WindowHost } {
     s.tray = move next
 }
 
+/// A key the bar answers instead of Windows. Same numbers as in `win/bar_win.h`.
+fn pressed(s: State, key: u32) -> Msg {
+    if key == 1u32 { return .Show { panel: .Start } }
+    if key == 2u32 { return .Show { panel: .Controls } }
+    if key == 3u32 { return .Show { panel: .Notes } }
+    if key == 4u32 { return if s.tray.len() > 0 { .Show { panel: .Tray } } else { .None } }
+    let at = (key % 10u32).to_u64()
+    if key >= 10u32 && at < s.tasks.len() { return .Task { id: s.tasks[at].info.id, what: if key >= 20u32 { 1u32 } else { 0u32 }, ix: 0 } }
+    .None
+}
+
 fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps, Desk } {
     match m {
+        .None => {}
+        .Focus => c.focus(search_id())
+        .Set { which, to } => {
+            Desk.set_pref(which, to)
+            read_prefs(mut s)
+            look(mut s)
+        }
+        .Page { page } => { s.page = page }
+        .Drag { id, by, done } => {
+            let at = s.tasks.len()
+            for i in 0..s.tasks.len() { if s.tasks[i].info.id == id { at = i } }
+            if at < s.tasks.len() {
+                if s.drag != id { s.drag = id; s.drag_from = at }
+                // Pins stay among themselves, in front of what is only open.
+                let pin = s.tasks[at].info.pinned
+                let to = std.num.clamp<i64>(s.drag_from.to_i64() + std.f32.round(by / TASK).to_i64(), 0, s.tasks.len().to_i64() - 1).to_u64()
+                while at < to && s.tasks[at + 1].info.pinned == pin { s.tasks.swap(at, at + 1); at += 1 }
+                while at > to && s.tasks[at - 1].info.pinned == pin { s.tasks.swap(at, at - 1); at -= 1 }
+                if done {
+                    s.drag = 0u32
+                    Apps.act(id, 6u32, at)
+                }
+            }
+        }
         .Tick => {
             look(mut s)
             Sys.make_way()
@@ -451,6 +516,11 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
             s.open = if s.open == panel { .None } else { panel }
             s.armed = 0u32
             s.month = 0
+            if s.open == .Start || s.open == .Settings { s.first_is = s.open }
+            if s.open == .Settings {
+                s.replacing = Desk.replacing()
+                s.starts = Desk.starts() != 0u32
+            }
             if s.open == .Notes { s.unseen = 0; s.note_first = 0 }
             if s.open == .Start {
                 s.query = ""
@@ -458,6 +528,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
                 s.first = 0
                 s.chosen = 0
                 c.focus(search_id())
+                s.focus = true
             }
         }
         .Close => { s.open = .None }
@@ -498,8 +569,6 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
             s.open = if s.open == .Menu && s.menu_id == id { .None } else { .Menu }
             s.menu_id = id
             s.menu_x = x
-            s.replacing = Desk.replacing()
-            s.starts = Desk.starts() != 0u32
             read_menu(mut s)
         }
         .Find { text } => {
@@ -521,8 +590,8 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
             s.open = .None
         }
         .Power { what } => {
-            // Locking and sleeping lose nothing; the others ask again.
-            if what > 102u32 && s.armed != what { s.armed = what } else {
+            // Locking is easily undone; the others ask again. A PC going to sleep looks a lot like one that broke.
+            if what > 101u32 && s.armed != what { s.armed = what } else {
                 Sys.act(what)
                 s.open = .None
             }
@@ -539,10 +608,6 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
         .NotesMove { by } => {
             let most = std.num.max<i64>(s.notes.len().to_i64() - NOTES.to_i64(), 0)
             s.note_first = std.num.clamp<i64>(s.note_first.to_i64() + by, 0, most).to_u64()
-        }
-        .Replace => {
-            if s.replacing != 2u32 { Desk.replace(if s.replacing == 0u32 { 1u32 } else { 0u32 }) }
-            s.open = .None
         }
         .Starts => {
             s.starts = !s.starts
@@ -599,7 +664,8 @@ fn follow(mut s: State, host: u64) needs { Sys, Apps } {
         if (s.open == .Controls) != (s.was_open == .Controls) { Sys.want_apps(if s.open == .Controls { 1u32 } else { 0u32 }) }
         if s.open == .Home { Sys.shares(mut s.shares) }
     }
-    if s.tall != s.was_tall { Sys.frame(host, s.wide, if s.tall { TALL } else { SHORT }, if s.bottom { 1u32 } else { 0u32 }) }
+    let wide = Sys.frame(host, if s.tall { 1u32 } else { 0u32 })
+    if wide > 0.0 { s.wide = wide }
     if (s.open == .None) != (s.was_open == .None) { Sys.keyboard(if s.open == .None { 0u32 } else { 1u32 }) }
     s.was_open = s.open
     s.was_tall = s.tall
@@ -611,9 +677,11 @@ pub fn main() -> u8 {
         let r = ui.app.Runner.open<Win, Msg>()
         defer r.close()
         let s = State {}
-        s.bottom = Sys.bottom() != 0u32
+        read_prefs(mut s)
         look(mut s)
         s.wide = std.num.min<f32>(User32.metric(0i32).to_f32(), WIDE)
+        // Only for the first turn: `Sys.frame` knows better, and follows the screen.
+        let first_wide = s.wide
         let x = (User32.metric(0i32).to_f32() - s.wide) / 2.0
         let y = if s.bottom { User32.metric(1i32).to_f32() - SHORT } else { 0.0 }
         // The first turn only puts the window up; what takes longer starts once it is on screen.
@@ -622,7 +690,7 @@ pub fn main() -> u8 {
         while r.next(
             mut s,
             { s, mut sh =>
-                sh.window_with(.Bar, "Valance", ui.app.WindowSpec { kind: .OverlayHud { size: ui.app.Size { w: s.wide, h: SHORT }, origin: .Some(ui.app.Point { x, y }) }, capacity: 128u64 })
+                sh.window_with(.Bar, "Aorta", ui.app.WindowSpec { kind: .OverlayHud { size: ui.app.Size { w: first_wide, h: SHORT }, origin: .Some(ui.app.Point { x, y }) }, capacity: 128u64 })
                 sh.every("tick", std.time.millis(1000), .Tick)
                 if s.sys.playing != 0u32 && s.open == .Music { sh.every("song", std.time.millis(250), .Song) }
                 if s.tall && s.open == .None { sh.every("shrink", std.time.millis(700), .Shrink) }
@@ -646,13 +714,24 @@ pub fn main() -> u8 {
                 r.invalidate(.Bar)
             }
             if s.open != before { r.invalidate(.Bar) }
+            if s.focus && s.open == .Start {
+                // After a key there was no field yet to give the keyboard to.
+                s.focus = false
+                let _ = r.send(mut s, .Bar, .Focus, { mut s, move m, mut c => on(mut s, move m, mut c) })
+            }
+            let key = Desk.key()
+            if key != 0u32 {
+                let _ = r.send(mut s, .Bar, pressed(s, key), { mut s, move m, mut c => on(mut s, move m, mut c) })
+                r.invalidate(.Bar)
+            }
+            if s.open == .Settings { s.replacing = Desk.replacing() }
             let rev = Sys.rev()
             if rev != s.rev {
                 s.rev = rev
                 r.with_window(.Bar, |mut sh| {
                     sync(mut s, mut sh)
                     let tasks = Apps.rev()
-                    if tasks != s.tasks_rev {
+                    if tasks != s.tasks_rev && s.drag == 0u32 {
                         s.tasks_rev = tasks
                         sync_tasks(mut s, mut sh)
                     }

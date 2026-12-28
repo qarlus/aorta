@@ -1,5 +1,5 @@
 /// The bar's own small parts: colours, text, buttons, sliders, rings, and the island that opens.
-namespace valance
+namespace aorta
 
 const PILL: f32 = 40.0
 /// An island growing into its panel: quick, a little past its size, then still. Closing never bounces.
@@ -136,7 +136,8 @@ fn island(mut v: ui.View<Msg>, s: State, key: str, which: Panel, rest: f32, size
     let q = v.spring("${key}.inside", target * 0.03, SHOW) / 0.03
     let base = points(mut v, "${key}.rest", rest)
     let high = points(mut v, "${key}.high", size.h)
-    let w = base + (size.w - base) * p
+    let full = points(mut v, "${key}.full", size.w)
+    let w = base + (full - base) * p
     let h = PILL + (high - PILL) * p
     let r = 20.0 + 6.0 * ui.clamp01(p)
     let look = v.style(ui.Style { radius: std.num.min<f32>(r, h / 2.0), corners: .Squircle, bg: .Some(bg), color: .Some(white(1.0)), border_w: 1.0, border: .Some(rim()), clip_children: true })
@@ -156,4 +157,6 @@ fn island(mut v: ui.View<Msg>, s: State, key: str, which: Panel, rest: f32, size
             }
         }
     }
+    // The menu of the bar itself, from any part of it that has none of its own.
+    v.on_input { move e => match e.kind { .Down { button, .. } => if button is .Right { .Send(.Menu { id: 0u32, x: e.rect.x }) } else { .Pass }, _ => .Pass } }
 }

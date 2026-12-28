@@ -1,11 +1,12 @@
 // The bar's place on the desktop: room for it at the edge of the screen, the Windows taskbar out of sight while the bar
-// stands in for it, and starting with Windows.
+// stands in for it, the bar itself out of sight when it isn't used, and starting with Windows.
 // Before anything is hidden, what it was like goes into a file. As long as that file is there the taskbar is ours to give
 // back: when the bar ends, by the guard (this program again, waiting for the bar to end in whatever way), or at the next start.
 // After Smooth (GPL-3.0): crates/platform/src/taskbar.rs and crates/shell/src/guard.rs.
 #include "bar_win.h"
 #include <shellapi.h>
 #include <stdio.h>
+#include <dwmapi.h>
 
 #ifndef TASKBAR                                   // Tests put windows of their own here.
 #define TASKBAR L"Shell_TrayWnd"
@@ -14,10 +15,12 @@
 #define APPBAR SHAppBarMessage
 #endif
 
-enum { ROOM = 54, WM_EDGE = WM_APP + 1, WM_REPLACE };
+enum { ROOM = 54, WM_EDGE = WM_APP + 1, WM_PREFS, WM_LEAVE, WM_COME, T_LOOK = 1, LOOK_MS = 150, LINGERS = 4, SLIDE_MS = 190 };
 static HWND g_edge;                               // Holds the room; its messages are this thread's.
 static volatile LONG g_on, g_returned;            // On: we stand in for the taskbar.
-static bool g_room;
+static HWND g_strip;                              // Two pixels at the edge that feel the pointer while the bar is away
+static volatile LONG g_slide, g_lift;             // Thousandths; pixels
+static bool g_room, g_gone;
 static UINT g_reborn;
 
 // ---- Files ----
@@ -113,7 +116,7 @@ static bool only_name(wchar_t out[64]) {
     if (!note_path(p, false)) return false;
     (void)CharLowerW(p);
     for (const wchar_t *c = p; *c; c++) x = (x ^ *c) * 1099511628211uLL;
-    return swprintf_s(out, 64, L"Local\\Valance-%016llx", (unsigned long long)x) > 0;
+    return swprintf_s(out, 64, L"Local\\Aorta-%016llx", (unsigned long long)x) > 0;
 }
 static bool running(void) {
     wchar_t name[64];
@@ -136,7 +139,7 @@ static void start_guard(void) {
     wchar_t a[64];
     if (there) return;
     there = true;
-    if (swprintf_s(a, 64, L"--watch %lu%s", GetCurrentProcessId(), bar_bottom() ? L" --bottom" : L"") > 0) again(a);
+    if (swprintf_s(a, 64, L"--watch %lu", GetCurrentProcessId()) > 0) again(a);
 }
 static void guard(DWORD pid) {
     DWORD code = 0;
@@ -153,7 +156,7 @@ static void guard(DWORD pid) {
     Sleep(2000);
     settle();
     // Back after a crash, but not in circles, and not when somebody ended it on purpose.
-    if ((code == 0x65 || code >= 0xC0000000u) && GetTickCount64() - from > 60000 && !running()) { again(bar_bottom() ? L"--bottom" : L""); return; }
+    if ((code == 0x65 || code >= 0xC0000000u) && GetTickCount64() - from > 60000 && !running()) { again(L""); return; }
     // Explorer may be down itself, or just starting.
     for (int i = 0; i < 600 && noted() >= 0 && !running(); i++) {
         Sleep(1000);
@@ -167,7 +170,7 @@ uint32_t bar_helper(void) {
     wchar_t next[64], name[64];
     // The guard is started by a copy that ends at once. So it belongs to nobody, and "End process tree" doesn't reach it.
     if ((a = wcsstr(line, L"--watch ")) != NULL) {
-        if (swprintf_s(next, 64, L"--guard %lu%s", wcstoul(a + 8, NULL, 10), bar_bottom() ? L" --bottom" : L"") > 0) again(next);
+        if (swprintf_s(next, 64, L"--guard %lu", wcstoul(a + 8, NULL, 10)) > 0) again(next);
         return 1;
     }
     if ((a = wcsstr(line, L"--guard ")) != NULL) { guard(wcstoul(a + 8, NULL, 10)); return 1; }
@@ -178,23 +181,88 @@ uint32_t bar_helper(void) {
 
 // ---- The room at the edge ----
 
-static void set_room(void) {
+static int px(int pt) { UINT dpi = GetDpiForSystem(); return MulDiv(pt, (int)(dpi ? dpi : 96), 96); }
+static bool screen(RECT *r) {
     MONITORINFO m = { .cbSize = sizeof m };
     POINT zero = { 0, 0 };
-    UINT dpi = GetDpiForSystem();
-    if (!g_room || !GetMonitorInfoW(MonitorFromPoint(zero, MONITOR_DEFAULTTOPRIMARY), &m)) return;
-    APPBARDATA d = { .cbSize = sizeof d, .hWnd = g_edge, .uEdge = bar_bottom() ? ABE_BOTTOM : ABE_TOP, .rc = m.rcMonitor };
-    int h = MulDiv(ROOM, (int)(dpi ? dpi : 96), 96);
-    if (bar_bottom()) d.rc.top = d.rc.bottom - h; else d.rc.bottom = d.rc.top + h;
+    if (!GetMonitorInfoW(MonitorFromPoint(zero, MONITOR_DEFAULTTOPRIMARY), &m)) return false;
+    *r = m.rcMonitor;
+    return true;
+}
+static void set_room(void) {
+    RECT all, bar;
+    HWND bars[16];
+    LONG lift = 0;
+    if (!screen(&all)) return;
+    // Side by side with the Windows taskbar, the bar stands on top of it.
+    if (!g_on && bar_bottom() && taskbars(bars) > 0 && IsWindowVisible(bars[0]) && !(state() & ABS_AUTOHIDE) && GetWindowRect(bars[0], &bar) && bar.top > (all.top + all.bottom) / 2) lift = all.bottom - bar.top;
+    if (InterlockedExchange(&g_lift, lift) != lift) bar_changed();
+    if (!g_room) return;
+    APPBARDATA d = { .cbSize = sizeof d, .hWnd = g_edge, .uEdge = bar_bottom() ? ABE_BOTTOM : ABE_TOP, .rc = all };
+    if (bar_bottom()) { d.rc.bottom -= lift; d.rc.top = d.rc.bottom - px(ROOM); } else d.rc.bottom = d.rc.top + px(ROOM);
     (void)APPBAR(ABM_SETPOS, &d);
 }
 static void take_room(bool on) {
     APPBARDATA d = { .cbSize = sizeof d, .hWnd = g_edge, .uCallbackMessage = WM_EDGE };
-    if (on == g_room) return;
-    (void)APPBAR(on ? ABM_NEW : ABM_REMOVE, &d);
+    if (on != g_room) (void)APPBAR(on ? ABM_NEW : ABM_REMOVE, &d);
     g_room = on;
     set_room();
 }
+int bar_lift(void) { return (int)g_lift; }
+
+// ---- The bar out of sight ----
+
+float bar_slide(void) { return (float)g_slide / 1000.0f; }
+// One step for each picture the screen shows, until it is there.
+static void slide(bool away) {
+    LONG from = g_slide, to = away ? 1000 : 0;
+    LARGE_INTEGER start, now, each;
+    RECT r;
+    if (g_gone == away) return;
+    g_gone = away;
+    if (away && screen(&r)) (void)SetWindowPos(g_strip, HWND_TOPMOST, r.left, bar_bottom() ? r.bottom - 2 : r.top, r.right - r.left, 2, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    else (void)ShowWindow(g_strip, SW_HIDE);
+    BOOL move = TRUE;
+    (void)SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &move, 0);
+    (void)QueryPerformanceFrequency(&each);
+    (void)QueryPerformanceCounter(&start);
+    while (move) {
+        (void)QueryPerformanceCounter(&now);
+        float t = (float)((double)(now.QuadPart - start.QuadPart) * 1000.0 / (double)each.QuadPart / SLIDE_MS);
+        if (t >= 1.0f) break;
+        float left = (1.0f - t) * (1.0f - t) * (1.0f - t);
+        (void)InterlockedExchange(&g_slide, to + (LONG)((float)(from - to) * left));
+        bar_changed();
+        if (FAILED(DwmFlush())) Sleep(8);
+    }
+    (void)InterlockedExchange(&g_slide, to);
+    bar_changed();
+}
+// Is a window where the bar is? The desktop and what belongs to Windows itself don't count.
+static bool covered(const RECT *zone) {
+    wchar_t c[40] = L"";
+    RECT r, in;
+    HWND h = GetForegroundWindow();
+    if (!h || h == GetShellWindow() || IsIconic(h) || !GetClassNameW(h, c, 40) || wcscmp(c, L"WorkerW") == 0 || wcscmp(c, L"Windows.UI.Core.CoreWindow") == 0) return false;
+    if (FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof r)) && !GetWindowRect(h, &r)) return false;
+    return IntersectRect(&in, &r, zone);
+}
+static void look(void) {
+    static int idle;
+    RECT zone;
+    POINT p;
+    uint32_t how = bar_pref(P_HIDE);
+    if (how == 0) { (void)KillTimer(g_edge, T_LOOK); slide(false); return; }
+    if (!screen(&zone)) return;
+    if (bar_bottom()) { zone.bottom -= g_lift; zone.top = zone.bottom - px(ROOM); } else zone.bottom = zone.top + px(ROOM);
+    // Nothing comes out over a film or a game.
+    if (g_gone) { (void)ShowWindow(g_strip, bar_under() ? SW_HIDE : SW_SHOWNA); if (how == 2 && !bar_under() && !covered(&zone)) { idle = 0; slide(false); } return; }
+    bool stay = bar_panel_open() || (GetCursorPos(&p) && PtInRect(&zone, p)) || (how == 2 && !covered(&zone));
+    idle = stay ? 0 : idle + 1;
+    if (idle >= LINGERS) { idle = 0; slide(true); }
+}
+// From any thread.
+void bar_come(void) { if (g_edge && bar_pref(P_HIDE)) (void)PostMessageW(g_edge, WM_COME, 0, 0); }
 
 static void CALLBACK shown(HWINEVENTHOOK k, DWORD e, HWND h, LONG o, LONG c, DWORD t, DWORD ms);
 // Only what Explorer shows is of interest, and only while its taskbar is meant to stay away.
@@ -226,11 +294,9 @@ static void replace(bool on) {
         cover();
         set_state(ABS_AUTOHIDE);
         cover();
-        take_room(true);
     } else {
         (void)InterlockedExchange(&g_on, 0);
         hear_explorer();
-        take_room(false);
         restore();
     }
 }
@@ -241,17 +307,42 @@ static void CALLBACK shown(HWINEVENTHOOK k, DWORD e, HWND h, LONG o, LONG c, DWO
     if (o != OBJID_WINDOW || !g_on || !h || !GetClassNameW(h, name, 40)) return;
     if (wcscmp(name, TASKBAR) == 0 || wcscmp(name, TASKBARS) == 0) cover();
 }
+static void follow(void) {
+    static uint32_t bottom = 2;
+    bool want = bar_pref(P_REPLACE) != 0, other = smooth_has_it();
+    if (want != (g_on != 0) && !(want && other)) replace(want);
+    if (bottom != bar_bottom()) {                 // The strip is at the old edge.
+        bottom = bar_bottom();
+        g_gone = false;
+        (void)InterlockedExchange(&g_slide, 0);
+        (void)ShowWindow(g_strip, SW_HIDE);
+    }
+    take_room(bar_pref(P_ROOM) != 0 && bar_pref(P_HIDE) == 0);
+    if (bar_pref(P_HIDE)) (void)SetTimer(g_edge, T_LOOK, LOOK_MS, NULL); else look();
+    bar_keys(!other && (bar_pref(P_WIN) || bar_pref(P_KEYS)));
+    bar_changed();
+}
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
-    if (m == WM_REPLACE) { replace(w != 0); bar_changed(); return 0; }
+    if (h == g_strip && g_strip) {
+        if (m == WM_MOUSEMOVE) { slide(false); return 0; }
+        return DefWindowProcW(h, m, w, l);
+    }
+    if (m == WM_PREFS) { follow(); return 0; }
+    if (m == WM_LEAVE) { bar_keys(false); if (g_on) replace(false); take_room(false); return 0; }
+    if (m == WM_COME) { slide(false); return 0; }
+    if (m == WM_TIMER && w == T_LOOK) { look(); return 0; }
     if (m == WM_EDGE && w == ABN_POSCHANGED) { set_room(); return 0; }
-    if (m == WM_DISPLAYCHANGE) { set_room(); return 0; }
-    if (m == g_reborn && g_reborn && g_on) {      // Explorer has started again and knows nothing of what was.
-        hear_explorer();
-        cover();
-        set_state(ABS_AUTOHIDE);
-        cover();
+    if (m == WM_DISPLAYCHANGE || m == WM_DPICHANGED) { set_room(); bar_changed(); return 0; }
+    if (m == g_reborn && g_reborn) {              // Explorer has started again and knows nothing of what was.
+        bool room = g_room;
+        if (g_on) {
+            hear_explorer();
+            cover();
+            set_state(ABS_AUTOHIDE);
+            cover();
+        }
         g_room = false;
-        take_room(true);
+        take_room(room);
         return 0;
     }
     return DefWindowProcW(h, m, w, l);
@@ -260,15 +351,15 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 static DWORD WINAPI run(void *arg) {
     wchar_t p[MAX_PATH + 40];
     (void)arg;
-    WNDCLASSW wc = { .lpfnWndProc = proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"ValanceEdge" };
+    WNDCLASSW wc = { .lpfnWndProc = proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"AortaEdge" };
     (void)RegisterClassW(&wc);
     g_reborn = RegisterWindowMessageW(L"TaskbarCreated");
-    g_edge = CreateWindowExW(WS_EX_TOOLWINDOW, L"ValanceEdge", NULL, WS_POPUP, 0, 0, 0, 0, NULL, NULL, wc.hInstance, NULL);
+    g_edge = CreateWindowExW(WS_EX_TOOLWINDOW, L"AortaEdge", NULL, WS_POPUP, 0, 0, 0, 0, NULL, NULL, wc.hInstance, NULL);
     if (!g_edge) return 1;
-    bool want = bar_data_path(L"replace.txt", p, false) && first_number(p) == 1;
-    if (want) replace(true);
-    else if (noted() >= 0) restore();             // Left behind by a copy that no guard looked after
-    bar_changed();
+    g_strip = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOPMOST, L"AortaEdge", NULL, WS_POPUP, 0, 0, 0, 0, NULL, NULL, wc.hInstance, NULL);
+    if (g_strip) (void)SetLayeredWindowAttributes(g_strip, 0, 1, LWA_ALPHA);
+    if (noted() >= 0 && (!bar_pref(P_REPLACE) || smooth_has_it())) restore(); // Left behind by a copy that no guard looked after
+    follow();
     MSG m;
     while (GetMessageW(&m, NULL, 0, 0) > 0) (void)DispatchMessageW(&m);
     return 0;
@@ -282,32 +373,26 @@ void bar_desk_start(void) {
 
 // 0: the taskbar is there. 1: we stand in for it. 2: Smooth does, so we can't.
 uint32_t bar_replacing(void) { return g_on ? 1u : smooth_has_it() ? 2u : 0u; }
-void bar_replace(uint32_t on) {
-    wchar_t p[MAX_PATH + 40];
-    if (on && smooth_has_it()) return;
-    if (bar_data_path(L"replace.txt", p, true)) bar_write(p, on ? "1" : "0", 1);
-    (void)PostMessageW(g_edge, WM_REPLACE, on, 0);
-}
+void bar_desk_prefs(void) { if (g_edge) (void)PostMessageW(g_edge, WM_PREFS, 0, 0); }
 // The bar is about to end. Gives everything back, but doesn't wait long for it: the guard does the rest.
 void bar_leave(void) {
-    if (!g_on || !g_edge) return;
     DWORD_PTR r;
-    (void)SendMessageTimeoutW(g_edge, WM_REPLACE, 0, 0, SMTO_ABORTIFHUNG, 1500, &r);
+    if (g_edge) (void)SendMessageTimeoutW(g_edge, WM_LEAVE, 0, 0, SMTO_ABORTIFHUNG, 1500, &r);
 }
 
 static const wchar_t k_run[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 static bool run_line(wchar_t out[MAX_PATH + 20]) {
     wchar_t exe[MAX_PATH];
     DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
-    return n && n < MAX_PATH && swprintf_s(out, MAX_PATH + 20, L"\"%s\"%s", exe, bar_bottom() ? L" --bottom" : L"") > 0;
+    return n && n < MAX_PATH && swprintf_s(out, MAX_PATH + 20, L"\"%s\"", exe) > 0;
 }
 uint32_t bar_starts(void) {
     wchar_t now[MAX_PATH + 20] = L"", want[MAX_PATH + 20];
     DWORD n = sizeof now;
-    return RegGetValueW(HKEY_CURRENT_USER, k_run, L"Valance", RRF_RT_REG_SZ, NULL, now, &n) == 0 && run_line(want) && _wcsicmp(now, want) == 0;
+    return RegGetValueW(HKEY_CURRENT_USER, k_run, L"Aorta", RRF_RT_REG_SZ, NULL, now, &n) == 0 && run_line(want) && _wcsicmp(now, want) == 0;
 }
 void bar_set_starts(uint32_t on) {
     wchar_t want[MAX_PATH + 20];
-    if (!on) (void)RegDeleteKeyValueW(HKEY_CURRENT_USER, k_run, L"Valance");
-    else if (run_line(want)) (void)RegSetKeyValueW(HKEY_CURRENT_USER, k_run, L"Valance", REG_SZ, want, (DWORD)((wcslen(want) + 1) * sizeof *want));
+    if (!on) (void)RegDeleteKeyValueW(HKEY_CURRENT_USER, k_run, L"Aorta");
+    else if (run_line(want)) (void)RegSetKeyValueW(HKEY_CURRENT_USER, k_run, L"Aorta", REG_SZ, want, (DWORD)((wcslen(want) + 1) * sizeof *want));
 }

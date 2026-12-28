@@ -15,7 +15,7 @@
 #include <stdio.h>
 
 enum { MAX_TASKS = 48, MAX_WINS = 24, MAX_KNOWN = 256, MAX_FOUND = 8, KEY = 320, NAME = 96, SETTLE_MS = 40 };
-enum { DO_PIN = WM_APP + 1, DO_LIST, DO_ICONS, DO_DROP };
+enum { DO_PIN = WM_APP + 1, DO_LIST, DO_ICONS, DO_DROP, DO_MOVE };
 
 static const PROPERTYKEY k_target = { { 0xb9b4b3fc, 0x2b51, 0x4a42, { 0xb5, 0xd8, 0x32, 0x41, 0x46, 0xaf, 0xcf, 0x25 } }, 2 };
 static const PROPERTYKEY k_args = { { 0x436f2667, 0x14e2, 0x4feb, { 0xb3, 0x0a, 0x14, 0x6c, 0x53, 0xb5, 0xb6, 0x74 } }, 100 };
@@ -665,6 +665,27 @@ static void toggle_pin(uint32_t id) {
     announce();
 }
 
+// Puts an app at place `to` in the row. Pins stay in front of what is only open.
+static void move_task(uint32_t id, uint32_t to) {
+    uint32_t i = 0, pins = 0;
+    while (i < g_count && g_tasks[i].pub.id != id) i++;
+    if (i == g_count) return;
+    for (uint32_t k = 0; k < g_count; k++) pins += g_tasks[k].pub.pinned;
+    bool pin = g_tasks[i].pub.pinned;
+    uint32_t low = pin ? 0 : pins, high = pin ? pins - 1 : g_count - 1;
+    to = to < low ? low : to > high ? high : to;
+    if (to != i) {
+        AcquireSRWLockExclusive(&g_mu);
+        Task moved = g_tasks[i];
+        if (to > i) memmove(&g_tasks[i], &g_tasks[i + 1], (to - i) * sizeof(Task));
+        else memmove(&g_tasks[to + 1], &g_tasks[to], (i - to) * sizeof(Task));
+        g_tasks[to] = moved;
+        ReleaseSRWLockExclusive(&g_mu);
+        if (pin) save_pins();
+    }
+    announce();
+}
+
 // ---- The thread ----
 
 static UINT g_shell_message;
@@ -684,6 +705,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     switch (m) {
     case DO_PIN: toggle_pin((uint32_t)w); return 0;
+    case DO_MOVE: move_task((uint32_t)w, (uint32_t)l); return 0;
     case DO_LIST: if (!g_apps || GetTickCount64() - g_listed > 30000) list_apps(); return 0;
     case DO_ICONS: find_icons(); return 0;
     case DO_DROP: { // Start has closed: what it needed goes.
@@ -713,13 +735,13 @@ static DWORD WINAPI run(void *arg) {
     (void)arg;
     (void)CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     HINSTANCE me = GetModuleHandleW(NULL);
-    WNDCLASSW wc = { .lpfnWndProc = proc, .hInstance = me, .lpszClassName = L"ValanceApps" };
+    WNDCLASSW wc = { .lpfnWndProc = proc, .hInstance = me, .lpszClassName = L"AortaApps" };
     (void)RegisterClassW(&wc);
     UINT dpi = GetDpiForSystem();
     g_icon = g_row_icon = (uint32_t)MulDiv(26, (int)(dpi ? dpi : 96), 96);
     if (g_icon > 64) g_icon = g_row_icon = 64;
     load_pins();
-    g_me = CreateWindowExW(WS_EX_TOOLWINDOW, L"ValanceApps", NULL, WS_POPUP, 0, 0, 0, 0, NULL, NULL, me, NULL);
+    g_me = CreateWindowExW(WS_EX_TOOLWINDOW, L"AortaApps", NULL, WS_POPUP, 0, 0, 0, 0, NULL, NULL, me, NULL);
     if (!g_me) return 1;
     g_shell_message = RegisterWindowMessageW(L"SHELLHOOK");
     (void)RegisterShellHookWindow(g_me);
@@ -814,10 +836,10 @@ static void show(HWND h) {
     else SwitchToThisWindow(top, TRUE);
 }
 
-// what: 0 click, 1 start another, 2 pin or unpin, 3 close all its windows, 4 show window `i`, 5 close window `i`
+// what: 0 click, 1 start another, 2 pin or unpin, 3 close all its windows, 4 show window `i`, 5 close window `i`, 6 move to place `i`
 void bar_task_do(uint32_t id, uint32_t what, uint64_t i) {
     uint32_t n = 0;
-    HWND h = window_at(id, what >= 4 ? i : 0, &n);
+    HWND h = window_at(id, what == 4 || what == 5 ? i : 0, &n);
     if (what == 1 || (what == 0 && n == 0)) {
         wchar_t key[KEY] = L"";
         AcquireSRWLockShared(&g_mu);
@@ -833,6 +855,8 @@ void bar_task_do(uint32_t id, uint32_t what, uint64_t i) {
         else if (!ShowWindowAsync(h, SW_MINIMIZE)) (void)PostMessageW(h, WM_SYSCOMMAND, SC_MINIMIZE, 0);
     } else if (what == 2) {
         (void)PostMessageW(g_me, DO_PIN, id, 0);
+    } else if (what == 6) {
+        (void)PostMessageW(g_me, DO_MOVE, id, (LPARAM)i);
     } else if (what == 3) {
         for (uint32_t k = 0; k < n; k++) { h = window_at(id, k, NULL); if (h) (void)PostMessageW(h, WM_SYSCOMMAND, SC_CLOSE, 0); }
     } else if (h && what == 4) {

@@ -1,5 +1,5 @@
 /// The notifications behind the bell.
-namespace valance
+namespace aorta
 
 const NOTE_H: f32 = 72.0
 

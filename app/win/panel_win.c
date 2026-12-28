@@ -11,7 +11,11 @@ extern uint64_t blood_ui_win_hwnd(uint64_t host);
 
 static HWND g_me, g_before;
 static volatile LONG g_left, g_front_rev;
-static bool g_open;
+static bool g_open, g_under;
+enum { LOW = 60, TALL = 780, WIDEST = 2200 };      // Points
+
+bool bar_panel_open(void) { return g_open; }
+bool bar_under(void) { return g_under; }
 
 // A window came to the front. Runs on the UI thread, between messages.
 static void CALLBACK fronted(HWINEVENTHOOK hook, DWORD ev, HWND h, LONG obj, LONG kid, DWORD tid, DWORD ms) {
@@ -31,15 +35,28 @@ uint32_t bar_left(void) { return InterlockedExchange(&g_left, 0) != 0; }
 
 void bar_host(uint64_t host) { g_me = (HWND)(uintptr_t)blood_ui_win_hwnd(host); }
 
-// `h` points of height at the chosen edge of the main screen, `w` wide, in the middle.
-void bar_frame(uint64_t host, float w, float h, uint32_t bottom) {
+// Puts the window at its edge of the main screen, in the middle, with room for a panel or not. Says how wide it is, in
+// points. Called every turn, so that a screen that changes its size or scale is followed too.
+float bar_frame(uint64_t host, uint32_t tall) {
+    static int was[4] = { -1, -1, -1, -1 };
     HWND me = (HWND)(uintptr_t)blood_ui_win_hwnd(host);
-    if (!me) return;
+    if (!me) return 0;
     g_me = me;
-    float scale = (float)GetDpiForWindow(me) / 96.0f;
+    UINT dpi = GetDpiForWindow(me);
+    float scale = dpi ? (float)dpi / 96.0f : 1.0f;
     int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
-    int pw = (int)(w * scale + 0.5f), ph = (int)(h * scale + 0.5f);
-    (void)blood_ui_win_set_layer_frame(host, (sw - pw) / 2, bottom ? sh - ph : 0, (uint32_t)(w + 0.5f), (uint32_t)(h + 0.5f));
+    int w = (int)((float)sw / scale), h = tall ? TALL : LOW, most = (int)((float)sh / scale);
+    if (w > WIDEST) w = WIDEST;
+    if (h > most) h = most;
+    int pw = (int)((float)w * scale + 0.5f), ph = (int)((float)h * scale + 0.5f), off = (int)(bar_slide() * LOW * scale + 0.5f);
+    int now[4] = { (sw - pw) / 2, bar_bottom() ? sh - ph - bar_lift() + off : -off, w, h };
+    if (memcmp(now, was, sizeof now) == 0) return (float)w;
+    bool same_size = now[2] == was[2] && now[3] == was[3];
+    if (blood_ui_win_set_layer_frame(host, now[0], now[1], (uint32_t)w, (uint32_t)h) == 0) return (float)w;
+    // Nothing new to paint: only the window moves.
+    if (same_size) (void)SetWindowPos(me, NULL, now[0], now[1], 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    memcpy(was, now, sizeof was);
+    return (float)w;
 }
 
 // An open panel takes the keyboard; a closed one gives it back to whoever had it.
@@ -50,6 +67,11 @@ void bar_keyboard(uint32_t on) {
     g_left = 0;
     if (on) {
         g_before = GetForegroundWindow();
+        bar_come();
+        if (g_under) { g_under = false; (void)SetWindowPos(g_me, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
+        // Windows lets whoever sent the last input choose what is in front. After a key that is not us.
+        INPUT nothing = { .type = INPUT_MOUSE };
+        (void)SendInput(1, &nothing, sizeof nothing);
         (void)SetWindowLongPtrW(g_me, GWL_EXSTYLE, ex & ~(LONG_PTR)WS_EX_NOACTIVATE);
         (void)SetForegroundWindow(g_me);
         (void)SetFocus(g_me);
@@ -77,10 +99,11 @@ uint32_t bar_dark(void) {
 
 // ---- Actions, each on a thread of its own: starting a program can take a moment. ----
 
-enum { DO_DARK = 100, DO_LOCK, DO_SLEEP, DO_RESTART, DO_OFF };
+enum { DO_DARK = 100, DO_LOCK, DO_SLEEP, DO_RESTART, DO_OFF, DO_FOLDER };
 static const wchar_t *const k_open[] = {
     L"ms-availablenetworks:", L"ms-settings:sound", L"ms-settings:bluetooth", L"ms-settings:display", L"ms-screenclip:",
     L"ms-settings:powersleep", L"ms-settings:", L"ms-settings:nightlight", L"taskmgr.exe", L"ms-settings:dateandtime",
+    L"https://github.com/qarlus/aorta",
 };
 
 static DWORD WINAPI act(void *arg) {
@@ -103,6 +126,9 @@ static DWORD WINAPI act(void *arg) {
     } else if (what == DO_RESTART || what == DO_OFF) {
         // Programs with unsaved work may still object.
         (void)ShellExecuteW(NULL, NULL, L"shutdown.exe", what == DO_OFF ? L"/s /t 0" : L"/r /t 0", NULL, SW_HIDE);
+    } else if (what == DO_FOLDER) {
+        wchar_t dir[MAX_PATH + 40];
+        if (bar_data_path(L"", dir, true)) (void)ShellExecuteW(NULL, L"open", dir, NULL, NULL, SW_SHOWNORMAL);
     }
     return 0;
 }
@@ -114,13 +140,13 @@ void bar_do(uint32_t what) {
 // ---- The to-do list: one line of text each, so it can be read without the bar. ----
 
 bool bar_data_path(const wchar_t *file, wchar_t out[MAX_PATH + 40], bool make) {
-    // VALANCE_DATA: another folder, for tests.
+    // AORTA_DATA: another folder, for tests.
     wchar_t dir[MAX_PATH];
-    DWORD n = GetEnvironmentVariableW(L"VALANCE_DATA", dir, MAX_PATH);
+    DWORD n = GetEnvironmentVariableW(L"AORTA_DATA", dir, MAX_PATH);
     if (n == 0 || n >= MAX_PATH) {
         n = GetEnvironmentVariableW(L"LOCALAPPDATA", dir, MAX_PATH - 12);
         if (n == 0 || n >= MAX_PATH - 12) return false;
-        wcscat_s(dir, MAX_PATH, L"\\Valance");
+        wcscat_s(dir, MAX_PATH, L"\\Aorta");
     }
     if (make) (void)CreateDirectoryW(dir, NULL);
     return swprintf_s(out, MAX_PATH + 40, L"%s\\%s", dir, file) > 0;
@@ -153,7 +179,6 @@ void bar_save(const uint8_t *text, size_t len) {
 
 // A program that fills the whole screen goes over the bar; anything else goes under it.
 void bar_make_way(void) {
-    static bool under;
     HWND h = GetForegroundWindow();
     RECT r;
     MONITORINFO m = { .cbSize = sizeof m };
@@ -170,9 +195,7 @@ void bar_make_way(void) {
         full = !shell && !framed && !(ex & (WS_EX_NOACTIVATE | WS_EX_TRANSPARENT))
             && r.left <= m.rcMonitor.left && r.top <= m.rcMonitor.top && r.right >= m.rcMonitor.right && r.bottom >= m.rcMonitor.bottom;
     }
-    if (full == under) return;
-    under = full;
+    if (full == g_under) return;
+    g_under = full;
     (void)SetWindowPos(g_me, full ? HWND_BOTTOM : HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
-
-uint32_t bar_bottom(void) { return wcsstr(GetCommandLineW(), L"--bottom") != NULL; }

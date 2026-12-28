@@ -11,7 +11,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-// Same layout as `valance.Status`.
+// Same layout as `aorta.Status`.
 typedef struct BarStatus {
     float    volume;                              // 0 to 1
     uint32_t has_sound, muted, fixed;                // fixed: only the device itself can change its volume
@@ -33,9 +33,9 @@ void bar_tray_start(void);
 void bar_front_start(void);
 uint32_t bar_tray_rev(void);
 
-// Same layout as `valance.TaskInfo`: an app with a button in the bar.
+// Same layout as `aorta.TaskInfo`: an app with a button in the bar.
 typedef struct BarTask { uint32_t id, side, windows, pinned, active, asks; char name[96]; } BarTask;
-// Same layout as `valance.Found`: a row of what Start shows.
+// Same layout as `aorta.Found`: a row of what Start shows.
 typedef struct BarFound { uint32_t app, side; char name[96]; } BarFound;
 void bar_apps_start(void);
 bool bar_data_path(const wchar_t *file, wchar_t out[MAX_PATH + 40], bool make);
@@ -44,8 +44,24 @@ void bar_open(const wchar_t *what, bool link);
 void bar_name_of(const wchar_t *id, char *out, int cap);
 uint8_t *bar_icon_of(const wchar_t *id, uint32_t *side);
 
-// Same layout as `valance.NoteInfo`: a notification. minutes: how long ago it came.
+// Same layout as `aorta.NoteInfo`: a notification. minutes: how long ago it came.
 typedef struct BarNote { uint32_t id, side, minutes; char app[64], title[128], body[256]; } BarNote;
 void bar_notes_start(void);
 void bar_desk_start(void);
 uint32_t bar_bottom(void);
+
+// The settings, see prefs_win.c. Same order as the P_ constants in settings.blood.
+enum { P_BOTTOM, P_REPLACE, P_ROOM, P_HIDE, P_WIN, P_KEYS, P_MIDDLE, P_MUSIC, P_TRAY, P_CONTROLS, P_BELL, P_ICONS, P_H12, P_SECONDS, P_DATE, P_SUNDAY, P_ACCENT, P_SHADE, P_FOCUS, P_N };
+uint32_t bar_pref(uint32_t i);
+void bar_desk_prefs(void);                        // Settings have changed: put the bar and the taskbar where they say.
+
+// What `bar_key` hands over. Same numbers as in main.blood.
+enum { KEY_START = 1, KEY_CONTROLS, KEY_NOTES, KEY_TRAY, KEY_APP = 10, KEY_NEW = 20 };
+void bar_keys(bool on);
+
+// The bar out of sight: `bar_slide` says how far, 0 to 1. A panel, or a program that fills the screen, decides too.
+float bar_slide(void);
+int bar_lift(void);                               // Pixels of Windows taskbar between the bar and the edge
+void bar_come(void);
+bool bar_panel_open(void);
+bool bar_under(void);

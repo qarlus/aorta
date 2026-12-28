@@ -1,7 +1,7 @@
 Package {
-    name: "valance"
-    version: "0.1.0"
-    entry: "valance.main"
+    name: "aorta"
+    version: "0.2.0"
+    entry: "aorta.main"
     deps: [
         Dep { name: "motion" },
         Dep { name: "ui", allow_ffi: true },
@@ -10,7 +10,7 @@ Package {
     ffi: Ffi {
         symbols: ["GetLocalTime", "GetSystemMetrics", "GetTickCount64", "MessageBeep", "bar_*"]
         windows: Link {
-            c_sources: ["win/status_win.c", "win/tray_win.c", "win/panel_win.c", "win/apps_win.c", "win/notes_win.c", "win/desk_win.c"]
+            c_sources: ["win/status_win.c", "win/tray_win.c", "win/panel_win.c", "win/apps_win.c", "win/notes_win.c", "win/desk_win.c", "win/prefs_win.c", "win/keys_win.c"]
             include_dirs: ["win"]
             c_flags: ["-std=c23", "-DUNICODE", "-D_UNICODE"]
             libs: ["user32", "kernel32", "gdi32", "ole32", "shell32", "runtimeobject", "delayimp", "advapi32", "version", "powrprof", "dwmapi", "propsys", "shlwapi"]

@@ -1,6 +1,6 @@
-# Valance
+# Aorta
 
-A bar for the top of your Windows 11 screen, written in [Blood](https://github.com/anomalyco/blood). A valance is the strip of fabric across the top of a window.
+A bar for the top or bottom of your Windows 11 screen, written in [Blood](https://github.com/anomalyco/blood). The aorta is the artery that arches over the heart and that all others branch from; its name is Greek for what hangs above.
 
 ![The bar, with its home panel open](docs/bar.png)
 
@@ -14,7 +14,7 @@ Each pill grows into a panel when you click it:
 - **Bell:** the notifications Windows keeps.
 - **Home:** the time, a focus timer, a to-do list, memory, free space and the calendar.
 
-It can also take the place of the Windows taskbar: right-click Start and choose **Replace the Windows taskbar**. The taskbar comes back when you quit the bar.
+While it runs, the Windows taskbar is out of the way. It comes back as soon as the bar ends, also after a crash: a second, tiny process sees to that.
 
 It is small and quick: a program of 1.7 MB that uses about 11 MB of memory of its own at rest, and draws on the processor instead of the graphics card.
 
@@ -32,18 +32,26 @@ You need Windows 11 (x64) and:
 
 ```powershell
 tools\build.ps1
-target\Valance.exe
+target\Aorta.exe
 ```
 
 The first build fetches Blood's source into `target`, because the bar needs changes to Blood's Windows UI and runtime that aren't in Blood itself. They are in [`patches`](patches).
 
 ## Use
 
-- Right-click Start for the menu: replace the taskbar, start with Windows, quit.
-- `Valance.exe --bottom` puts the bar at the bottom of the screen.
-- Settings and the to-do list are text files in `%LOCALAPPDATA%\Valance`. `VALANCE_DATA` names another folder.
+Right-click the bar for its **settings**: top or bottom, whether it hides by itself, what is in it, colours, the clock, keys. All of it applies at once.
 
-Valance sends nothing anywhere. Notifications are read from Windows to show them, and never stored.
+| | |
+|---|---|
+| <kbd>Win</kbd>, <kbd>Ctrl</kbd>+<kbd>Esc</kbd> | Start |
+| <kbd>Win</kbd>+<kbd>1</kbd> to <kbd>9</kbd> | that app in the bar; with <kbd>Shift</kbd> a new window |
+| <kbd>Win</kbd>+<kbd>A</kbd>, <kbd>N</kbd>, <kbd>B</kbd> | controls, notifications, icons of background programs |
+| drag an app | moves it along the row |
+| right-click an app | its windows, pin, close |
+
+The settings, pins and the to-do list are text files in `%LOCALAPPDATA%\Aorta`. `AORTA_DATA` names another folder.
+
+Aorta sends nothing anywhere. Notifications are read from Windows to show them, and never stored. To answer the Windows key it sees which keys are pressed; it keeps none of them, and both switches under *Keys and mouse* turn that off.
 
 ## How it is made
 
