@@ -3,6 +3,7 @@ namespace aorta
 
 const PAGE_W: f32 = HOME_W - 32.0 - 162.0 - 14.0
 const PAGES: [str; 12] = ["Bar", "Pills", "AI Usage", "T3 Code", "Look", "Clock", "Weather", "Keys and mouse", "Screenshots", "Notifications", "Discord", "About"]
+const PAGE_LOOK: u64 = 4
 const PAGE_SKY: u64 = 6
 const PAGE_SHOTS: u64 = 8
 const PAGE_NOTES: u64 = 9
@@ -28,39 +29,47 @@ fn set_pref(mut s: State, which: u32, to: u32) needs { Sys, Desk } {
 fn pref(s: State, i: u32) -> u32 { s.set[i.to_u64()] }
 fn has(s: State, i: u32) -> bool { s.set[i.to_u64()] != 0u32 }
 
+/// Of the wallpaper, for `P_ACCENT` and `P_SHADE`.
+const ACCENT_WALL: u32 = 6
+const SHADE_WALL: u32 = 4
 /// The colour of what is switched on.
-fn accent_of(i: u32) -> ui.Color {
-    if i == 1u32 { orange() } else if i == 2u32 { green() } else if i == 3u32 { ui.Color.srgb(168u8, 128u8, 255u8, 1.0) } else if i == 4u32 { ui.Color.srgb(255u8, 104u8, 148u8, 1.0) } else if i == 5u32 { red() } else { blue() }
+fn accent_of(s: State, i: u32) -> ui.Color {
+    let light = is_light(s)
+    if i == 1u32 { orange(s) } else if i == 2u32 { green(s) } else if i == 3u32 { if light { ui.Color.srgb(116u8, 70u8, 220u8, 1.0) } else { ui.Color.srgb(168u8, 128u8, 255u8, 1.0) } } else if i == 4u32 { if light { ui.Color.srgb(206u8, 42u8, 98u8, 1.0) } else { ui.Color.srgb(255u8, 104u8, 148u8, 1.0) } } else if i == 5u32 { red() } else if i == ACCENT_WALL && s.hue.seen != 0u32 {
+        if wall_accent(s.hue.wall, light) is .Some(c) { solid(c) } else { blue(s) }
+    } else { blue(s) }
 }
-fn accent(s: State) -> ui.Color { accent_of(pref(s, P_ACCENT)) }
+fn accent(s: State) -> ui.Color { accent_of(s, pref(s, P_ACCENT)) }
 /// What pills and panels are made of.
-fn shade_of(i: u32) -> ui.Color {
-    if i == 1u32 { ui.Color.srgb(0u8, 0u8, 0u8, 1.0) } else if i == 2u32 { ui.Color.srgb(18u8, 20u8, 30u8, 1.0) } else if i == 3u32 { ui.Color.srgb(12u8, 12u8, 14u8, 0.84) } else { ink() }
+fn shade_of(s: State, i: u32) -> ui.Color {
+    if i == SHADE_WALL && s.hue.seen != 0u32 { return solid(wall_base(s.hue.wall, is_light(s))) }
+    if is_light(s) { return if i == 1u32 { ui.Color.srgb(255u8, 255u8, 255u8, 1.0) } else if i == 2u32 { ui.Color.srgb(234u8, 239u8, 249u8, 1.0) } else if i == 3u32 { ui.Color.srgb(246u8, 246u8, 249u8, 0.84) } else { ui.Color.srgb(243u8, 243u8, 246u8, 1.0) } }
+    if i == 1u32 { ui.Color.srgb(0u8, 0u8, 0u8, 1.0) } else if i == 2u32 { ui.Color.srgb(18u8, 20u8, 30u8, 1.0) } else if i == 3u32 { ui.Color.srgb(12u8, 12u8, 14u8, 0.84) } else { coal() }
 }
-fn base(s: State) -> ui.Color { shade_of(pref(s, P_SHADE)) }
+fn base(s: State) -> ui.Color { shade_of(s, pref(s, P_SHADE)) }
 
 fn switch(mut v: ui.View<Msg>, s: State, key: str, on: bool) {
     let at = v.spring("switch.${key}", if on { 1.0 } else { 0.0 }, motion.REFLOW)
-    let look = v.style(ui.Style { radius: 12.0, bg: .Some(if on { accent(s) } else { white(0.18) }) })
+    let look = v.style(ui.Style { radius: 12.0, bg: .Some(if on { accent(s) } else { pen(s, 0.18) }) })
     v.row("switch", ui.Box { w: .Fixed(42.0), h: .Fixed(24.0), align: .Center, pad: ui.Insets { left: 3.0 + 18.0 * ui.clamp01(at), right: 0.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
-        v.rect("k", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(white(1.0)) }) })
+        v.rect("k", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(snow(1.0)) }) })
     }
 }
 
 /// What a setting is, and what it does.
-fn about(mut v: ui.View<Msg>, name: str, does: str, w: f32) {
+fn about(mut v: ui.View<Msg>, s: State, name: str, does: str, w: f32) {
     v.col("about", ui.Box { w: .Fixed(w), gap: 1.0 }) { mut v =>
-        line(mut v, "n", name, 13.5, ui.FACE_MEDIUM, white(0.95))
-        if does.len() > 0 { line(mut v, "d", does, 11.5, 0u8, white(0.5)) }
+        line(mut v, "n", name, 13.5, ui.FACE_MEDIUM, pen(s, 0.95))
+        if does.len() > 0 { line(mut v, "d", does, 11.5, 0u8, pen(s, 0.5)) }
     }
 }
 const SET_ROW: f32 = 50.0
 fn toggle(mut v: ui.View<Msg>, s: State, key: str, name: str, does: str, on: bool, move msg: Msg) {
-    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, hover_bg: .Some(white(0.025)), pressed_bg: .Some(white(0.05)) })
+    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, hover_bg: .Some(pen(s, 0.025)), pressed_bg: .Some(pen(s, 0.05)) })
     v.row(key, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: look }) { mut v =>
         v.on_click(msg.clone())
         v.describe_click_label("${name}: ${if on { "on" } else { "off" }}")
-        about(mut v, name, does, 370.0)
+        about(mut v, s, name, does, 370.0)
         v.space()
         switch(mut v, s, key, on)
     }
@@ -73,17 +82,17 @@ fn flip(mut v: ui.View<Msg>, s: State, key: str, name: str, does: str, which: u3
 fn choice(mut v: ui.View<Msg>, s: State, key: str, name: str, does: str, which: u32, words: [str], each: f32) {
     let n = words.len().to_f32()
     v.row(key, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-        about(mut v, name, does, PAGE_W - 40.0 - n * each)
+        about(mut v, s, name, does, PAGE_W - 40.0 - n * each)
         v.space()
-        let box = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(grey(46u8)) })
+        let box = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(tone(s, 46u8)) })
         v.row("all", ui.Box { w: .Fixed(n * each + 6.0), h: .Fixed(32.0), align: .Center, pad: ui.Insets.xy(3.0, 0.0), style: box }) { mut v =>
             for i in 0..words.len() {
                 let on = pref(s, which).to_u64() == i
-                let look = v.style(ui.Style { radius: 8.0, corners: .Squircle, bg: .Some(if on { white(0.94) } else { ui.Color.clear() }), hover_bg: .Some(if on { white(1.0) } else { white(0.1) }) })
+                let look = v.style(ui.Style { radius: 8.0, corners: .Squircle, bg: .Some(if on { pen(s, 0.94) } else { ui.Color.clear() }), hover_bg: .Some(if on { pen(s, 1.0) } else { pen(s, 0.1) }) })
                 v.row_ix(i, ui.Box { w: .Fixed(each), h: .Fixed(26.0), align: .Center, justify: .Center, style: look }) { mut v =>
                     v.on_click(.Set { which, to: i.to_u32() })
                     v.describe_click_label("${name}: ${words[i]}")
-                    line(mut v, "t", words[i], 12.5, ui.FACE_MEDIUM, if on { ink() } else { white(0.8) })
+                    line(mut v, "t", words[i], 12.5, ui.FACE_MEDIUM, if on { on_pen(s) } else { pen(s, 0.8) })
                 }
             }
         }
@@ -94,34 +103,35 @@ fn choice(mut v: ui.View<Msg>, s: State, key: str, name: str, does: str, which: 
 fn count(mut v: ui.View<Msg>, s: State, key: str, name: str, does: str, which: u32, least: u32, most: u32, by: u32, unit: str) {
     let now = pref(s, which)
     v.row(key, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-        about(mut v, name, does, 290.0)
+        about(mut v, s, name, does, 290.0)
         v.space()
-        glyph(mut v, "less", "minus", "${name}: less", 28.0, 11.0, if now > least { 0.9 } else { 0.3 }, .Set { which, to: if now >= least + by { now - by } else { least } })
-        v.row("n", ui.Box { w: .Fixed(54.0), justify: .Center }) { mut v => line(mut v, "t", "${now}${unit}", 13.5, ui.FACE_SEMIBOLD, white(0.95)) }
-        glyph(mut v, "more", "plus", "${name}: more", 28.0, 11.0, if now < most { 0.9 } else { 0.3 }, .Set { which, to: std.num.min<u32>(now + by, most) })
+        glyph(mut v, s, "less", "minus", "${name}: less", 28.0, 11.0, if now > least { 0.9 } else { 0.3 }, .Set { which, to: if now >= least + by { now - by } else { least } })
+        v.row("n", ui.Box { w: .Fixed(54.0), justify: .Center }) { mut v => line(mut v, "t", "${now}${unit}", 13.5, ui.FACE_SEMIBOLD, pen(s, 0.95)) }
+        glyph(mut v, s, "more", "plus", "${name}: more", 28.0, 11.0, if now < most { 0.9 } else { 0.3 }, .Set { which, to: std.num.min<u32>(now + by, most) })
     }
 }
 
 /// Colours to pick from.
 fn colours(mut v: ui.View<Msg>, s: State, key: str, name: str, does: str, which: u32, n: u64) {
     v.row(key, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-        about(mut v, name, does, PAGE_W - 40.0 - n.to_f32() * 34.0)
+        about(mut v, s, name, does, PAGE_W - 40.0 - n.to_f32() * 34.0)
         v.space()
         for i in 0..n {
             let on = pref(s, which).to_u64() == i
-            let c = if which == P_ACCENT { accent_of(i.to_u32()) } else { shade_of(i.to_u32()) }
-            let look = v.style(ui.Style { corners: .Circle, bg: .Some(c), border_w: if on { 2.5 } else { 1.0 }, border: .Some(white(if on { 1.0 } else { 0.25 })), hover_opacity: .Some(0.8) })
-            v.row_ix(i, ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), style: look }) { mut v =>
+            let c = if which == P_ACCENT { accent_of(s, i.to_u32()) } else { shade_of(s, i.to_u32()) }
+            let look = v.style(ui.Style { corners: .Circle, bg: .Some(c), border_w: if on { 2.5 } else { 1.0 }, border: .Some(pen(s, if on { 1.0 } else { 0.25 })), hover_opacity: .Some(0.8) })
+            v.row_ix(i, ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center, style: look }) { mut v =>
                 v.on_click(.Set { which, to: i.to_u32() })
-                v.describe_click_label("${name} ${i + 1}")
+                v.describe_click_label(if i + 1 == n { "${name} from the wallpaper" } else { "${name} ${i + 1}" })
+                if i + 1 == n { sign(mut v, "w", "photo", 11.0, over_fill(c, 0.9)) }
             }
         }
     }
 }
 
 /// A small button that is only its sign.
-fn button(mut v: ui.View<Msg>, key: str, label: str, body: |mut ui.View<Msg>| -> (), move msg: Msg) {
-    let look = v.style(ui.Style { opacity: 0.75, corners: .Circle, hover_bg: .Some(grey(58u8)), pressed_bg: .Some(grey(70u8)) })
+fn button(mut v: ui.View<Msg>, s: State, key: str, label: str, body: |mut ui.View<Msg>| -> (), move msg: Msg) {
+    let look = v.style(ui.Style { opacity: 0.75, corners: .Circle, hover_bg: .Some(tone(s, 58u8)), pressed_bg: .Some(tone(s, 70u8)) })
     v.row(key, ui.Box { w: .Fixed(30.0), h: .Fixed(30.0), align: .Center, justify: .Center, style: look }) { mut v =>
         v.on_click(msg.clone())
         v.describe_click_label(label)
@@ -139,9 +149,9 @@ fn pill_row(mut v: ui.View<Msg>, s: State, i: u64) {
     let up = if i > 0 { s.order[i - 1] } else { k }
     let down = if i + 1 < s.order.len() { s.order[i + 1] } else { k }
     v.row_at("pill", k, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(27.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-        glyph(mut v, "up", "chevron.up", "${PILL_NAMES[k]}: to the left", 26.0, 10.0, if up != k { 0.8 } else { 0.2 }, .PillMove { pill: k, past: up })
-        glyph(mut v, "down", "chevron.down", "${PILL_NAMES[k]}: to the right", 26.0, 10.0, if down != k { 0.8 } else { 0.2 }, .PillMove { pill: k, past: down })
-        v.row("n", ui.Box { w: .Fixed(290.0), pad: ui.Insets.xy(8.0, 0.0) }) { mut v => line(mut v, "t", PILL_NAMES[k], 13.5, ui.FACE_MEDIUM, white(0.95)) }
+        glyph(mut v, s, "up", "chevron.up", "${PILL_NAMES[k]}: to the left", 26.0, 10.0, if up != k { 0.8 } else { 0.2 }, .PillMove { pill: k, past: up })
+        glyph(mut v, s, "down", "chevron.down", "${PILL_NAMES[k]}: to the right", 26.0, 10.0, if down != k { 0.8 } else { 0.2 }, .PillMove { pill: k, past: down })
+        v.row("n", ui.Box { w: .Fixed(290.0), pad: ui.Insets.xy(8.0, 0.0) }) { mut v => line(mut v, "t", PILL_NAMES[k], 13.5, ui.FACE_MEDIUM, pen(s, 0.95)) }
         v.space()
         if which.to_u64() < PREFS {
             let on = has(s, which)
@@ -169,12 +179,13 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
     } else if s.page == 1 {
         flip(mut v, s, "center", "Keep Home in the exact middle", if has(s, P_CENTER) && home_at_end(s) { "While it has pills on both sides" } else { "Otherwise the bar as a whole is centred" }, P_CENTER)
         for i in 0..s.order.len() { pill_row(mut v, s, i) }
-    } else if s.page == PAGE_AI { ai_page(mut v, s) } else if s.page == PAGE_T3 { t3_page(mut v, s) } else if s.page == 4 {
-        colours(mut v, s, "shade", "Background", "Charcoal, black, midnight or see-through", P_SHADE, 4)
-        colours(mut v, s, "accent", "Colour", "For switches and what is on", P_ACCENT, 6)
+    } else if s.page == PAGE_AI { ai_page(mut v, s) } else if s.page == PAGE_T3 { t3_page(mut v, s) } else if s.page == PAGE_LOOK {
+        choice(mut v, s, "theme", "Theme", if pref(s, P_THEME) == 2u32 { "As light or dark as Windows' own taskbar" } else { "Of the bar and the task manager" }, P_THEME, ["Dark", "Light", "Windows'"], 74.0)
+        colours(mut v, s, "shade", "Background", if pref(s, P_SHADE) == SHADE_WALL { "A breath of your wallpaper's colour" } else { "The last one takes after your wallpaper" }, P_SHADE, 5)
+        colours(mut v, s, "accent", "Colour", if pref(s, P_ACCENT) == ACCENT_WALL { "The strongest in your wallpaper" } else { "The last one comes from your wallpaper" }, P_ACCENT, 7)
         flip(mut v, s, "signs", "Sound and network", "Small signs beside the clock", P_CONTROLS)
         flip(mut v, s, "far", "Tailscale and servers", "One more sign there", P_FAR)
-        if has(s, P_TRAY) { count(mut v, s, "icons", "Icons in the bar", "Of background programs. The rest are behind the arrow", P_ICONS, 0u32, 8u32, 1u32, "") }
+        if has(s, P_TRAY) { count(mut v, s, "icons", "Icons in the bar", "The other background programs are behind the arrow", P_ICONS, 0u32, 8u32, 1u32, "") }
     } else if s.page == 5 {
         choice(mut v, s, "h12", "Clock", "", P_H12, ["24 hours", "12 hours"], 84.0)
         flip(mut v, s, "seconds", "Seconds", "", P_SECONDS)
@@ -193,9 +204,9 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
     } else if s.page == PAGE_SHOTS { shots_page(mut v, s) } else if s.page == PAGE_NOTES {
         if s.quiet == 2u32 {
             v.row("off", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-                about(mut v, "Windows' notifications are off", "So no app can send any. Discord's messages come this way too", 370.0)
+                about(mut v, s, "Windows' notifications are off", "So no app can send any. Discord's messages come this way too", 370.0)
                 v.space()
-                words_button(mut v, "on", "Windows settings", true, .Act { what: 13u32 })
+                words_button(mut v, s, "on", "Windows settings", true, .Act { what: 13u32 })
             }
         }
         flip(mut v, s, "bell", "Notifications in Home", "A tab of its own, and a bell in the pill while some wait", P_BELL)
@@ -203,24 +214,24 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
         if has(s, P_NEWS) { flip(mut v, s, "always", "During do not disturb too", "Then Windows' own pop-ups stay away, and Home still tells", P_ALWAYS) }
     } else if s.page == PAGE_TALK { talk_page(mut v, s) } else {
         v.row("name", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), gap: 4.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-            about(mut v, "Aorta ${VERSION}", update_words(s), 270.0)
+            about(mut v, s, "Aorta ${VERSION}", update_words(s), 270.0)
             v.space()
             update_button(mut v, s)
-            button(mut v, "code", "The code on GitHub", { mut v => if !s.mark.is_none() { v.image("i", ui.Size { w: 16.0, h: 16.0 }, s.mark) } }, .Act { what: 10u32 })
-            button(mut v, "files", "The folder with the settings", { mut v => sign(mut v, "i", "folder", 15.0, white(1.0)) }, .Act { what: 105u32 })
-            button(mut v, "win", "The settings of Windows", { mut v => squares(mut v, 7.0) }, .Act { what: 6u32 })
-            button(mut v, "quit", "Quit Aorta", { mut v => sign(mut v, "i", "xmark", 13.0, white(1.0)) }, .Quit)
+            button(mut v, s, "code", "The code on GitHub", { mut v => if !s.mark.is_none() { v.image("i", ui.Size { w: 16.0, h: 16.0 }, s.mark) } }, .Act { what: 10u32 })
+            button(mut v, s, "files", "The folder with the settings", { mut v => sign(mut v, "i", "folder", 15.0, pen(s, 1.0)) }, .Act { what: 105u32 })
+            button(mut v, s, "win", "The settings of Windows", { mut v => squares(mut v, s, 7.0) }, .Act { what: 6u32 })
+            button(mut v, s, "quit", "Quit Aorta", { mut v => sign(mut v, "i", "xmark", 13.0, pen(s, 1.0)) }, .Quit)
         }
         toggle(mut v, s, "starts", "Start with Windows", "From where the program is now", s.starts, .Starts)
         flip(mut v, s, "updates", "Look for updates", "Once a day, on GitHub. Nothing is installed until you say so", P_UPDATES)
         if s.ended is .Some(e) {
             v.row("ended", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), gap: 4.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-                about(mut v, "Aorta ended unexpectedly", "${ended_when(e, s.now.year.to_i64(), s.now.month.to_i64(), s.now.day.to_i64())}. Report fills in a GitHub issue", 290.0)
+                about(mut v, s, "Aorta ended unexpectedly", "${ended_when(e, s.now.year.to_i64(), s.now.month.to_i64(), s.now.day.to_i64())}. Report fills in a GitHub issue", 290.0)
                 v.space()
-                words_button(mut v, "report", "Report", true, .Ended { what: 2u32 })
-                button(mut v, "log", "Open the log", { mut v => sign(mut v, "i", "doc.text", 15.0, white(1.0)) }, .Ended { what: 0u32 })
-                button(mut v, "copy", "Copy what it says", { mut v => sign(mut v, "i", "doc.on.doc", 15.0, white(1.0)) }, .Ended { what: 1u32 })
-                button(mut v, "away", "Don't show this again", { mut v => sign(mut v, "i", "xmark", 13.0, white(1.0)) }, .Ended { what: 3u32 })
+                words_button(mut v, s, "report", "Report", true, .Ended { what: 2u32 })
+                button(mut v, s, "log", "Open the log", { mut v => sign(mut v, "i", "doc.text", 15.0, pen(s, 1.0)) }, .Ended { what: 0u32 })
+                button(mut v, s, "copy", "Copy what it says", { mut v => sign(mut v, "i", "doc.on.doc", 15.0, pen(s, 1.0)) }, .Ended { what: 1u32 })
+                button(mut v, s, "away", "Don't show this again", { mut v => sign(mut v, "i", "xmark", 13.0, pen(s, 1.0)) }, .Ended { what: 3u32 })
             }
         }
     }
@@ -300,7 +311,7 @@ fn update_words(s: State) -> str {
 fn update_button(mut v: ui.View<Msg>, s: State) {
     let u = s.update.state
     if u == U_LOOKING || u == U_FETCHING || u == U_STARTING { return }
-    if has_update(s) { words_button(mut v, "update", if u == U_THERE { "Update" } else { "Try again" }, true, .Update { go: true }) } else { words_button(mut v, "update", "Check now", false, .Update { go: false }) }
+    if has_update(s) { words_button(mut v, s, "update", if u == U_THERE { "Update" } else { "Try again" }, true, .Update { go: true }) } else { words_button(mut v, s, "update", "Check now", false, .Update { go: false }) }
 }
 
 fn settings_body(mut v: ui.View<Msg>, s: State, w: f32, h: f32, a: f32) {
@@ -308,16 +319,16 @@ fn settings_body(mut v: ui.View<Msg>, s: State, w: f32, h: f32, a: f32) {
         v.col("pages", ui.Box { w: .Fixed(162.0), gap: 3.0 }) { mut v =>
             for i in 0..PAGES.len() {
                 let on = s.page == i
-                let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(if on { grey(44u8) } else { ui.Color.clear() }), hover_bg: .Some(grey(if on { 44u8 } else { 30u8 })) })
+                let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(if on { tone(s, 44u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, if on { 44u8 } else { 30u8 })) })
                 v.row_ix(i, ui.Box { w: .Fixed(162.0), h: .Fixed(35.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(11.0, 0.0), style: look }) { mut v =>
                     v.on_click(.Page { page: i })
                     v.describe_click_label(PAGES[i])
-                    sign(mut v, "i", PAGE_ICONS[i], 14.0, if i == PAGE_ABOUT && (has_update(s) || s.ended.is_some()) { orange() } else if on { accent(s) } else { white(0.6) })
-                    line(mut v, "t", PAGES[i], 13.0, ui.FACE_MEDIUM, white(if on { 1.0 } else { 0.75 }))
+                    sign(mut v, "i", PAGE_ICONS[i], 14.0, if i == PAGE_ABOUT && (has_update(s) || s.ended.is_some()) { orange(s) } else if on { accent(s) } else { pen(s, 0.6) })
+                    line(mut v, "t", PAGES[i], 13.0, ui.FACE_MEDIUM, pen(s, if on { 1.0 } else { 0.75 }))
                 }
             }
         }
-        let look = v.style(ui.Style { radius: 18.0, corners: .Squircle, bg: .Some(card_color()) })
+        let look = v.style(ui.Style { radius: 18.0, corners: .Squircle, bg: .Some(card_color(s)) })
         v.col("page", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(h), gap: 6.0, pad: ui.Insets.xy(0.0, 14.0), style: look }) { mut v =>
             // Each page is itself: switches of one don't glide into those of another.
             v.col_ix(s.page, ui.Box { w: .Fixed(PAGE_W), gap: 6.0 }) { mut v => settings_page(mut v, s) }

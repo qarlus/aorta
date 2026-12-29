@@ -1,22 +1,26 @@
 /// How the task manager looks: the pages at the left, one table for most of them, graphs for the performance.
 namespace aorta
 
-fn paper() -> ui.Color { ui.Color.srgb(22u8, 22u8, 25u8, 1.0) }
+fn paper(s: State) -> ui.Color { greyish(s, if is_light(s) { 250u8 } else { 22u8 }) }
 /// `c` over the paper, `a` of it. Mixed here, as the eye sees it: the graphics card mixes light, which makes a little of a colour far too bright.
-fn on_paper(c: ui.Color, a: f32) -> ui.Color {
-    let p = paper()
+fn on_paper(s: State, c: ui.Color, a: f32) -> ui.Color {
+    let p = paper(s)
     ui.Color { r: mixed(p.r, c.r, a), g: mixed(p.g, c.g, a), b: mixed(p.b, c.b, a), a: 1.0 }
 }
 fn mixed(under: f32, over: f32, a: f32) -> f32 { let r = std.f32.sqrt(under) * (1.0 - a) + std.f32.sqrt(over) * a; r * r }
 
 /// A button with a word on it.
-fn man_button(mut v: ui.View<Msg>, key: str, icon: str, text: str, fill: ui.Color, on: bool, move msg: ManMsg) {
-    let look = v.style(ui.Style { opacity: if on { 1.0 } else { 0.4 }, radius: 10.0, corners: .Squircle, bg: .Some(fill), hover_opacity: .Some(if on { 0.88 } else { 0.4 }), pressed_opacity: .Some(if on { 0.7 } else { 0.4 }) })
+fn man_button(mut v: ui.View<Msg>, s: State, key: str, icon: str, text: str, fill: ui.Color, on: bool, move msg: ManMsg) {
+    // White words on a faded colour can't be read on white, so there it turns grey instead.
+    let grey = !on && is_light(s)
+    let off: f32 = if grey { 1.0 } else { 0.4 }
+    let ink = if grey { pen(s, 0.42) } else { over_fill(fill, 0.95) }
+    let look = v.style(ui.Style { opacity: if on { 1.0 } else { off }, radius: 10.0, corners: .Squircle, bg: .Some(if grey { pen(s, 0.06) } else { fill }), hover_opacity: .Some(if on { 0.88 } else { off }), pressed_opacity: .Some(if on { 0.7 } else { off }) })
     v.row(key, ui.Box { w: .Hug, h: .Fixed(34.0), gap: 7.0, align: .Center, pad: ui.Insets.xy(13.0, 0.0), style: look }) { mut v =>
         v.on_click(mm(if on { msg.clone() } else { .None }))
         v.describe_click_label(text)
-        if icon.len() > 0 { sign(mut v, "i", icon, 13.0, white(0.9)) }
-        line(mut v, "t", text, 12.5, ui.FACE_MEDIUM, white(0.95))
+        if icon.len() > 0 { sign(mut v, "i", icon, 13.0, ink) }
+        line(mut v, "t", text, 12.5, ui.FACE_MEDIUM, ink)
     }
 }
 
@@ -43,7 +47,7 @@ fn man_draw(_w: Win, m: Man, mut v: ui.View<Msg>) {
     }
     let w = m.place[2]
     let h = m.place[3]
-    v.stack("root", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { bg: .Some(paper()), color: .Some(white(1.0)) }) }) { mut v =>
+    v.stack("root", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { bg: .Some(paper(m.s)), color: .Some(pen(m.s, 1.0)) }) }) { mut v =>
         v.row("all", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
             man_side(mut v, m, h)
             v.col("page", ui.Box { w: .Fixed(w - SIDE_W), h: .Fixed(h), pad: ui.Insets { left: EDGE, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
@@ -58,17 +62,17 @@ fn man_draw(_w: Win, m: Man, mut v: ui.View<Msg>) {
 }
 
 fn man_side(mut v: ui.View<Msg>, m: Man, h: f32) {
-    v.col("side", ui.Box { w: .Fixed(SIDE_W), h: .Fixed(h), gap: 2.0, pad: ui.Insets { left: 10.0, right: 10.0, top: 12.0, bottom: 12.0 }, style: v.style(ui.Style { bg: .Some(ink()) }) }) { mut v =>
+    v.col("side", ui.Box { w: .Fixed(SIDE_W), h: .Fixed(h), gap: 2.0, pad: ui.Insets { left: 10.0, right: 10.0, top: 12.0, bottom: 12.0 }, style: v.style(ui.Style { bg: .Some(greyish(m.s, if is_light(m.s) { 240u8 } else { 12u8 })) }) }) { mut v =>
         for i in pages_of(m) {
             if i == T_SET { v.space() }
             let on = m.page == i
-            let look = v.style(ui.Style { radius: 10.0, corners: .Squircle, bg: .Some(if on { grey(46u8) } else { ui.Color.clear() }), hover_bg: .Some(grey(if on { 46u8 } else { 32u8 })) })
+            let look = v.style(ui.Style { radius: 10.0, corners: .Squircle, bg: .Some(if on { tone(m.s, 46u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(m.s, if on { 46u8 } else { 32u8 })) })
             v.row_ix(i.to_u64(), ui.Box { w: .Fixed(SIDE_W - 20.0), h: .Fixed(38.0), gap: 11.0, align: .Center, pad: ui.Insets.xy(11.0, 0.0), style: look }) { mut v =>
                 v.on_click(mm(.Page { to: i }))
                 v.describe_click_label(T_NAMES[i.to_u64()])
-                let ink = if on { accent(m.s) } else { white(0.7) }
+                let ink = if on { accent(m.s) } else { pen(m.s, 0.7) }
                 if i == T_FAR { v.row("i", ui.Box { w: .Fixed(19.0), align: .Center, justify: .Center }) { mut v => rack(mut v, 15.0, ink) } } else { sign(mut v, "i", T_ICONS[i.to_u64()], 15.0, ink) }
-                line(mut v, "t", T_NAMES[i.to_u64()], 13.0, ui.FACE_MEDIUM, white(if on { 1.0 } else { 0.75 }))
+                line(mut v, "t", T_NAMES[i.to_u64()], 13.0, ui.FACE_MEDIUM, pen(m.s, if on { 1.0 } else { 0.75 }))
             }
         }
     }
@@ -77,29 +81,29 @@ fn man_side(mut v: ui.View<Msg>, m: Man, h: f32) {
 /// The name of the page, the search, and what can be done with the chosen row.
 fn man_top(mut v: ui.View<Msg>, m: Man) {
     v.row("top", ui.Box { w: .Fixed(m.place[2] - SIDE_W - EDGE * 2.0), h: .Fixed(TOP_H), gap: 8.0, align: .Center }) { mut v =>
-        line(mut v, "name", T_NAMES[m.page.to_u64()], 20.0, ui.FACE_SEMIBOLD, white(1.0))
+        line(mut v, "name", T_NAMES[m.page.to_u64()], 20.0, ui.FACE_SEMIBOLD, pen(m.s, 1.0))
         v.space()
         if m.page != T_PERF && m.page != T_SET && m.page != T_FAR && m.page != T_LOCKS {
-            let look = v.style(ui.Style { radius: 10.0, corners: .Squircle, bg: .Some(grey(36u8)), hover_bg: .Some(grey(36u8)), pressed_bg: .Some(grey(36u8)), color: .Some(white(if m.typed.len() > 0 { 0.97 } else { 0.5 })), font: ui.Font.sized(13.0, 0u8), pad: ui.Insets.xy(12.0, 7.0) })
+            let look = v.style(ui.Style { radius: 10.0, corners: .Squircle, bg: .Some(tone(m.s, 36u8)), hover_bg: .Some(tone(m.s, 36u8)), pressed_bg: .Some(tone(m.s, 36u8)), color: .Some(pen(m.s, if m.typed.len() > 0 { 0.97 } else { 0.5 })), font: ui.Font.sized(13.0, 0u8), pad: ui.Insets.xy(12.0, 7.0) })
             v.field("find", if m.page == T_START || m.page == T_SERVICES { "Search by name" } else if m.page == T_PORTS { "Search by port or name" } else { "Search by name or PID" }, m.typed, ui.FieldSpec { w: .Fixed(230.0), h: .Fixed(34.0), style: look }) { move text => mm(.Find { text: move text }) }
             v.on_key(.Down, ui.Mods {}, mm(.Move { by: 1 }))
             v.on_key(.Up, ui.Mods {}, mm(.Move { by: -1 }))
         }
-        if m.page != T_FAR && m.page != T_LOCKS { man_button(mut v, "run", "plus", "Run new task", grey(46u8), true, .Run) }
+        if m.page != T_FAR && m.page != T_LOCKS { man_button(mut v, m.s, "run", "plus", "Run new task", tone(m.s, 46u8), true, .Run) }
         let at = chosen_line(m)
         let kind = if at is .Some(l) { l.kind } else { 0u32 }
         if ends(m) {
-            if at is .Some(l) { if line_flags(m, l) & M_SUSPENDED != 0u32 && may_pause(m, l) { man_button(mut v, "wake", "play.fill", "Resume", accent(m.s), true, .Do { what: D_RESUME }) } }
-            if kind == 5u32 { man_button(mut v, "out", "", "Sign out", red(), true, .Do { what: D_SIGN_OUT }) }
-            else { man_button(mut v, "end", "", if m.page == T_ALL { "End process" } else { "End task" }, red(), kind == 1u32 || kind == 2u32 || kind == 6u32 || kind == 8u32 || kind == 9u32, .Do { what: D_END }) }
+            if at is .Some(l) { if line_flags(m, l) & M_SUSPENDED != 0u32 && may_pause(m, l) { man_button(mut v, m.s, "wake", "play.fill", "Resume", accent(m.s), true, .Do { what: D_RESUME }) } }
+            if kind == 5u32 { man_button(mut v, m.s, "out", "", "Sign out", red(), true, .Do { what: D_SIGN_OUT }) }
+            else { man_button(mut v, m.s, "end", "", if m.page == T_ALL { "End process" } else { "End task" }, red(), kind == 1u32 || kind == 2u32 || kind == 6u32 || kind == 8u32 || kind == 9u32, .Do { what: D_END }) }
         } else if m.page == T_SERVICES {
             let state = if at is .Some(l) { if l.kind == 3u32 { m.services[l.at].state } else { 0u32 } } else { 0u32 }
-            man_button(mut v, "go", "", "Start", grey(46u8), state == 1u32, .Do { what: D_SVC_START })
-            man_button(mut v, "stop", "", "Stop", grey(46u8), state == 4u32, .Do { what: D_SVC_STOP })
-            man_button(mut v, "again", "", "Restart", grey(46u8), state == 4u32, .Do { what: D_SVC_AGAIN })
+            man_button(mut v, m.s, "go", "", "Start", tone(m.s, 46u8), state == 1u32, .Do { what: D_SVC_START })
+            man_button(mut v, m.s, "stop", "", "Stop", tone(m.s, 46u8), state == 4u32, .Do { what: D_SVC_STOP })
+            man_button(mut v, m.s, "again", "", "Restart", tone(m.s, 46u8), state == 4u32, .Do { what: D_SVC_AGAIN })
         } else if m.page == T_START {
             let on = if at is .Some(l) { if l.kind == 4u32 { m.starts[l.at].on != 0u32 } else { false } } else { false }
-            man_button(mut v, "set", "", if on { "Disable" } else { "Enable" }, grey(46u8), kind == 4u32, .Do { what: if on { D_OFF } else { D_ON } })
+            man_button(mut v, m.s, "set", "", if on { "Disable" } else { "Enable" }, tone(m.s, 46u8), kind == 4u32, .Do { what: if on { D_OFF } else { D_ON } })
         }
     }
 }
@@ -124,26 +128,26 @@ fn man_total(m: Man, c: u32) -> str {
 fn slow_row(mut v: ui.View<Msg>, m: Man, w: f32) {
     let ill = m.slow.kind != 0u32
     v.col("slowly", ui.Box { w: .Fixed(w), h: .Fixed(40.0) }) { mut v =>
-        let look = v.style(ui.Style { radius: 10.0, corners: .Squircle, bg: .Some(if ill { on_paper(orange(), 0.16) } else { grey(31u8) }), hover_bg: .Some(if ill { on_paper(orange(), 0.22) } else { grey(40u8) }) })
+        let look = v.style(ui.Style { radius: 10.0, corners: .Squircle, bg: .Some(if ill { on_paper(m.s, orange(m.s), 0.16) } else { tone(m.s, 31u8) }), hover_bg: .Some(if ill { on_paper(m.s, orange(m.s), 0.22) } else { tone(m.s, 40u8) }) })
         v.row("in", ui.Box { w: .Fixed(w), h: .Fixed(34.0), gap: 9.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: look }) { mut v =>
             v.on_click(mm(.Slow))
             v.describe_click_label(m.slow.text)
-            sign(mut v, "i", if ill { "exclamationmark.triangle" } else { "checkmark.circle" }, 13.0, if ill { orange() } else { green() })
-            line(mut v, "t", if m.slow.text.len() > 0 { m.slow.text } else { "Looking..." }, 13.0, ui.FACE_MEDIUM, white(if ill { 0.97 } else { 0.8 }))
+            sign(mut v, "i", if ill { "exclamationmark.triangle" } else { "checkmark.circle" }, 13.0, if ill { orange(m.s) } else { green(m.s) })
+            line(mut v, "t", if m.slow.text.len() > 0 { m.slow.text } else { "Looking..." }, 13.0, ui.FACE_MEDIUM, pen(m.s, if ill { 0.97 } else { 0.8 }))
             v.space()
-            if m.slow.key != 0 { sign(mut v, "go", "chevron.right", 10.0, white(0.5)) }
+            if m.slow.key != 0 { sign(mut v, "go", "chevron.right", 10.0, pen(m.s, 0.5)) }
         }
     }
 }
 /// The file or folder that is looked for.
 fn where_row(mut v: ui.View<Msg>, m: Man, w: f32) {
     v.row("where", ui.Box { w: .Fixed(w), h: .Fixed(46.0), gap: 8.0, align: .Start }) { mut v =>
-        let look = v.style(ui.Style { radius: 10.0, corners: .Squircle, bg: .Some(grey(36u8)), hover_bg: .Some(grey(36u8)), pressed_bg: .Some(grey(36u8)), color: .Some(white(if m.where.len() > 0 { 0.97 } else { 0.5 })), font: ui.Font.sized(13.0, 0u8), pad: ui.Insets.xy(12.0, 7.0) })
+        let look = v.style(ui.Style { radius: 10.0, corners: .Squircle, bg: .Some(tone(m.s, 36u8)), hover_bg: .Some(tone(m.s, 36u8)), pressed_bg: .Some(tone(m.s, 36u8)), color: .Some(pen(m.s, if m.where.len() > 0 { 0.97 } else { 0.5 })), font: ui.Font.sized(13.0, 0u8), pad: ui.Insets.xy(12.0, 7.0) })
         v.field("path", "Drop a file or folder here, or type where it is", m.where, ui.FieldSpec { w: .Fixed(w - 374.0), h: .Fixed(34.0), style: look }) { move text => mm(.Where { text: move text }) }
         v.on_key(.Enter, ui.Mods {}, mm(.Seek))
-        man_button(mut v, "look", "", "Look", accent(m.s), m.where.trim().len() > 0, .Seek)
-        man_button(mut v, "file", "doc", "Choose a file", grey(46u8), true, .Browse { folder: 0u32 })
-        man_button(mut v, "folder", "folder", "Choose a folder", grey(46u8), true, .Browse { folder: 1u32 })
+        man_button(mut v, m.s, "look", "", "Look", accent(m.s), m.where.trim().len() > 0, .Seek)
+        man_button(mut v, m.s, "file", "doc", "Choose a file", tone(m.s, 46u8), true, .Browse { folder: 0u32 })
+        man_button(mut v, m.s, "folder", "folder", "Choose a folder", tone(m.s, 46u8), true, .Browse { folder: 1u32 })
     }
 }
 /// What stands in an empty table.
@@ -166,21 +170,21 @@ fn man_table(mut v: ui.View<Msg>, m: Man) {
             let cw = if c == C_NAME { name_w } else { col_wide(m.page, c) }
             let right = at_right(c)
             let on = m.sort[page] == c
-            let look = v.style(ui.Style { radius: 7.0, hover_bg: .Some(grey(36u8)), pressed_bg: .Some(grey(46u8)) })
+            let look = v.style(ui.Style { radius: 7.0, hover_bg: .Some(tone(m.s, 36u8)), pressed_bg: .Some(tone(m.s, 46u8)) })
             v.col_ix(c.to_u64(), ui.Box { w: .Fixed(cw), h: .Fixed(high - 4.0), justify: .End, align: if right { .End } else { .Start }, gap: 1.0, pad: ui.Insets { left: if c == C_NAME { 12.0 } else { 8.0 }, right: 8.0, top: 0.0, bottom: 6.0 }, style: look }) { mut v =>
                 v.on_click(mm(.Sort { col: c }))
                 v.describe_click_label("Sort by ${col_name(m.page, c)}")
                 let total = if high > 40.0 { man_total(m, c) } else { "" }
-                if total.len() > 0 { line(mut v, "t", total, 14.0, ui.FACE_SEMIBOLD, white(0.95)) }
+                if total.len() > 0 { line(mut v, "t", total, 14.0, ui.FACE_SEMIBOLD, pen(m.s, 0.95)) }
                 v.row("n", ui.Box { w: .Hug, h: .Fixed(16.0), gap: 3.0, align: .Center }) { mut v =>
-                    line(mut v, "l", col_name(m.page, c), 11.5, ui.FACE_MEDIUM, white(if on { 0.9 } else { 0.55 }))
-                    if on { sign(mut v, "s", if m.down[page] { "chevron.down" } else { "chevron.up" }, 8.0, white(0.8)) }
+                    line(mut v, "l", col_name(m.page, c), 11.5, ui.FACE_MEDIUM, pen(m.s, if on { 0.9 } else { 0.55 }))
+                    if on { sign(mut v, "s", if m.down[page] { "chevron.down" } else { "chevron.up" }, 8.0, pen(m.s, 0.8)) }
                 }
             }
         }
     }
     v.on_input { move e => match e.kind { .Down { button, .. } => if button is .Right { .Send(mm(.Heads { x: SIDE_W + EDGE + e.x, y: top_h(m) + e.y })) } else { .Pass }, _ => .Pass } }
-    v.rect("rule", ui.Box { w: .Fixed(w), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(grey(46u8)) }) })
+    v.rect("rule", ui.Box { w: .Fixed(w), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(tone(m.s, 46u8)) }) })
     let n = fit(m)
     let tall = n.to_f32() * LINE_H
     v.row("body", ui.Box { w: .Fixed(w + 20.0), h: .Fixed(tall + 4.0), pad: ui.Insets { left: 0.0, right: 0.0, top: 3.0, bottom: 0.0 } }) { mut v =>
@@ -192,8 +196,8 @@ fn man_table(mut v: ui.View<Msg>, m: Man) {
             if m.lines.len() == 0 {
                 let (what, more) = empty_words(m)
                 v.col("none", ui.Box { w: .Fixed(w), h: .Fixed(100.0), gap: 4.0, align: .Center, justify: .Center }) { mut v =>
-                    line(mut v, "t", what, 14.0, ui.FACE_MEDIUM, white(0.7))
-                    if more.len() > 0 { line(mut v, "m", more, 12.5, 0u8, white(0.5)) }
+                    line(mut v, "t", what, 14.0, ui.FACE_MEDIUM, pen(m.s, 0.7))
+                    if more.len() > 0 { line(mut v, "m", more, 12.5, 0u8, pen(m.s, 0.5)) }
                 }
             }
         }
@@ -206,7 +210,7 @@ fn man_bar(mut v: ui.View<Msg>, m: Man, n: u64, tall: f32) {
     let at = (tall - thumb) * m.first.to_f32() / std.num.max<f32>(last_first(m).to_f32(), 1.0)
     v.col("bar", ui.Box { w: .Fixed(18.0), h: .Fixed(tall), align: .Center, pad: ui.Insets { left: 6.0, right: 4.0, top: at, bottom: 0.0 } }) { mut v =>
         v.on_drag { ev => if ev.kind is .Cancel || ev.kind is .End { .None } else { .Some(mm(.Slide { to: ev.ratio_y() })) } }
-        v.rect("k", ui.Box { w: .Fixed(6.0), h: .Fixed(thumb), style: v.style(ui.Style { radius: 3.0, bg: .Some(grey(84u8)) }) })
+        v.rect("k", ui.Box { w: .Fixed(6.0), h: .Fixed(thumb), style: v.style(ui.Style { radius: 3.0, bg: .Some(tone(m.s, 84u8)) }) })
     }
 }
 
@@ -214,13 +218,13 @@ fn man_line(mut v: ui.View<Msg>, m: Man, row: u64, i: u64, cols: Vec<u32>, name_
     let l = m.lines[row]
     if l.kind == 0u32 {
         v.row_at("h", i, ui.Box { w: .Fixed(w), h: .Fixed(LINE_H), align: .Center, pad: ui.Insets { left: 12.0, right: 0.0, top: 4.0, bottom: 0.0 } }) { mut v =>
-            line(mut v, "t", "${["Apps", "Background processes", "Windows"][l.at]} (${l.of})", 13.0, ui.FACE_SEMIBOLD, white(0.95))
+            line(mut v, "t", "${["Apps", "Background processes", "Windows"][l.at]} (${l.of})", 13.0, ui.FACE_SEMIBOLD, pen(m.s, 0.95))
         }
         return
     }
     let key = line_key(m, l)
     let on = key == m.chosen
-    let look = v.style(ui.Style { radius: 8.0, bg: .Some(if on { grey(52u8) } else { ui.Color.clear() }), hover_bg: .Some(grey(if on { 56u8 } else { 32u8 })), clip_children: true })
+    let look = v.style(ui.Style { radius: 8.0, bg: .Some(if on { tone(m.s, 52u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(m.s, if on { 56u8 } else { 32u8 })), clip_children: true })
     v.row_at("r", i, ui.Box { w: .Fixed(w), h: .Fixed(LINE_H), align: .Center, style: look }) { mut v =>
         v.on_click(mm(.Pick { row }))
         let sum = if l.kind == 5u32 { ManSum {} } else { line_sum(m, l) }
@@ -231,8 +235,8 @@ fn man_line(mut v: ui.View<Msg>, m: Man, row: u64, i: u64, cols: Vec<u32>, name_
             let hot = heat(c, sum, m.perf.mem_all)
             let nothing = text.len() == 0 || text == "0%" || text == "0 MB/s" || text == "0 Kbps" || text == "–"
             if l.kind == 4u32 && c == C_STATUS { man_switch(mut v, m, l, key); continue }
-            v.row_ix(c.to_u64(), ui.Box { w: .Fixed(cw), h: .Fixed(LINE_H), align: .Center, justify: if at_right(c) { .End } else { .Start }, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(if hot > 0.0 { on_paper(accent(m.s), 0.06 + 0.5 * hot) } else { ui.Color.clear() }) }) }) { mut v =>
-                line(mut v, "t", text, 12.5, 0u8, if text == "Not responding" { orange() } else { white(if nothing { 0.4 } else if first_down(c) { 0.95 } else { 0.7 }) })
+            v.row_ix(c.to_u64(), ui.Box { w: .Fixed(cw), h: .Fixed(LINE_H), align: .Center, justify: if at_right(c) { .End } else { .Start }, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(if hot > 0.0 { on_paper(m.s, accent(m.s), 0.06 + 0.5 * hot) } else { ui.Color.clear() }) }) }) { mut v =>
+                line(mut v, "t", text, 12.5, 0u8, if text == "Not responding" { orange(m.s) } else { pen(m.s, if nothing { 0.4 } else if first_down(c) { 0.95 } else { 0.7 }) })
             }
         }
     }
@@ -264,16 +268,16 @@ fn man_name_cell(mut v: ui.View<Msg>, m: Man, l: ManLine, row: u64, key: u64, te
     v.row("name", ui.Box { w: .Fixed(w), h: .Fixed(LINE_H), align: .Center, pad: ui.Insets { left: deep, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
         if folds && !inner {
             v.row("fold", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center }) { mut v =>
-                if can_unfold(m, l) { let open = m.open.any({ k => k == key }) || (row + 1 < m.lines.len() && m.lines[row + 1].deep > l.deep); glyph(mut v, "x", if open { "chevron.down" } else { "chevron.right" }, if open { "Fold" } else { "Unfold" }, 22.0, 10.0, 0.7, mm(.Open { row })) }
+                if can_unfold(m, l) { let open = m.open.any({ k => k == key }) || (row + 1 < m.lines.len() && m.lines[row + 1].deep > l.deep); glyph(mut v, m.s, "x", if open { "chevron.down" } else { "chevron.right" }, if open { "Fold" } else { "Unfold" }, 22.0, 10.0, 0.7, mm(.Open { row })) }
             }
         }
         v.row("i", ui.Box { w: .Fixed(28.0), h: .Fixed(20.0), align: .Center, justify: .Center }) { mut v =>
             let f = file_of(m, l).to_u64()
             let image = if f > 0 && f < m.icons.len() { m.icons[f] } else { ui.ImageId.none() }
-            if l.kind == 7u32 { squares(mut v, 6.0) } else if !image.is_none() { v.image("p", ui.Size { w: 18.0, h: 18.0 }, image) } else { sign(mut v, "s", if l.kind == 5u32 { "person.fill" } else if l.kind == 3u32 { "gear" } else { "app.dashed" }, 13.0, white(0.45)) }
+            if l.kind == 7u32 { squares(mut v, m.s, 6.0) } else if !image.is_none() { v.image("p", ui.Size { w: 18.0, h: 18.0 }, image) } else { sign(mut v, "s", if l.kind == 5u32 { "person.fill" } else if l.kind == 3u32 { "gear" } else { "app.dashed" }, 13.0, pen(m.s, 0.45)) }
         }
-        if mark.len() > 0 { v.row("mark", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center }) { mut v => sign(mut v, "s", mark, 11.0, if flags & M_HUNG != 0u32 { orange() } else if flags & M_SUSPENDED != 0u32 && flags & M_WINDOW != 0u32 { accent(m.s) } else { white(0.5) }) } }
-        v.row("t", ui.Box { w: .Fixed(std.num.max<f32>(w - used - 4.0, 20.0)), pad: ui.Insets { left: 4.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v => line(mut v, "l", text, 13.0, if l.kind == 1u32 || l.kind == 5u32 || l.kind == 7u32 || l.kind == 8u32 || l.kind == 9u32 { ui.FACE_MEDIUM } else { 0u8 }, white(if inner { 0.75 } else if flags & M_SUSPENDED != 0u32 { 0.6 } else { 0.95 })) }
+        if mark.len() > 0 { v.row("mark", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center }) { mut v => sign(mut v, "s", mark, 11.0, if flags & M_HUNG != 0u32 { orange(m.s) } else if flags & M_SUSPENDED != 0u32 && flags & M_WINDOW != 0u32 { accent(m.s) } else { pen(m.s, 0.5) }) } }
+        v.row("t", ui.Box { w: .Fixed(std.num.max<f32>(w - used - 4.0, 20.0)), pad: ui.Insets { left: 4.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v => line(mut v, "l", text, 13.0, if l.kind == 1u32 || l.kind == 5u32 || l.kind == 7u32 || l.kind == 8u32 || l.kind == 9u32 { ui.FACE_MEDIUM } else { 0u8 }, pen(m.s, if inner { 0.75 } else if flags & M_SUSPENDED != 0u32 { 0.6 } else { 0.95 })) }
     }
 }
 
@@ -281,19 +285,19 @@ fn man_name_cell(mut v: ui.View<Msg>, m: Man, l: ManLine, row: u64, key: u64, te
 
 const ACT_W: f32 = 236.0
 const ACT_H: f32 = 29.0
-fn act_item(mut v: ui.View<Msg>, key: str, text: str, ticked: bool, more: bool, move msg: ManMsg) {
-    let look = v.style(ui.Style { radius: 8.0, corners: .Squircle, hover_bg: .Some(grey(60u8)), pressed_bg: .Some(grey(72u8)) })
+fn act_item(mut v: ui.View<Msg>, s: State, key: str, text: str, ticked: bool, more: bool, move msg: ManMsg) {
+    let look = v.style(ui.Style { radius: 8.0, corners: .Squircle, hover_bg: .Some(tone(s, 60u8)), pressed_bg: .Some(tone(s, 72u8)) })
     v.row(key, ui.Box { w: .Fixed(ACT_W - 12.0), h: .Fixed(ACT_H), gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: look }) { mut v =>
         v.on_click(mm(msg.clone()))
         v.describe_click_label(text)
-        v.row("c", ui.Box { w: .Fixed(14.0) }) { mut v => if ticked { sign(mut v, "i", "checkmark", 10.0, white(0.9)) } }
-        line(mut v, "l", text, 13.0, 0u8, white(0.95))
+        v.row("c", ui.Box { w: .Fixed(14.0) }) { mut v => if ticked { sign(mut v, "i", "checkmark", 10.0, pen(s, 0.9)) } }
+        line(mut v, "l", text, 13.0, 0u8, pen(s, 0.95))
         v.space()
-        if more { sign(mut v, "m", "chevron.right", 9.0, white(0.6)) }
+        if more { sign(mut v, "m", "chevron.right", 9.0, pen(s, 0.6)) }
     }
 }
-fn act_rule(mut v: ui.View<Msg>, key: str) {
-    v.col(key, ui.Box { w: .Fixed(ACT_W - 12.0), h: .Fixed(9.0), justify: .Center }) { mut v => v.rect("l", ui.Box { w: .Fixed(ACT_W - 12.0), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(grey(62u8)) }) }) }
+fn act_rule(mut v: ui.View<Msg>, s: State, key: str) {
+    v.col(key, ui.Box { w: .Fixed(ACT_W - 12.0), h: .Fixed(9.0), justify: .Center }) { mut v => v.rect("l", ui.Box { w: .Fixed(ACT_W - 12.0), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(tone(s, 62u8)) }) }) }
 }
 /// A line of the menu: its words, what it does or 0 for a rule, a tick, and whether more follows.
 struct Deed { text: str, what: u32, on: bool = false, more: bool = false }
@@ -360,13 +364,13 @@ fn man_menu(mut v: ui.View<Msg>, m: Man, w: f32, h: f32) {
     let y = std.num.clamp<f32>(m.menu_y, 8.0, std.num.max<f32>(h - high - 8.0, 8.0))
     v.col("away", ui.Box { w: .Fixed(w), h: .Fixed(h), pad: ui.Insets { left: x, right: 0.0, top: y, bottom: 0.0 } }) { mut v =>
         v.on_click(mm(.MenuOff))
-        let look = v.style(ui.Style { radius: 14.0, corners: .Squircle, bg: .Some(grey(40u8)), border_w: 1.0, border: .Some(grey(66u8)), pad: ui.Insets.all(6.0) })
+        let look = v.style(ui.Style { radius: 14.0, corners: .Squircle, bg: .Some(tone(m.s, 40u8)), border_w: 1.0, border: .Some(tone(m.s, 66u8)), pad: ui.Insets.all(6.0) })
         v.col("menu", ui.Box { w: .Fixed(ACT_W), h: .Hug, style: look }) { mut v =>
-            if m.menu == 1u32 { for i in 0..acts.len() { if acts[i].what == 0u32 { act_rule(mut v, "r${i}") } else { act_item(mut v, "a${i}", acts[i].text, acts[i].on, acts[i].more, .Do { what: acts[i].what }) } } }
+            if m.menu == 1u32 { for i in 0..acts.len() { if acts[i].what == 0u32 { act_rule(mut v, m.s, "r${i}") } else { act_item(mut v, m.s, "a${i}", acts[i].text, acts[i].on, acts[i].more, .Do { what: acts[i].what }) } } }
             else if m.menu == 2u32 {
                 let now = if proc_of(m, l) is .Some(p) { priority_name(p.prio) } else { "" }
-                for i in 0..6u64 { act_item(mut v, "p${i}", LEVELS[i].0, LEVELS[i].0 == now, false, .Level { to: LEVELS[i].1 }) }
-            } else { for c in can { act_item(mut v, "c${c}", col_name(m.page, c), c == C_NAME || m.shown[m.page.to_u64()] & (1u32 << c) != 0u32, false, .Col { col: c }) } }
+                for i in 0..6u64 { act_item(mut v, m.s, "p${i}", LEVELS[i].0, LEVELS[i].0 == now, false, .Level { to: LEVELS[i].1 }) }
+            } else { for c in can { act_item(mut v, m.s, "c${c}", col_name(m.page, c), c == C_NAME || m.shown[m.page.to_u64()] & (1u32 << c) != 0u32, false, .Col { col: c }) } }
         }
     }
     v.on_input { move e => match e.kind { .Down { button, .. } => if button is .Right { .Send(mm(.MenuOff)) } else { .Pass }, .Wheel { .. } => .Take, _ => .Pass } }
@@ -376,10 +380,10 @@ fn man_menu(mut v: ui.View<Msg>, m: Man, w: f32, h: f32) {
 fn man_said(mut v: ui.View<Msg>, m: Man, w: f32, h: f32) {
     let help = m.code == 5u32 && m.full & 1u32 == 0u32
     v.col("said", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .End, pad: ui.Insets { left: SIDE_W, right: 0.0, top: 0.0, bottom: 16.0 } }) { mut v =>
-        let look = v.style(ui.Style { radius: 13.0, corners: .Squircle, bg: .Some(grey(48u8)), border_w: 1.0, border: .Some(grey(72u8)) })
+        let look = v.style(ui.Style { radius: 13.0, corners: .Squircle, bg: .Some(tone(m.s, 48u8)), border_w: 1.0, border: .Some(tone(m.s, 72u8)) })
         v.row("in", ui.Box { w: .Hug, h: .Fixed(46.0), gap: 12.0, align: .Center, pad: ui.Insets { left: 16.0, right: if help { 6.0 } else { 16.0 }, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
-            line(mut v, "t", m.said, 13.0, 0u8, white(0.95))
-            if help { man_button(mut v, "up", "bolt", "Restart as administrator", accent(m.s), true, .Admin) }
+            line(mut v, "t", m.said, 13.0, 0u8, pen(m.s, 0.95))
+            if help { man_button(mut v, m.s, "up", "bolt", "Restart as administrator", accent(m.s), true, .Admin) }
         }
     }
 }
@@ -388,31 +392,31 @@ fn man_said(mut v: ui.View<Msg>, m: Man, w: f32, h: f32) {
 
 fn man_dialog(mut v: ui.View<Msg>, m: Man, w: f32, h: f32) {
     v.col("dim", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.55)) }) }) { mut v =>
-        let look = v.style(ui.Style { radius: 18.0, corners: .Squircle, bg: .Some(grey(34u8)), border_w: 1.0, border: .Some(grey(60u8)), pad: ui.Insets.all(20.0) })
+        let look = v.style(ui.Style { radius: 18.0, corners: .Squircle, bg: .Some(tone(m.s, 34u8)), border_w: 1.0, border: .Some(tone(m.s, 60u8)), pad: ui.Insets.all(20.0) })
         v.col("box", ui.Box { w: .Fixed(460.0), h: .Hug, gap: 14.0, style: look }) { mut v =>
             if m.dialog == 1u32 {
-                let st = text_style(mut v, 14.0, 0u8, white(0.95))
+                let st = text_style(mut v, 14.0, 0u8, pen(m.s, 0.95))
                 v.text_box("q", m.question, .Fixed(418.0), .Hug, st)
                 v.row("b", ui.Box { w: .Fixed(418.0), gap: 8.0, justify: .End }) { mut v =>
-                    man_button(mut v, "no", "", "Cancel", grey(56u8), true, .DialogOff)
+                    man_button(mut v, m.s, "no", "", "Cancel", tone(m.s, 56u8), true, .DialogOff)
                     let more = if m.asked == D_END { if chosen_line(m) is .Some(l) { others_of(m, l) } else { 0 } } else { 0 }
-                    if more > 0 { man_button(mut v, "only", "", "Only itself", grey(56u8), true, .Only) }
-                    man_button(mut v, "yes", "", if m.asked == D_SIGN_OUT { "Sign out" } else if m.asked == D_LEAVE { "Disconnect" } else if m.asked == D_REDO { "Restart" } else if m.asked == D_PAUSE { "Pause" } else if more > 0 { "End all of it" } else { "End it" }, if m.asked == D_PAUSE { accent(m.s) } else { red() }, true, .Sure)
+                    if more > 0 { man_button(mut v, m.s, "only", "", "Only itself", tone(m.s, 56u8), true, .Only) }
+                    man_button(mut v, m.s, "yes", "", if m.asked == D_SIGN_OUT { "Sign out" } else if m.asked == D_LEAVE { "Disconnect" } else if m.asked == D_REDO { "Restart" } else if m.asked == D_PAUSE { "Pause" } else if more > 0 { "End all of it" } else { "End it" }, if m.asked == D_PAUSE { accent(m.s) } else { red() }, true, .Sure)
                 }
                 v.key(.Enter, ui.Mods {}, mm(.Sure))
             } else if m.dialog == 2u32 {
-                line(mut v, "n", "Run new task", 16.0, ui.FACE_SEMIBOLD, white(1.0))
-                let field = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(grey(50u8)), hover_bg: .Some(grey(50u8)), pressed_bg: .Some(grey(50u8)), color: .Some(white(if m.run_text.len() > 0 { 0.97 } else { 0.5 })), font: ui.Font.sized(14.0, 0u8), pad: ui.Insets.xy(12.0, 9.0) })
+                line(mut v, "n", "Run new task", 16.0, ui.FACE_SEMIBOLD, pen(m.s, 1.0))
+                let field = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(tone(m.s, 50u8)), hover_bg: .Some(tone(m.s, 50u8)), pressed_bg: .Some(tone(m.s, 50u8)), color: .Some(pen(m.s, if m.run_text.len() > 0 { 0.97 } else { 0.5 })), font: ui.Font.sized(14.0, 0u8), pad: ui.Insets.xy(12.0, 9.0) })
                 v.field("run", "A program, folder, document or web address", m.run_text, ui.FieldSpec { w: .Fixed(418.0), h: .Fixed(40.0), style: field }) { move text => mm(.RunText { text: move text }) }
                 v.on_key(.Enter, ui.Mods {}, mm(.RunGo))
                 man_tick(mut v, m, "admin", "With administrator rights", m.run_admin, .RunAdmin)
                 v.row("b", ui.Box { w: .Fixed(418.0), gap: 8.0, justify: .End }) { mut v =>
-                    man_button(mut v, "no", "", "Cancel", grey(56u8), true, .DialogOff)
-                    man_button(mut v, "yes", "", "Run", accent(m.s), m.run_text.trim().len() > 0, .RunGo)
+                    man_button(mut v, m.s, "no", "", "Cancel", tone(m.s, 56u8), true, .DialogOff)
+                    man_button(mut v, m.s, "yes", "", "Run", accent(m.s), m.run_text.trim().len() > 0, .RunGo)
                 }
             } else {
                 let who = if chosen_line(m) is .Some(l) { man_cell(m, l, C_NAME) } else { "" }
-                line(mut v, "n", "Processors for ${who}", 16.0, ui.FACE_SEMIBOLD, white(1.0))
+                line(mut v, "n", "Processors for ${who}", 16.0, ui.FACE_SEMIBOLD, pen(m.s, 1.0))
                 man_tick(mut v, m, "all", "All processors", m.cores == m.cores_all, .CoresAll)
                 let n: u64 = 0
                 while n < 64 && (m.cores_all >> n) != 0 { n += 1 }
@@ -422,8 +426,8 @@ fn man_dialog(mut v: ui.View<Msg>, m: Man, w: f32, h: f32) {
                     }
                 }
                 v.row("b", ui.Box { w: .Fixed(418.0), gap: 8.0, justify: .End }) { mut v =>
-                    man_button(mut v, "no", "", "Cancel", grey(56u8), true, .DialogOff)
-                    man_button(mut v, "yes", "", "OK", accent(m.s), m.cores != 0, .CoresGo)
+                    man_button(mut v, m.s, "no", "", "Cancel", tone(m.s, 56u8), true, .DialogOff)
+                    man_button(mut v, m.s, "yes", "", "OK", accent(m.s), m.cores != 0, .CoresGo)
                 }
             }
         }
@@ -434,9 +438,9 @@ fn man_tick(mut v: ui.View<Msg>, m: Man, key: str, text: str, on: bool, move msg
     v.row(key, ui.Box { w: .Hug, h: .Fixed(24.0), gap: 9.0, align: .Center }) { mut v =>
         v.on_click(mm(msg.clone()))
         v.describe_click_label("${text}: ${if on { "on" } else { "off" }}")
-        let look = v.style(ui.Style { radius: 5.0, bg: .Some(if on { accent(m.s) } else { grey(60u8) }) })
-        v.row("b", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center, style: look }) { mut v => if on { sign(mut v, "i", "checkmark", 10.0, white(1.0)) } }
-        line(mut v, "t", text, 13.0, 0u8, white(0.9))
+        let look = v.style(ui.Style { radius: 5.0, bg: .Some(if on { accent(m.s) } else { tone(m.s, 60u8) }) })
+        v.row("b", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center, style: look }) { mut v => if on { sign(mut v, "i", "checkmark", 10.0, pen(m.s, 1.0)) } }
+        line(mut v, "t", text, 13.0, 0u8, pen(m.s, 0.9))
     }
 }
 
@@ -444,15 +448,15 @@ fn man_tick(mut v: ui.View<Msg>, m: Man, key: str, text: str, on: bool, move msg
 
 fn man_choice(mut v: ui.View<Msg>, m: Man, key: str, name: str, does: str, words: Vec<str>, at: u64, each: f32, pick: |u32| -> ManMsg) {
     v.row(key, ui.Box { w: .Fixed(680.0), h: .Fixed(58.0), align: .Center }) { mut v =>
-        about(mut v, name, does, 666.0 - each * words.len().to_f32())
+        about(mut v, m.s, name, does, 666.0 - each * words.len().to_f32())
         v.space()
-        v.row("w", ui.Box { w: .Hug, h: .Fixed(34.0), gap: 2.0, align: .Center, pad: ui.Insets.xy(3.0, 0.0), style: v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(grey(36u8)) }) }) { mut v =>
+        v.row("w", ui.Box { w: .Hug, h: .Fixed(34.0), gap: 2.0, align: .Center, pad: ui.Insets.xy(3.0, 0.0), style: v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(tone(m.s, 36u8)) }) }) { mut v =>
             for i in 0..words.len() {
                 let on = i == at
-                v.row_ix(i, ui.Box { w: .Fixed(each), h: .Fixed(28.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(if on { accent(m.s) } else { ui.Color.clear() }), hover_bg: .Some(if on { accent(m.s) } else { grey(50u8) }) }) }) { mut v =>
+                v.row_ix(i, ui.Box { w: .Fixed(each), h: .Fixed(28.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(if on { accent(m.s) } else { ui.Color.clear() }), hover_bg: .Some(if on { accent(m.s) } else { tone(m.s, 50u8) }) }) }) { mut v =>
                     v.on_click(mm(pick(i.to_u32())))
                     v.describe_click_label("${name}: ${words[i]}")
-                    line(mut v, "t", words[i], 12.0, ui.FACE_MEDIUM, white(if on { 1.0 } else { 0.75 }))
+                    line(mut v, "t", words[i], 12.0, ui.FACE_MEDIUM, pen(m.s, if on { 1.0 } else { 0.75 }))
                 }
             }
         }
@@ -467,25 +471,25 @@ fn man_set(mut v: ui.View<Msg>, m: Man) {
     v.row("tree", ui.Box { w: .Fixed(680.0), h: .Fixed(58.0), align: .Center }) { mut v =>
         v.on_click(mm(.Tree))
         v.describe_click_label("Group by what started what: ${if m.tree { "on" } else { "off" }}")
-        about(mut v, "Group by what started what", "Node, Git and terminals stand under the app that runs them, and count for it", 520.0)
+        about(mut v, m.s, "Group by what started what", "Node, Git and terminals stand under the app that runs them, and count for it", 520.0)
         v.space()
         switch(mut v, m.s, "tree", m.tree)
     }
     v.row("top", ui.Box { w: .Fixed(680.0), h: .Fixed(58.0), align: .Center }) { mut v =>
         v.on_click(mm(.Top))
         v.describe_click_label("Always on top: ${if m.top { "on" } else { "off" }}")
-        about(mut v, "Always on top", "Stays above other windows", 400.0)
+        about(mut v, m.s, "Always on top", "Stays above other windows", 400.0)
         v.space()
         switch(mut v, m.s, "top", m.top)
     }
     v.row("admin", ui.Box { w: .Fixed(680.0), h: .Fixed(58.0), align: .Center }) { mut v =>
-        about(mut v, "Administrator", if m.full & 1u32 != 0u32 { if m.full & 2u32 != 0u32 { "It has all rights, and sees the traffic of each app" } else { "It has all rights" } } else { "Needed to end programs of Windows and other users, and to see the traffic of each app" }, 480.0)
+        about(mut v, m.s, "Administrator", if m.full & 1u32 != 0u32 { if m.full & 2u32 != 0u32 { "It has all rights, and sees the traffic of each app" } else { "It has all rights" } } else { "Needed to end programs of Windows and other users, and to see the traffic of each app" }, 480.0)
         v.space()
-        if m.full & 1u32 == 0u32 { man_button(mut v, "go", "bolt", "Restart as administrator", grey(46u8), true, .Admin) }
+        if m.full & 1u32 == 0u32 { man_button(mut v, m.s, "go", "bolt", "Restart as administrator", tone(m.s, 46u8), true, .Admin) }
     }
     v.row("old", ui.Box { w: .Fixed(680.0), h: .Fixed(58.0), align: .Center }) { mut v =>
-        about(mut v, "Windows' own Task Manager", if has(m.s, P_TASKS) { "Ctrl+Shift+Esc opens this one instead. Aorta's settings have a switch for that" } else { "What Ctrl+Shift+Esc opens. Aorta's settings have a switch for that" }, 480.0)
+        about(mut v, m.s, "Windows' own Task Manager", if has(m.s, P_TASKS) { "Ctrl+Shift+Esc opens this one instead. Aorta's settings have a switch for that" } else { "What Ctrl+Shift+Esc opens. Aorta's settings have a switch for that" }, 480.0)
         v.space()
-        man_button(mut v, "go", "arrow.up.right.square", "Open it", grey(46u8), true, .Old)
+        man_button(mut v, m.s, "go", "arrow.up.right.square", "Open it", tone(m.s, 46u8), true, .Old)
     }
 }

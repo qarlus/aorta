@@ -168,14 +168,14 @@ fn pills(mut v: ui.View<Msg>, s: State) {
 
 fn pill(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape) {
     if p.pill == B_START {
-        island(mut v, s, p, sh, base(s), { mut v => squares(mut v, z(s, 7.0)) }, { mut v, q => start_panel(mut v, s, q) })
+        island(mut v, s, p, sh, base(s), { mut v => squares(mut v, s, z(s, 7.0)) }, { mut v, q => start_panel(mut v, s, q) })
     } else if p.pill == B_APPS { tasks(mut v, s, sh.w) } else if p.pill == B_MUSIC {
         let (title, artist, _art) = song_widths(mut v, s)
-        island(mut v, s, p, sh, if s.open == .Music { tint(s.sys.accent, 0.3) } else { base(s) }, { mut v =>
+        island(mut v, s, p, sh, if s.open == .Music { tint(s, s.sys.accent, 0.3) } else { base(s) }, { mut v =>
             if !s.cover.is_none() { v.image_styled("cover", ui.Size { w: even(s, 26.0), h: even(s, 26.0) }, s.cover, v.style(ui.Style { radius: 8.0 })) }
-            v.row("title", ui.Box { w: .Fixed(title) }) { mut v => line(mut v, "t", s.title, type_pt(s), ui.FACE_SEMIBOLD, white(0.95)) }
-            if s.artist.len() > 0 { v.row("artist", ui.Box { w: .Fixed(artist - z(s, 8.0)) }) { mut v => line(mut v, "t", s.artist, type_pt(s), 0u8, white(0.55)) } }
-            glyph(mut v, "play", if s.sys.playing != 0u32 { "pause.fill" } else { "play.fill" }, "Play or pause", even(s, 26.0), even(s, 13.0), 1.0, .Media { button: 1u32 })
+            v.row("title", ui.Box { w: .Fixed(title) }) { mut v => line(mut v, "t", s.title, type_pt(s), ui.FACE_SEMIBOLD, pen(s, 0.95)) }
+            if s.artist.len() > 0 { v.row("artist", ui.Box { w: .Fixed(artist - z(s, 8.0)) }) { mut v => line(mut v, "t", s.artist, type_pt(s), 0u8, pen(s, 0.55)) } }
+            glyph(mut v, s, "play", if s.sys.playing != 0u32 { "pause.fill" } else { "play.fill" }, "Play or pause", even(s, 26.0), even(s, 13.0), 1.0, .Media { button: 1u32 })
         }, { mut v, q => music_panel(mut v, s, q) })
     } else if p.pill == B_AI { island(mut v, s, p, sh, base(s), { mut v => ai_pill(mut v, s) }, { mut v, q => ai_panel(mut v, s, q) }) } else if p.pill == B_T3 { island(mut v, s, p, sh, base(s), { mut v => t3_pill(mut v, s) }, { mut v, q => t3_panel(mut v, s, q) }) } else if p.pill == B_TALK { island(mut v, s, p, sh, base(s), { mut v =>
         let w = voice_parts(mut v, s)
@@ -185,9 +185,9 @@ fn pill(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape) {
             if signs(s) > 0 {
                 v.row("signs", ui.Box { w: .Hug, h: .Fixed(pill_high(s)), gap: 1.0, align: .Center }) { mut v =>
                     if far_sign(s) { door(mut v, s, p, "far", "Servers", .Open { to: .Far }) { mut v => rack(mut v, even(s, 16.0), far_color(s)) } }
-                    door(mut v, s, p, "net", "Network", .Open { to: .Wifi }) { mut v => sign(mut v, "i", net_icon(s), even(s, 16.0), white(0.95)) }
-                    if s.sys.has_sound != 0u32 { door(mut v, s, p, "vol", "Sound", .Open { to: .Sound }) { mut v => sign(mut v, "i", speaker(s.sys), even(s, 16.0), white(0.95)) } }
-                    door(mut v, s, p, "more", "All controls", .Show { panel: .Controls }) { mut v => sign(mut v, "i", if s.bottom { "chevron.up" } else { "chevron.down" }, even(s, 10.0), white(0.8)) }
+                    door(mut v, s, p, "net", "Network", .Open { to: .Wifi }) { mut v => sign(mut v, "i", net_icon(s), even(s, 16.0), pen(s, 0.95)) }
+                    if s.sys.has_sound != 0u32 { door(mut v, s, p, "vol", "Sound", .Open { to: .Sound }) { mut v => sign(mut v, "i", speaker(s.sys), even(s, 16.0), pen(s, 0.95)) } }
+                    door(mut v, s, p, "more", "All controls", .Show { panel: .Controls }) { mut v => sign(mut v, "i", if s.bottom { "chevron.up" } else { "chevron.down" }, even(s, 10.0), pen(s, 0.8)) }
                 }
             }
             if sky_width(mut v, s) > 0.0 { sky_door(mut v, s, p) }
@@ -202,13 +202,13 @@ fn pill(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape) {
             let lead = ui.Insets { left: if has_bell(s) { z(s, 4.0) } else { 0.0 }, right: 0.0, top: 0.0, bottom: 0.0 }
             if left > 0.0 {
                 v.row("first", ui.Box { w: .Hug, gap: z(s, 8.0), align: .Center, pad: lead }) { mut v =>
-                    ring(mut v, "ring", even(s, 18.0), 3.0, s.left.to_f32() / s.whole.to_f32(), orange())
-                    v.row("left", ui.Box { w: .Fixed(left) }) { mut v => line(mut v, "t", countdown(s), type_pt(s), ui.FACE_SEMIBOLD, orange()) }
+                    ring(mut v, "ring", even(s, 18.0), 3.0, s.left.to_f32() / s.whole.to_f32(), orange(s))
+                    v.row("left", ui.Box { w: .Fixed(left) }) { mut v => line(mut v, "t", countdown(s), type_pt(s), ui.FACE_SEMIBOLD, orange(s)) }
                 }
             } else {
                 v.row("first", ui.Box { w: .Hug, align: .Center, pad: lead }) { mut v => v.rect("dot", ui.Box { w: .Fixed(even(s, 8.0)), h: .Fixed(even(s, 8.0)), style: v.style(ui.Style { corners: .Circle, bg: .Some(accent(s)) }) }) }
             }
-            v.row("hello", ui.Box { w: .Fixed(words) }) { mut v => line(mut v, "t", hello(s), type_pt(s), ui.FACE_SEMIBOLD, white(0.95)) }
+            v.row("hello", ui.Box { w: .Fixed(words) }) { mut v => line(mut v, "t", hello(s), type_pt(s), ui.FACE_SEMIBOLD, pen(s, 0.95)) }
             if has_bell(s) { bell(mut v, s, p) }
         }, { mut v, q => if panel_of(s, B_HOME) == .Shot { shot_panel(mut v, s, q) } else if panel_of(s, B_HOME) == .Answer { answer_panel(mut v, s, q) } else { home_panel(mut v, s, q) } })
     }
@@ -225,14 +225,14 @@ fn when(mut v: ui.View<Msg>, s: State) {
             let muted = s.sys.muted != 0u32
             let rail = all - 40.0
             if rail > 24.0 {
-                v.row("rail", ui.Box { w: .Fixed(rail), h: .Fixed(4.0), style: v.style(ui.Style { radius: 2.0, bg: .Some(white(0.2)), clip_children: true }) }) { mut v =>
-                    v.row("fill", ui.Box { w: .Fixed(rail * ui.clamp01(s.sys.volume)), h: .Fixed(4.0), style: v.style(ui.Style { radius: 2.0, bg: .Some(if muted { white(0.35) } else { accent(s) }) }) }) { mut _v => }
+                v.row("rail", ui.Box { w: .Fixed(rail), h: .Fixed(4.0), style: v.style(ui.Style { radius: 2.0, bg: .Some(pen(s, 0.2)), clip_children: true }) }) { mut v =>
+                    v.row("fill", ui.Box { w: .Fixed(rail * ui.clamp01(s.sys.volume)), h: .Fixed(4.0), style: v.style(ui.Style { radius: 2.0, bg: .Some(if muted { pen(s, 0.35) } else { accent(s) }) }) }) { mut _v => }
                 }
             }
-            v.row("n", ui.Box { w: .Fixed(std.num.min<f32>(all, 32.0)), justify: .End }) { mut v => line(mut v, "t", if muted { "Off" } else { "${std.f32.round(s.sys.volume * 100.0).to_u32()}" }, type_pt(s), ui.FACE_SEMIBOLD, white(0.95)) }
+            v.row("n", ui.Box { w: .Fixed(std.num.min<f32>(all, 32.0)), justify: .End }) { mut v => line(mut v, "t", if muted { "Off" } else { "${std.f32.round(s.sys.volume * 100.0).to_u32()}" }, type_pt(s), ui.FACE_SEMIBOLD, pen(s, 0.95)) }
         } else {
-            if date > 0.0 { v.row("date", ui.Box { w: .Fixed(date) }) { mut v => line(mut v, "t", date_text(s), type_pt(s), 0u8, if s.due.len() > 0 { orange() } else { white(0.55) }) } }
-            v.row("clock", ui.Box { w: .Fixed(clock), justify: if has(s, P_SECONDS) { .Start } else { .End } }) { mut v => line(mut v, "t", s.clock, type_pt(s), ui.FACE_SEMIBOLD, white(0.95)) }
+            if date > 0.0 { v.row("date", ui.Box { w: .Fixed(date) }) { mut v => line(mut v, "t", date_text(s), type_pt(s), 0u8, if s.due.len() > 0 { orange(s) } else { pen(s, 0.55) }) } }
+            v.row("clock", ui.Box { w: .Fixed(clock), justify: if has(s, P_SECONDS) { .Start } else { .End } }) { mut v => line(mut v, "t", s.clock, type_pt(s), ui.FACE_SEMIBOLD, pen(s, 0.95)) }
         }
     }
 }
@@ -258,7 +258,7 @@ fn signs(s: State) -> u64 {
 }
 /// A sign in the bar that opens a panel of its own.
 fn door(mut v: ui.View<Msg>, s: State, p: Place, key: str, label: str, move msg: Msg, body: |mut ui.View<Msg>| -> ()) {
-    let look = v.style(ui.Style { corners: .Circle, hover_bg: .Some(white(0.16)), pressed_bg: .Some(white(0.26)) })
+    let look = v.style(ui.Style { corners: .Circle, hover_bg: .Some(pen(s, 0.16)), pressed_bg: .Some(pen(s, 0.26)) })
     v.row(key, ui.Box { w: .Fixed(even(s, 26.0)), h: .Fixed(even(s, 26.0)), align: .Center, justify: .Center, style: look }) { mut v =>
         v.on_click(msg.clone())
         grab(mut v, s, p, msg.clone())

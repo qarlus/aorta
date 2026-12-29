@@ -1,0 +1,72 @@
+/// Sums with colours: which one a wallpaper has, and what the bar makes of it. No window needed, so it has tests of its own.
+namespace aorta
+
+fn channel(rgb: u32, shift: u32) -> f32 { ((rgb >> shift) & 255u32).to_f32() }
+/// How dark it should look to the eye, turned into what the graphics card needs for that: it mixes light, and a black that lets
+/// half of the light through still looks nearly white.
+fn pen_share(a: f32) -> f32 {
+    let dark: f32 = if a <= 0.2 { a * 0.75 } else if a < 0.4 { 0.15 + (a - 0.2) * 1.95 } else { 0.54 + (a - 0.4) * 0.46 / 0.6 }
+    1.0 - std.f32.pow(1.0 - unit(dark), 2.2)
+}
+test "text on white is never fainter than it was on black" {
+    assert pen_share(0.0) == 0.0 && pen_share(1.0) > 0.999 && pen_share(0.5) > 0.8 && pen_share(0.1) < 0.2
+    let last: f32 = -1.0
+    for i in 0..101 { let a = pen_share(i.to_f32() / 100.0); assert a > last; last = a }
+}
+
+/// Which colour it is, 0 to 6 from red over green and blue, and how far from grey, 0 to 1.
+fn hue_of(rgb: u32) -> (f32, f32) {
+    let r = channel(rgb, 16u32)
+    let g = channel(rgb, 8u32)
+    let b = channel(rgb, 0u32)
+    let most = std.num.max<f32>(std.num.max<f32>(r, g), b)
+    let span = most - std.num.min<f32>(std.num.min<f32>(r, g), b)
+    if most < 1.0 || span < 1.0 { return (0.0, 0.0) }
+    let h = if most == r { (g - b) / span } else if most == g { 2.0 + (b - r) / span } else { 4.0 + (r - g) / span }
+    (if h < 0.0 { h + 6.0 } else { h }, span / most)
+}
+/// The colour of that hue, `much` away from grey, `most` as bright, both 0 to 1.
+fn of_hue(h: f32, much: f32, most: f32) -> [u8; 3] { [hue_part(h, 0.0, much, most), hue_part(h, 2.0, much, most), hue_part(h, 4.0, much, most)] }
+/// Red at 0, green at 2, blue at 4: how much of it there is in the hue `h`.
+fn hue_part(h: f32, at: f32, much: f32, most: f32) -> u8 {
+    let d = h - at
+    let far = std.f32.abs(if d > 3.0 { d - 6.0 } else if d < -3.0 { d + 6.0 } else { d })
+    std.f32.round(255.0 * unit(most * (1.0 - much * unit(far - 1.0)))).to_u8()
+}
+
+fn to_light(c: u8) -> f32 { std.f32.pow(c.to_f32() / 255.0, 2.2) }
+fn to_byte(v: f32) -> u8 { std.f32.round(255.0 * std.f32.pow(unit(v), 1.0 / 2.2)).to_u8() }
+fn unit(v: f32) -> f32 { std.num.clamp<f32>(v, 0.0, 1.0) }
+/// How much light it gives, 0 to 1.
+fn glow(c: [u8; 3]) -> f32 { to_light(c[0]) * 0.2126 + to_light(c[1]) * 0.7152 + to_light(c[2]) * 0.0722 }
+
+/// The wallpaper's colour for what is switched on: as strong as the others, whatever it is like there. None for a grey one.
+fn wall_accent(rgb: u32, light: bool) -> Option<[u8; 3]> {
+    let (h, much) = hue_of(rgb)
+    if much < 0.08 { return .None }
+    let c = of_hue(h, if light { 0.85 } else { 0.68 }, if light { 0.72 } else { 1.0 })
+    // Yellow and green give far more light than blue: darker until white can be read on it, or towards white until it is seen on black.
+    let now = glow(c)
+    if light && now > 0.17 { for i in 0..3 { c[i] = to_byte(to_light(c[i]) * 0.17 / now) } }
+    if !light && now < 0.36 { for i in 0..3 { let v = to_light(c[i]); c[i] = to_byte(v + (1.0 - v) * (0.36 - now) / (1.0 - now)) } }
+    .Some(c)
+}
+/// The wallpaper's colour for pills and panels: only a breath of it.
+fn wall_base(rgb: u32, light: bool) -> [u8; 3] {
+    let (h, much) = hue_of(rgb)
+    let k = std.num.min<f32>(much * 2.0, 1.0)
+    if light { of_hue(h, 0.055 * k, 0.965) } else { of_hue(h, 0.42 * k, 0.105) }
+}
+test "colours of a wallpaper" {
+    let (h, much) = hue_of(0x4060c0u32)
+    assert h > 3.5 && h < 4.0 && much > 0.6
+    assert hue_of(0x808080u32).1 == 0.0 && wall_accent(0x787878u32, false).is_none()
+    assert of_hue(0.0, 1.0, 1.0) == [255u8, 0u8, 0u8] && of_hue(3.0, 1.0, 1.0) == [0u8, 255u8, 255u8] && of_hue(4.0, 0.0, 1.0) == [255u8, 255u8, 255u8]
+    for rgb in [0x4060c0u32, 0x101838u32, 0xffe020u32, 0x208040u32, 0xc02010u32, 0x9060a0u32] {
+        let .Some(dark) = wall_accent(rgb, false) else { assert false; return }
+        let .Some(light) = wall_accent(rgb, true) else { assert false; return }
+        // To be seen on nearly black, and to be read on white.
+        assert glow(dark) > 0.33 && glow(light) < 0.2
+        assert glow(wall_base(rgb, false)) < 0.02 && glow(wall_base(rgb, true)) > 0.8
+    }
+}

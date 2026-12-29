@@ -18,22 +18,87 @@ const GROW: motion.Token = motion.Token { enter: motion.Spring { duration: 0.36,
 /// What is inside follows the shape, and is gone before it has closed.
 const SHOW: motion.Token = motion.Token { enter: motion.Spring { duration: 0.62, bounce: 0.0 }, exit: motion.Spring { duration: 0.16, bounce: 0.0 } }
 
-fn white(a: f32) -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, a) }
-fn ink() -> ui.Color { ui.Color.srgb(12u8, 12u8, 14u8, 1.0) }
-fn rim() -> ui.Color { ui.Color.srgb(44u8, 44u8, 48u8, 1.0) }
-fn lifted() -> ui.Color { ui.Color.srgb(46u8, 46u8, 51u8, 1.0) }
-/// Solid, for buttons on a card: see-through white comes out much lighter.
-fn grey(c: u8) -> ui.Color { ui.Color.srgb(c, c, c + 4u8, 1.0) }
-fn card_color() -> ui.Color { ui.Color.srgb(30u8, 30u8, 34u8, 1.0) }
-fn orange() -> ui.Color { ui.Color.srgb(255u8, 149u8, 41u8, 1.0) }
-fn green() -> ui.Color { ui.Color.srgb(62u8, 207u8, 122u8, 1.0) }
-fn red() -> ui.Color { ui.Color.srgb(214u8, 62u8, 58u8, 1.0) }
-fn blue() -> ui.Color { ui.Color.srgb(74u8, 158u8, 255u8, 1.0) }
+/// What the colours depend on: `win/look_win.c` asks Windows and looks at the wallpaper. Same layout as `BarHue`.
+@repr(C) @derive(Copy, Eq)
+pub struct Hue { light: u32 = 0, wall: u32 = 0, seen: u32 = 0 }
+pub extern service Looks {
+    fn rev() -> u32 = "bar_hue_rev"
+    fn read(mut out: Hue) = "bar_hue"
+    /// Not 0: look at the wallpaper, and tell when there is another.
+    fn want(on: u32) = "bar_hue_want"
+    /// What the parts drawn in C use, 0xRRGGBB.
+    fn tell(light: u32, accent: u32, base: u32) = "bar_hue_tell"
+}
 
-fn channel(rgb: u32, shift: u32) -> f32 { ((rgb >> shift) & 255u32).to_f32() }
+/// Dark, light, or what Windows has for its own taskbar.
+fn is_light(s: State) -> bool { let t = pref(s, P_THEME); t == 1u32 || t == 2u32 && s.hue.light != 0u32 }
+
+fn theme_of(s: State) -> ui.tokens.Theme { if is_light(s) { .Light } else { .Dark } }
+/// Whether there are other colours now. The C side is told what it draws with.
+fn sync_hue(mut s: State) -> bool needs { Looks } {
+    Looks.want(if pref(s, P_ACCENT) == ACCENT_WALL || pref(s, P_SHADE) == SHADE_WALL || s.open == .Home && s.home_tab == 2 && s.page == PAGE_LOOK { 1u32 } else { 0u32 })
+    let rev = Looks.rev()
+    let other = rev != s.hue_rev
+    if other { Looks.read(mut s.hue); s.hue_rev = rev }
+    let now = [if is_light(s) { 1u32 } else { 0u32 }, as_rgb(accent(s)), as_rgb(base(s))]
+    if now != s.hue_told { s.hue_told = now; Looks.tell(now[0], now[1], now[2]); return true }
+    other
+}
+
+/// Text and signs, and see-through on what is below them: white, or in the light look nearly black. Small shares are for
+/// buttons under the pointer and stay as they are; larger ones are for text, which needs more of it on white.
+fn pen(s: State, a: f32) -> ui.Color { if is_light(s) { ui.Color.srgb(22u8, 22u8, 27u8, pen_share(a)) } else { snow(a) } }
+/// A white sign's pixels in the colour of `pen`.
+fn dyed(px: Vec<u8>, light: bool) -> Vec<u8> {
+    let out = px.clone()
+    if light { for i in 0..out.len() / 4 { out[i * 4] = 22u8; out[i * 4 + 1] = 22u8; out[i * 4 + 2] = 27u8 } }
+    out
+}
+/// On something filled with `pen`.
+fn on_pen(s: State) -> ui.Color { if is_light(s) { snow(1.0) } else { coal() } }
+/// White and black whatever the look: on a picture, or on a colour.
+fn snow(a: f32) -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, a) }
+fn coal() -> ui.Color { ui.Color.srgb(12u8, 12u8, 14u8, 1.0) }
+/// How bright a colour is, 0 to 1.
+fn bright(c: ui.Color) -> f32 { c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722 }
+/// For words on a button filled with `c`.
+fn over_fill(c: ui.Color, a: f32) -> ui.Color { if bright(c) > 0.55 { ui.Color.srgb(22u8, 22u8, 27u8, a) } else { snow(a) } }
+/// A colour somebody else chose, dark enough to be read in the light look.
+fn seen_on(s: State, c: ui.Color) -> ui.Color {
+    let b = bright(c)
+    if !is_light(s) || b <= 0.2 { return c }
+    ui.Color { r: c.r * 0.2 / b, g: c.g * 0.2 / b, b: c.b * 0.2 / b, a: c.a }
+}
+/// A grey as bright as `c`, a little bluer than grey, or with a breath of the wallpaper when the panels have one.
+fn greyish(s: State, c: u8) -> ui.Color {
+    if pref(s, P_SHADE) == SHADE_WALL && s.hue.seen != 0u32 {
+        let (h, much) = hue_of(s.hue.wall)
+        return solid(of_hue(h, (if is_light(s) { 0.05 } else { 0.24 }) * std.num.min<f32>(much * 2.0, 1.0), (c.to_f32() + 3.0) / 255.0))
+    }
+    ui.Color.srgb(c, c, c + 4u8, 1.0)
+}
+fn rim(s: State) -> ui.Color { greyish(s, if is_light(s) { 212u8 } else { 44u8 }) }
+fn lifted(s: State) -> ui.Color { greyish(s, if is_light(s) { 226u8 } else { 46u8 }) }
+/// Solid, for buttons on a card: see-through white comes out much lighter. `c` is how bright it is in the dark look.
+fn tone(s: State, c: u8) -> ui.Color { greyish(s, if is_light(s) { 249u8 - c / 2u8 } else { c }) }
+/// In the light look a card is brighter than the panel, unless that is white already.
+fn card_color(s: State) -> ui.Color { if !is_light(s) { greyish(s, 30u8) } else if pref(s, P_SHADE) == 1u32 { greyish(s, 241u8) } else { ui.Color.srgb(255u8, 255u8, 255u8, 1.0) } }
+/// Darker in the light look, where they have to be read on white.
+fn orange(s: State) -> ui.Color { if is_light(s) { ui.Color.srgb(204u8, 98u8, 0u8, 1.0) } else { ui.Color.srgb(255u8, 149u8, 41u8, 1.0) } }
+fn green(s: State) -> ui.Color { if is_light(s) { ui.Color.srgb(20u8, 140u8, 72u8, 1.0) } else { ui.Color.srgb(62u8, 207u8, 122u8, 1.0) } }
+fn red() -> ui.Color { ui.Color.srgb(214u8, 62u8, 58u8, 1.0) }
+fn blue(s: State) -> ui.Color { if is_light(s) { ui.Color.srgb(20u8, 108u8, 224u8, 1.0) } else { ui.Color.srgb(74u8, 158u8, 255u8, 1.0) } }
+
+fn solid(c: [u8; 3]) -> ui.Color { ui.Color.srgb(c[0], c[1], c[2], 1.0) }
+/// For the C side.
+fn as_rgb(c: ui.Color) -> u32 {
+    ui.linear_to_srgb_u8(c.r).to_u32() << 16u32 | ui.linear_to_srgb_u8(c.g).to_u32() << 8u32 | ui.linear_to_srgb_u8(c.b).to_u32()
+}
+
 /// The cover's colour at brightness `k`, however dark or light the cover itself is. A grey cover gives a
 /// darker shade: grey at the same strength looks washed out next to the other cards.
-fn tint(rgb: u32, k: f32) -> ui.Color {
+fn tint(s: State, rgb: u32, k: f32) -> ui.Color {
+    if is_light(s) { let (h, much) = hue_of(rgb); return solid(of_hue(h, 0.2 * std.num.min<f32>(much * 1.6, 1.0), 0.95)) }
     let r = channel(rgb, 16u32)
     let g = channel(rgb, 8u32)
     let b = channel(rgb, 0u32)
@@ -59,13 +124,13 @@ fn line(mut v: ui.View<Msg>, key: str, text: str, pt: f32, face: u8, color: ui.C
     v.text_box(key, text, .Hug, .Fixed(std.f32.round(pt * 1.4)), st)
 }
 
-fn glyph(mut v: ui.View<Msg>, key: str, name: str, label: str, box_pt: f32, pt: f32, alpha: f32, move msg: Msg) {
-    glyph_in(mut v, key, name, label, box_pt, pt, alpha, white(1.0), msg.clone())
+fn glyph(mut v: ui.View<Msg>, s: State, key: str, name: str, label: str, box_pt: f32, pt: f32, alpha: f32, move msg: Msg) {
+    glyph_in(mut v, s, key, name, label, box_pt, pt, alpha, pen(s, 1.0), msg.clone())
 }
 
 /// The same in a colour, for one that is switched on.
-fn glyph_in(mut v: ui.View<Msg>, key: str, name: str, label: str, box_pt: f32, pt: f32, alpha: f32, color: ui.Color, move msg: Msg) {
-    let look = v.style(ui.Style { opacity: alpha, corners: .Circle, hover_bg: .Some(white(0.16)), pressed_bg: .Some(white(0.26)) })
+fn glyph_in(mut v: ui.View<Msg>, s: State, key: str, name: str, label: str, box_pt: f32, pt: f32, alpha: f32, color: ui.Color, move msg: Msg) {
+    let look = v.style(ui.Style { opacity: alpha, corners: .Circle, hover_bg: .Some(pen(s, 0.16)), pressed_bg: .Some(pen(s, 0.26)) })
     v.row(key, ui.Box { w: .Fixed(box_pt), h: .Fixed(box_pt), align: .Center, justify: .Center, style: look }) { mut v =>
         v.on_click(msg.clone())
         v.describe_click_label(label)
@@ -74,22 +139,22 @@ fn glyph_in(mut v: ui.View<Msg>, key: str, name: str, label: str, box_pt: f32, p
 }
 
 /// The X at the end of a row. It keeps its place, but is only seen while the pointer is on that row.
-fn remove(mut v: ui.View<Msg>, seen: bool, move msg: Msg) {
-    let look = v.style(ui.Style { radius: 8.0, corners: .Squircle, hover_bg: .Some(grey(62u8)), pressed_bg: .Some(grey(78u8)) })
+fn remove(mut v: ui.View<Msg>, s: State, seen: bool, move msg: Msg) {
+    let look = v.style(ui.Style { radius: 8.0, corners: .Squircle, hover_bg: .Some(tone(s, 62u8)), pressed_bg: .Some(tone(s, 78u8)) })
     v.row("x", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center, style: look }) { mut v =>
         v.on_click(msg.clone())
         v.describe_click_label("Remove")
-        sign(mut v, "i", "xmark", 12.5, if seen { white(0.9) } else { ui.Color.clear() })
+        sign(mut v, "i", "xmark", 12.5, if seen { pen(s, 0.9) } else { ui.Color.clear() })
     }
 }
 
 /// A filled circle with a dark sign in it: the one button that matters most.
-fn round(mut v: ui.View<Msg>, key: str, name: str, label: str, box_pt: f32, pt: f32, fill: ui.Color, move msg: Msg) {
-    let look = v.style(ui.Style { corners: .Circle, bg: .Some(fill), color: .Some(ink()), hover_opacity: .Some(0.88), pressed_opacity: .Some(0.7) })
+fn round(mut v: ui.View<Msg>, s: State, key: str, name: str, label: str, box_pt: f32, pt: f32, fill: ui.Color, move msg: Msg) {
+    let look = v.style(ui.Style { corners: .Circle, bg: .Some(fill), color: .Some(on_pen(s)), hover_opacity: .Some(0.88), pressed_opacity: .Some(0.7) })
     v.row(key, ui.Box { w: .Fixed(box_pt), h: .Fixed(box_pt), align: .Center, justify: .Center, style: look }) { mut v =>
         v.on_click(msg.clone())
         v.describe_click_label(label)
-        sign(mut v, "i", name, pt, ink())
+        sign(mut v, "i", name, pt, on_pen(s))
     }
 }
 
@@ -101,9 +166,9 @@ fn part(s: State, q: f32, i: u64, n: u64) -> f32 {
 }
 
 /// A card of a panel, sliding the last few points into place as it fades in.
-fn card(mut v: ui.View<Msg>, key: str, a: f32, w: ui.Sizing, h: f32, pad: f32, bg: ui.Color, body: |mut ui.View<Msg>| -> ()) {
+fn card(mut v: ui.View<Msg>, s: State, key: str, a: f32, w: ui.Sizing, h: f32, pad: f32, bg: ui.Color, body: |mut ui.View<Msg>| -> ()) {
     let slip = v.style(ui.Style { opacity: a, pad: ui.Insets { left: 0.0, right: 0.0, top: std.f32.round((1.0 - a) * 14.0), bottom: 0.0 } })
-    let look = v.style(ui.Style { radius: 18.0, corners: .Squircle, bg: .Some(bg), color: .Some(white(1.0)), pad: ui.Insets.all(pad) })
+    let look = v.style(ui.Style { radius: 18.0, corners: .Squircle, bg: .Some(bg), color: .Some(pen(s, 1.0)), pad: ui.Insets.all(pad) })
     v.col(key, ui.Box { w, h: .Hug, style: slip }) { mut v =>
         v.col("c", ui.Box { w: .Fill, h: .Fixed(h), style: look }) { mut v => body(mut v) }
     }
@@ -112,16 +177,16 @@ fn card(mut v: ui.View<Msg>, key: str, a: f32, w: ui.Sizing, h: f32, pad: f32, b
 /// A card, or with `at` the one the arrows stand on.
 fn card_at(mut v: ui.View<Msg>, s: State, key: str, a: f32, w: ui.Sizing, h: f32, pad: f32, at: bool, body: |mut ui.View<Msg>| -> ()) {
     let slip = v.style(ui.Style { opacity: a, pad: ui.Insets { left: 0.0, right: 0.0, top: std.f32.round((1.0 - a) * 14.0), bottom: 0.0 } })
-    let look = v.style(ui.Style { radius: 18.0, corners: .Squircle, bg: .Some(if at { lifted() } else { card_color() }), color: .Some(white(1.0)), pad: ui.Insets.all(pad), border_w: if at { 1.5 } else { 0.0 }, border: if at { .Some(accent(s)) } else { .None } })
+    let look = v.style(ui.Style { radius: 18.0, corners: .Squircle, bg: .Some(if at { lifted(s) } else { card_color(s) }), color: .Some(pen(s, 1.0)), pad: ui.Insets.all(pad), border_w: if at { 1.5 } else { 0.0 }, border: if at { .Some(accent(s)) } else { .None } })
     v.col(key, ui.Box { w, h: .Hug, style: slip }) { mut v =>
         v.col("c", ui.Box { w: .Fill, h: .Fixed(h), style: look }) { mut v => body(mut v) }
     }
 }
 
 /// A slider as tall as a button: the filled part carries the sign, the value stands at the end.
-fn slider(mut v: ui.View<Msg>, key: str, icon: str, label: str, value: f32, w: f32, h: f32, alpha: f32, send: |f32| -> Msg) {
-    let look = v.style(ui.Style { radius: h * 0.36, corners: .Squircle, bg: .Some(lifted()), clip_children: true })
-    let fill = v.style(ui.Style { bg: .Some(if alpha > 0.6 { white(alpha) } else { ui.Color.srgb(96u8, 96u8, 104u8, 1.0) }) })
+fn slider(mut v: ui.View<Msg>, s: State, key: str, icon: str, label: str, value: f32, w: f32, h: f32, alpha: f32, send: |f32| -> Msg) {
+    let look = v.style(ui.Style { radius: h * 0.36, corners: .Squircle, bg: .Some(lifted(s)), clip_children: true })
+    let fill = v.style(ui.Style { bg: .Some(if alpha > 0.6 { pen(s, alpha) } else { if is_light(s) { tone(s, 150u8) } else { ui.Color.srgb(96u8, 96u8, 104u8, 1.0) } }) })
     let edge = w * ui.clamp01(value)
     let on_white = edge > 30.0 && alpha > 0.6
     let pct = "${std.f32.round(value * 100.0).to_u32()}"
@@ -131,14 +196,14 @@ fn slider(mut v: ui.View<Msg>, key: str, icon: str, label: str, value: f32, w: f
         v.row("fill", ui.Box { w: .Fixed(edge), h: .Fixed(h), style: fill }) { mut _v => }
         v.row("over", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, gap: 10.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
             if icon.len() > 0 {
-                sign(mut v, "i", icon, 16.0, if on_white { ink() } else { white(0.9) })
+                sign(mut v, "i", icon, 16.0, if on_white { on_pen(s) } else { pen(s, 0.9) })
             }
             if label.len() > 0 {
                 let far = edge > 96.0 && alpha > 0.6
-                v.row("l", ui.Box { w: .Fixed(w - 76.0) }) { mut v => line(mut v, "t", label, 13.0, ui.FACE_SEMIBOLD, if far { ink() } else { white(0.9) }) }
+                v.row("l", ui.Box { w: .Fixed(w - 76.0) }) { mut v => line(mut v, "t", label, 13.0, ui.FACE_SEMIBOLD, if far { on_pen(s) } else { pen(s, 0.9) }) }
             }
             v.space()
-            line(mut v, "p", pct, 13.0, ui.FACE_SEMIBOLD, if edge > w - 20.0 && alpha > 0.6 { ink() } else { white(0.75) })
+            line(mut v, "p", pct, 13.0, ui.FACE_SEMIBOLD, if edge > w - 20.0 && alpha > 0.6 { on_pen(s) } else { pen(s, 0.75) })
         }
     }
     // Goes with the part before it.
@@ -168,7 +233,7 @@ fn points(mut v: ui.View<Msg>, key: str, to: f32) -> f32 { v.spring(key, to * 0.
 /// Both contents stay what they are; only the shape between them is sprung.
 fn island(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape, bg: ui.Color, pill: |mut ui.View<Msg>| -> (), panel: |mut ui.View<Msg>, f32| -> ()) {
     let which = panel_of(s, p.pill)
-    let look = v.style(ui.Style { radius: sh.r, corners: .Squircle, bg: .Some(bg), color: .Some(white(1.0)), border_w: 1.0, border: .Some(rim()), clip_children: true })
+    let look = v.style(ui.Style { radius: sh.r, corners: .Squircle, bg: .Some(bg), color: .Some(pen(s, 1.0)), border_w: 1.0, border: .Some(rim(s)), clip_children: true })
     v.stack("island", ui.Box { w: .Fixed(sh.w), h: .Fixed(sh.h), style: look }) { mut v =>
         // There from the first turn, so that a field in it can take the keyboard.
         if s.open == which || sh.q > 0.01 {

@@ -24,16 +24,16 @@ fn search_id() -> ui.Id {
 fn start_height() -> f32 { START_AT + START_BODY + 8.0 + 44.0 + 12.0 }
 
 /// Four small squares: the sign of Start.
-fn squares(mut v: ui.View<Msg>, d: f32) {
-    let look = v.style(ui.Style { radius: if d > 6.0 { 2.0 } else { 1.0 }, bg: .Some(white(0.95)) })
+fn squares(mut v: ui.View<Msg>, s: State, d: f32) {
+    let look = v.style(ui.Style { radius: if d > 6.0 { 2.0 } else { 1.0 }, bg: .Some(pen(s, 0.95)) })
     v.col("i", ui.Box { w: .Fixed(2.0 * d + 2.0), h: .Fixed(2.0 * d + 2.0), gap: 2.0 }) { mut v =>
         for r in 0..2u64 { v.row_ix(r, ui.Box { h: .Fixed(d), gap: 2.0 }) { mut v => for i in 0..2u64 { v.col_ix(i, ui.Box { w: .Fixed(d), h: .Fixed(d), style: look }) { mut _v => } } } }
     }
 }
 
 /// What something in Start that can be pressed looks like.
-fn spot(mut v: ui.View<Msg>, a: f32, on: bool, r: f32) -> ui.StyleId {
-    v.style(ui.Style { opacity: a, radius: r, corners: .Squircle, bg: .Some(if on { grey(50u8) } else { ui.Color.clear() }), hover_bg: .Some(grey(if on { 50u8 } else { 34u8 })), pressed_bg: .Some(grey(62u8)) })
+fn spot(mut v: ui.View<Msg>, s: State, a: f32, on: bool, r: f32) -> ui.StyleId {
+    v.style(ui.Style { opacity: a, radius: r, corners: .Squircle, bg: .Some(if on { tone(s, 50u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, if on { 50u8 } else { 34u8 })), pressed_bg: .Some(tone(s, 62u8)) })
 }
 /// A right click on what was just drawn opens the menu of row `i`. `x` and `y`: where it is in the panel.
 fn picks(mut v: ui.View<Msg>, i: u64, x: f32, y: f32) {
@@ -47,70 +47,70 @@ fn picks(mut v: ui.View<Msg>, i: u64, x: f32, y: f32) {
     }
 }
 
-fn start_row(mut v: ui.View<Msg>, i: u64, a: f32, on: bool, w: f32, at: (f32, f32), image: ui.ImageId, icon: str, name: str, side: str, place: str) {
-    let look = spot(mut v, a, on, 11.0)
+fn start_row(mut v: ui.View<Msg>, s: State, i: u64, a: f32, on: bool, w: f32, at: (f32, f32), image: ui.ImageId, icon: str, name: str, side: str, place: str) {
+    let look = spot(mut v, s, a, on, 11.0)
     v.row_at("row", i, ui.Box { w: .Fixed(w), h: .Fixed(ROW_H), gap: 11.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: look }) { mut v =>
         v.on_click(.FindRun { row: i })
         v.describe_click_label(name)
         v.row("i", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center }) { mut v =>
-            if !image.is_none() { v.image("p", ui.Size { w: 26.0, h: 26.0 }, image) } else if place.len() > 0 { sign(mut v, "s", "doc", 16.0, white(0.6)) } else if icon.len() > 0 { sign(mut v, "s", icon, 16.0, white(0.8)) }
+            if !image.is_none() { v.image("p", ui.Size { w: 26.0, h: 26.0 }, image) } else if place.len() > 0 { sign(mut v, "s", "doc", 16.0, pen(s, 0.6)) } else if icon.len() > 0 { sign(mut v, "s", icon, 16.0, pen(s, 0.8)) }
         }
         let file = place.len() > 0
-        v.row("n", ui.Box { w: .Fixed(w - (if file { 220.0 } else { 132.0 })) }) { mut v => line(mut v, "t", name, 13.5, ui.FACE_MEDIUM, white(0.95)) }
+        v.row("n", ui.Box { w: .Fixed(w - (if file { 220.0 } else { 132.0 })) }) { mut v => line(mut v, "t", name, 13.5, ui.FACE_MEDIUM, pen(s, 0.95)) }
         v.space()
         if file {
             // Where it is, with a way there.
-            v.row("w", ui.Box { w: .Fixed(112.0), justify: .End }) { mut v => line(mut v, "k", place, 11.5, 0u8, white(0.45)) }
-            glyph(mut v, "go", "folder", "Show ${name} in its folder", 24.0, 12.0, 0.55, .FindShow { row: i })
-        } else if on { line(mut v, "k", side, 11.5, 0u8, white(0.45)) }
+            v.row("w", ui.Box { w: .Fixed(112.0), justify: .End }) { mut v => line(mut v, "k", place, 11.5, 0u8, pen(s, 0.45)) }
+            glyph(mut v, s, "go", "folder", "Show ${name} in its folder", 24.0, 12.0, 0.55, .FindShow { row: i })
+        } else if on { line(mut v, "k", side, 11.5, 0u8, pen(s, 0.45)) }
     }
     if icon.len() == 0 { picks(mut v, i, at.0, at.1) }
 }
 
 /// A pinned app.
 fn app_tile(mut v: ui.View<Msg>, s: State, i: u64, a: f32, x: f32, y: f32) {
-    let look = spot(mut v, a, i == s.chosen, 14.0)
+    let look = spot(mut v, s, a, i == s.chosen, 14.0)
     v.col_at("tile", i, ui.Box { w: .Fixed(TILE_W), h: .Fixed(TILE_H), gap: 6.0, align: .Center, pad: ui.Insets { left: 4.0, right: 4.0, top: 9.0, bottom: 0.0 }, style: look }) { mut v =>
         v.on_click(.FindRun { row: i })
         v.describe_click_label(s.found[i].name)
         v.row("i", ui.Box { w: .Fixed(40.0), h: .Fixed(40.0), align: .Center, justify: .Center }) { mut v =>
             if !s.found[i].image.is_none() { v.image("p", ui.Size { w: 40.0, h: 40.0 }, s.found[i].image) }
         }
-        v.row("n", ui.Box { w: .Fixed(TILE_W - 8.0), h: .Fixed(17.0), justify: .Center }) { mut v => line(mut v, "t", s.found[i].name, 12.0, 0u8, white(0.9)) }
+        v.row("n", ui.Box { w: .Fixed(TILE_W - 8.0), h: .Fixed(17.0), justify: .Center }) { mut v => line(mut v, "t", s.found[i].name, 12.0, 0u8, pen(s, 0.9)) }
     }
     picks(mut v, i, x, y)
 }
 /// A file that was open lately.
 fn recent_cell(mut v: ui.View<Msg>, s: State, i: u64, a: f32, x: f32, y: f32) {
     let w = (START_IN - 8.0) / 2.0
-    let look = spot(mut v, a, i == s.chosen, 11.0)
+    let look = spot(mut v, s, a, i == s.chosen, 11.0)
     v.row_at("file", i, ui.Box { w: .Fixed(w), h: .Fixed(42.0), gap: 11.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: look }) { mut v =>
         v.on_click(.FindRun { row: i })
         v.describe_click_label(s.found[i].name)
         v.row("i", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center }) { mut v =>
-            if !s.found[i].image.is_none() { v.image("p", ui.Size { w: 26.0, h: 26.0 }, s.found[i].image) } else { sign(mut v, "s", "doc", 16.0, white(0.6)) }
+            if !s.found[i].image.is_none() { v.image("p", ui.Size { w: 26.0, h: 26.0 }, s.found[i].image) } else { sign(mut v, "s", "doc", 16.0, pen(s, 0.6)) }
         }
         v.col("n", ui.Box { w: .Fixed(w - 58.0), gap: 1.0 }) { mut v =>
-            v.row("a", ui.Box { w: .Fixed(w - 58.0) }) { mut v => line(mut v, "t", s.found[i].name, 13.0, ui.FACE_MEDIUM, white(0.95)) }
-            v.row("b", ui.Box { w: .Fixed(w - 58.0) }) { mut v => line(mut v, "t", s.found[i].place, 11.0, 0u8, white(0.45)) }
+            v.row("a", ui.Box { w: .Fixed(w - 58.0) }) { mut v => line(mut v, "t", s.found[i].name, 13.0, ui.FACE_MEDIUM, pen(s, 0.95)) }
+            v.row("b", ui.Box { w: .Fixed(w - 58.0) }) { mut v => line(mut v, "t", s.found[i].place, 11.0, 0u8, pen(s, 0.45)) }
         }
     }
     picks(mut v, i, x, y)
 }
 
-fn start_head(mut v: ui.View<Msg>, key: str, a: f32, name: str, more: str, go: str, all: bool) {
+fn start_head(mut v: ui.View<Msg>, s: State, key: str, a: f32, name: str, more: str, go: str, all: bool) {
     v.row(key, ui.Box { w: .Fixed(START_IN), h: .Fixed(HEAD_H), gap: 8.0, align: .Center, pad: ui.Insets { left: 9.0, right: 0.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: a }) }) { mut v =>
-        line(mut v, "t", name, 12.5, ui.FACE_SEMIBOLD, white(0.95))
-        line(mut v, "m", more, 11.5, 0u8, white(0.45))
+        line(mut v, "t", name, 12.5, ui.FACE_SEMIBOLD, pen(s, 0.95))
+        line(mut v, "m", more, 11.5, 0u8, pen(s, 0.45))
         v.space()
         if go.len() > 0 {
-            let look = v.style(ui.Style { radius: 8.0, corners: .Squircle, bg: .Some(card_color()), hover_bg: .Some(lifted()), pressed_bg: .Some(rim()) })
+            let look = v.style(ui.Style { radius: 8.0, corners: .Squircle, bg: .Some(card_color(s)), hover_bg: .Some(lifted(s)), pressed_bg: .Some(rim(s)) })
             v.row("go", ui.Box { w: .Hug, h: .Fixed(24.0), gap: 5.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: look }) { mut v =>
                 v.on_click(.AllApps { on: all })
                 v.describe_click_label(go)
-                if !all { sign(mut v, "b", "chevron.left", 9.0, white(0.7)) }
-                line(mut v, "t", go, 12.0, ui.FACE_MEDIUM, white(0.9))
-                if all { sign(mut v, "i", "chevron.right", 9.0, white(0.7)) }
+                if !all { sign(mut v, "b", "chevron.left", 9.0, pen(s, 0.7)) }
+                line(mut v, "t", go, 12.0, ui.FACE_MEDIUM, pen(s, 0.9))
+                if all { sign(mut v, "i", "chevron.right", 9.0, pen(s, 0.7)) }
             }
         }
     }
@@ -124,10 +124,10 @@ fn shelf(mut v: ui.View<Msg>, s: State, q: f32) {
     let recent = s.found.len() - front
     let rows = tile_rows(s.pinned, s.lately)
     let hidden = s.pinned > rows * TILE_COLS
-    start_head(mut v, "pins", a, "Pinned", if hidden { "${s.first + 1} to ${s.first + front} of ${s.pinned}" } else { "" }, "All apps", true)
+    start_head(mut v, s, "pins", a, "Pinned", if hidden { "${s.first + 1} to ${s.first + front} of ${s.pinned}" } else { "" }, "All apps", true)
     v.col("tiles", ui.Box { w: .Fixed(START_IN), h: .Fixed(rows.to_f32() * (TILE_H + 4.0)), gap: 4.0 }) { mut v =>
         if front == 0 {
-            v.row("none", ui.Box { w: .Fixed(START_IN), h: .Fixed(ROW_H), align: .Center, pad: ui.Insets.xy(9.0, 0.0) }) { mut v => line(mut v, "t", if s.installed == 0 { "Reading your apps..." } else { "Right-click an app to pin it here" }, 13.0, 0u8, white(0.5)) }
+            v.row("none", ui.Box { w: .Fixed(START_IN), h: .Fixed(ROW_H), align: .Center, pad: ui.Insets.xy(9.0, 0.0) }) { mut v => line(mut v, "t", if s.installed == 0 { "Reading your apps..." } else { "Right-click an app to pin it here" }, 13.0, 0u8, pen(s, 0.5)) }
         }
         for r in 0..rows {
             if r * TILE_COLS >= front { continue }
@@ -141,7 +141,7 @@ fn shelf(mut v: ui.View<Msg>, s: State, q: f32) {
     }
     if recent == 0 { return }
     let b = part(s, q, 2, 4)
-    start_head(mut v, "lately", b, "Recent", "", "", true)
+    start_head(mut v, s, "lately", b, "Recent", "", "", true)
     let top = START_AT + 2.0 * HEAD_H + rows.to_f32() * (TILE_H + 4.0)
     for r in 0..(recent + 1) / RECENT_COLS {
         v.row_ix(100 + r, ui.Box { w: .Fixed(START_IN), h: .Fixed(44.0), gap: 8.0 }) { mut v =>
@@ -156,28 +156,28 @@ fn shelf(mut v: ui.View<Msg>, s: State, q: f32) {
 /// All apps from A to Z, with the letters to jump to at the side.
 fn all_apps(mut v: ui.View<Msg>, s: State, a: f32) {
     let w = START_IN - GUTTER - STRIP
-    start_head(mut v, "head", a, "All apps", if s.total > 0 { "${s.total}" } else { "" }, "Pinned", false)
+    start_head(mut v, s, "head", a, "All apps", if s.total > 0 { "${s.total}" } else { "" }, "Pinned", false)
     v.row("list", ui.Box { w: .Fixed(START_IN), h: .Fixed(ROWS.to_f32() * ROW_H) }) { mut v =>
         v.col("at", ui.Box { w: .Fixed(GUTTER), h: .Fill }) { mut v =>
             for i in 0..s.found.len() {
                 v.row_ix(i, ui.Box { w: .Fixed(GUTTER), h: .Fixed(ROW_H), align: .Center, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
-                    line(mut v, "t", letter_at(s.letters, s.first + i, i == 0), 12.5, ui.FACE_SEMIBOLD, white(0.5))
+                    line(mut v, "t", letter_at(s.letters, s.first + i, i == 0), 12.5, ui.FACE_SEMIBOLD, pen(s, 0.5))
                 }
             }
         }
         v.col("rows", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
-            for i in 0..s.found.len() { start_row(mut v, i, a, i == s.chosen, w, (14.0 + GUTTER, START_AT + HEAD_H + i.to_f32() * ROW_H), s.found[i].image, "", s.found[i].name, "Open", "") }
-            if s.found.len() == 0 { line(mut v, "wait", "Reading your apps...", 13.0, 0u8, white(0.5)) }
+            for i in 0..s.found.len() { start_row(mut v, s, i, a, i == s.chosen, w, (14.0 + GUTTER, START_AT + HEAD_H + i.to_f32() * ROW_H), s.found[i].image, "", s.found[i].name, "Open", "") }
+            if s.found.len() == 0 { line(mut v, "wait", "Reading your apps...", 13.0, 0u8, pen(s, 0.5)) }
         }
         let high = std.num.min<f32>(ROWS.to_f32() * ROW_H / std.num.max<f32>(s.letters.len().to_f32(), 1.0), 18.0)
         let now = letter_at(s.letters, s.first, true)
         v.col("strip", ui.Box { w: .Fixed(STRIP), h: .Fill, align: .End, justify: .Center }) { mut v =>
             for i in 0..s.letters.len() {
-                let look = v.style(ui.Style { radius: 5.0, hover_bg: .Some(grey(62u8)), pressed_bg: .Some(grey(78u8)) })
+                let look = v.style(ui.Style { radius: 5.0, hover_bg: .Some(tone(s, 62u8)), pressed_bg: .Some(tone(s, 78u8)) })
                 v.row_ix(i, ui.Box { w: .Fixed(20.0), h: .Fixed(high), align: .Center, justify: .Center, style: look }) { mut v =>
                     v.on_click(.FindJump { at: s.letters[i].at })
                     v.describe_click_label("Apps with ${s.letters[i].name}")
-                    line(mut v, "t", s.letters[i].name, 10.0, ui.FACE_SEMIBOLD, white(if s.letters[i].name == now { 1.0 } else { 0.45 }))
+                    line(mut v, "t", s.letters[i].name, 10.0, ui.FACE_SEMIBOLD, pen(s, if s.letters[i].name == now { 1.0 } else { 0.45 }))
                 }
             }
         }
@@ -187,12 +187,12 @@ fn all_apps(mut v: ui.View<Msg>, s: State, a: f32) {
 fn power(mut v: ui.View<Msg>, s: State, key: str, icon: str, label: str, what: u32) {
     let hot = s.armed == what
     let w = points(mut v, "power.${key}", if hot { 104.0 } else { 48.0 })
-    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(if hot { red() } else { card_color() }), hover_bg: .Some(if hot { red() } else { lifted() }), pressed_bg: .Some(rim()), clip_children: true })
+    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(if hot { red() } else { card_color(s) }), hover_bg: .Some(if hot { red() } else { lifted(s) }), pressed_bg: .Some(rim(s)), clip_children: true })
     v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(40.0), gap: 7.0, align: .Center, justify: .Center, style: look }) { mut v =>
         v.on_click(.Power { what })
         v.describe_click_label(label)
         // Once pressed it says what the second press will do.
-        if hot { line(mut v, "t", "${label}?", 12.0, ui.FACE_MEDIUM, white(0.95)) } else { sign(mut v, "i", icon, 16.0, white(0.9)) }
+        if hot { line(mut v, "t", "${label}?", 12.0, ui.FACE_MEDIUM, pen(s, 0.95)) } else { sign(mut v, "i", icon, 16.0, pen(s, 0.9)) }
     }
 }
 
@@ -210,28 +210,28 @@ fn pick_menu(mut v: ui.View<Msg>, s: State, e: Entry) {
     let y = std.num.clamp<f32>(s.pick_y, 8.0, start_height() - high - 8.0)
     v.col("pick", ui.Box { w: .Fixed(START_W), h: .Fixed(start_height()), pad: ui.Insets { left: x, right: 0.0, top: y, bottom: 0.0 } }) { mut v =>
         v.on_click(.PickOff)
-        let look = v.style(ui.Style { opacity: std.num.max<f32>(ui.clamp01(q * 1.6), 0.02), radius: 17.0, corners: .Squircle, bg: .Some(grey(36u8)), color: .Some(white(1.0)), border_w: 1.0, border: .Some(grey(62u8)), pad: ui.Insets.all(6.0) })
+        let look = v.style(ui.Style { opacity: std.num.max<f32>(ui.clamp01(q * 1.6), 0.02), radius: 17.0, corners: .Squircle, bg: .Some(tone(s, 36u8)), color: .Some(pen(s, 1.0)), border_w: 1.0, border: .Some(tone(s, 62u8)), pad: ui.Insets.all(6.0) })
         v.col("menu", ui.Box { w: .Fixed(MENU_W), h: .Hug, style: look }) { mut v =>
-            v.row("name", ui.Box { w: .Fixed(MENU_W - 12.0), h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => v.row("t", ui.Box { w: .Fixed(MENU_W - 36.0) }) { mut v => line(mut v, "l", e.name, 12.0, ui.FACE_SEMIBOLD, white(0.5)) } }
-            menu_item(mut v, "open", "arrow.up.right.square", "Open", .PickDo { what: DO_OPEN })
-            if admin { menu_item(mut v, "admin", "bolt", "Run as administrator", .PickDo { what: DO_ADMIN }) }
-            if !file { menu_item(mut v, "pin", if pinned { "pin.fill" } else { "pin" }, if pinned { "Unpin from Start" } else { "Pin to Start" }, .PickDo { what: DO_SHELF }) }
-            if pinned && !file { menu_item(mut v, "first", "arrow.up", "Move to the front", .PickDo { what: DO_FIRST }) }
-            if app { menu_item(mut v, "bar", if s.pick_barred { "pin.fill" } else { "pin" }, if s.pick_barred { "Unpin from the bar" } else { "Pin to the bar" }, .PickDo { what: DO_BAR }) }
-            if place || file { menu_item(mut v, "where", "folder", if file { "Show in its folder" } else { "Open file location" }, .PickDo { what: DO_WHERE }) }
-            if file { menu_item(mut v, "copy", "doc.on.doc", "Copy its path", .PickDo { what: DO_PATH }) }
+            v.row("name", ui.Box { w: .Fixed(MENU_W - 12.0), h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => v.row("t", ui.Box { w: .Fixed(MENU_W - 36.0) }) { mut v => line(mut v, "l", e.name, 12.0, ui.FACE_SEMIBOLD, pen(s, 0.5)) } }
+            menu_item(mut v, s, "open", "arrow.up.right.square", "Open", .PickDo { what: DO_OPEN })
+            if admin { menu_item(mut v, s, "admin", "bolt", "Run as administrator", .PickDo { what: DO_ADMIN }) }
+            if !file { menu_item(mut v, s, "pin", if pinned { "pin.fill" } else { "pin" }, if pinned { "Unpin from Start" } else { "Pin to Start" }, .PickDo { what: DO_SHELF }) }
+            if pinned && !file { menu_item(mut v, s, "first", "arrow.up", "Move to the front", .PickDo { what: DO_FIRST }) }
+            if app { menu_item(mut v, s, "bar", if s.pick_barred { "pin.fill" } else { "pin" }, if s.pick_barred { "Unpin from the bar" } else { "Pin to the bar" }, .PickDo { what: DO_BAR }) }
+            if place || file { menu_item(mut v, s, "where", "folder", if file { "Show in its folder" } else { "Open file location" }, .PickDo { what: DO_WHERE }) }
+            if file { menu_item(mut v, s, "copy", "doc.on.doc", "Copy its path", .PickDo { what: DO_PATH }) }
             if s.pick_can {
-                rule(mut v, "r")
+                rule(mut v, s, "r")
                 // The second press does it; until then it says what goes.
                 if s.sure.len() > 0 {
                     let hot = v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(red()), hover_opacity: .Some(0.9), pressed_opacity: .Some(0.75) })
                     v.row("sure", ui.Box { w: .Fixed(MENU_W - 12.0), h: .Fixed(ITEM), gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: hot }) { mut v =>
                         v.on_click(.PickDo { what: DO_REMOVE })
                         v.describe_click_label(s.sure)
-                        sign(mut v, "i", "trash", 14.0, white(0.95))
-                        v.row("t", ui.Box { w: .Fixed(MENU_W - 70.0) }) { mut v => line(mut v, "l", s.sure, 13.0, ui.FACE_MEDIUM, white(1.0)) }
+                        sign(mut v, "i", "trash", 14.0, pen(s, 0.95))
+                        v.row("t", ui.Box { w: .Fixed(MENU_W - 70.0) }) { mut v => line(mut v, "l", s.sure, 13.0, ui.FACE_MEDIUM, pen(s, 1.0)) }
                     }
-                } else { menu_item(mut v, "remove", "trash", "Uninstall", .PickDo { what: DO_REMOVE }) }
+                } else { menu_item(mut v, s, "remove", "trash", "Uninstall", .PickDo { what: DO_REMOVE }) }
             }
         }
     }
@@ -252,7 +252,7 @@ fn start_panel(mut v: ui.View<Msg>, s: State, q: f32) {
     v.stack("in", ui.Box { w: .Fixed(START_W), h: .Fixed(start_height()) }) { mut v =>
         v.col("body", ui.Box { w: .Fixed(START_W), gap: 8.0, pad: ui.Insets { left: 14.0, right: 14.0, top: 14.0, bottom: 12.0 } }) { mut v =>
             // Never quite invisible: what cannot be seen cannot take the keyboard.
-            let field = v.style(ui.Style { opacity: std.num.max<f32>(part(s, q, 0, 4), 0.02), radius: 13.0, corners: .Squircle, bg: .Some(lifted()), hover_bg: .Some(lifted()), pressed_bg: .Some(lifted()), color: .Some(white(if s.query.len() > 0 { 0.97 } else { 0.5 })), font: ui.Font.sized(15.0, 0u8), pad: ui.Insets.xy(14.0, 9.0) })
+            let field = v.style(ui.Style { opacity: std.num.max<f32>(part(s, q, 0, 4), 0.02), radius: 13.0, corners: .Squircle, bg: .Some(lifted(s)), hover_bg: .Some(lifted(s)), pressed_bg: .Some(lifted(s)), color: .Some(pen(s, if s.query.len() > 0 { 0.97 } else { 0.5 })), font: ui.Font.sized(15.0, 0u8), pad: ui.Insets.xy(14.0, 9.0) })
             v.field("find", "Search apps, files, settings and the web", s.query, ui.FieldSpec { w: .Fixed(w), h: .Fixed(40.0), style: field }) { move text => .Find { text: move text } }
             v.on_key(.Enter, ui.Mods {}, .FindRun { row: s.chosen })
             v.on_key(.Down, ui.Mods {}, .FindStep { x: 0, y: 1 })
@@ -268,8 +268,8 @@ fn start_panel(mut v: ui.View<Msg>, s: State, q: f32) {
             v.col("rows", ui.Box { w: .Fixed(w), h: .Fixed(START_BODY) }) { mut v =>
                 if on_shelf(s) { shelf(mut v, s, q) } else if s.query.len() == 0 { all_apps(mut v, s, a) } else {
                     let n = s.found.len()
-                    for i in 0..n { start_row(mut v, i, a, i == s.chosen, w, (14.0, START_AT + i.to_f32() * ROW_H), s.found[i].image, "", s.found[i].name, "Open", s.found[i].place) }
-                    if s.answer.len() > 0 { start_row(mut v, n, a, s.chosen >= n, w, (0.0, 0.0), ui.ImageId.none(), "plus", "= ${s.answer}", "Copy", "") } else { start_row(mut v, n, a, s.chosen >= n, w, (0.0, 0.0), ui.ImageId.none(), "globe", "Search the web for \"${s.query}\"", "Browser", "") }
+                    for i in 0..n { start_row(mut v, s, i, a, i == s.chosen, w, (14.0, START_AT + i.to_f32() * ROW_H), s.found[i].image, "", s.found[i].name, "Open", s.found[i].place) }
+                    if s.answer.len() > 0 { start_row(mut v, s, n, a, s.chosen >= n, w, (0.0, 0.0), ui.ImageId.none(), "plus", "= ${s.answer}", "Copy", "") } else { start_row(mut v, s, n, a, s.chosen >= n, w, (0.0, 0.0), ui.ImageId.none(), "globe", "Search the web for \"${s.query}\"", "Browser", "") }
                 }
             }
             v.on_input { move e =>
@@ -280,12 +280,12 @@ fn start_panel(mut v: ui.View<Msg>, s: State, q: f32) {
             }
             v.row("low", ui.Box { w: .Fixed(w), h: .Fixed(44.0), gap: 6.0, align: .Center, style: low }) { mut v =>
                 if s.name.len() > 0 {
-                    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, hover_bg: .Some(lifted()), pressed_bg: .Some(rim()) })
+                    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, hover_bg: .Some(lifted(s)), pressed_bg: .Some(rim(s)) })
                     v.row("me", ui.Box { w: .Hug, h: .Fixed(40.0), gap: 9.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: look }) { mut v =>
                         v.on_click(.Account)
                         v.describe_click_label("Your account")
-                        sign(mut v, "i", "person", 15.0, white(0.8))
-                        line(mut v, "t", s.name, 13.0, ui.FACE_MEDIUM, white(0.9))
+                        sign(mut v, "i", "person", 15.0, pen(s, 0.8))
+                        line(mut v, "t", s.name, 13.0, ui.FACE_MEDIUM, pen(s, 0.9))
                     }
                 }
                 v.space()
@@ -314,7 +314,7 @@ fn task_button(mut v: ui.View<Msg>, s: State, i: u64) {
     let h = even(s, 36.0)
     let icon = even(s, 26.0)
     let middle = if has(s, P_MIDDLE) { 3u32 } else { 1u32 }
-    let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(if on { white(0.12) } else { ui.Color.clear() }), hover_bg: .Some(white(0.17)), pressed_bg: .Some(white(0.26)) })
+    let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(if on { pen(s, 0.12) } else { ui.Color.clear() }), hover_bg: .Some(pen(s, 0.17)), pressed_bg: .Some(pen(s, 0.26)) })
     // The mark: none for a pin that isn't running, a dot for an open app, a line for the one in use.
     let mark = v.spring("mark.${id}", if on { 14.0 } else if t.windows > 1u32 { 10.0 } else if t.windows > 0u32 { 4.0 } else { 0.0 }, motion.REFLOW)
     v.stack_at("task", id.to_u64(), ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
@@ -331,7 +331,7 @@ fn task_button(mut v: ui.View<Msg>, s: State, i: u64) {
                     }
                 }
                 v.describe_click_label(s.tasks[i].name)
-                if !s.tasks[i].image.is_none() { v.image("i", ui.Size { w: icon, h: icon }, s.tasks[i].image) } else { sign(mut v, "s", "doc", z(s, 18.0), white(0.8)) }
+                if !s.tasks[i].image.is_none() { v.image("i", ui.Size { w: icon, h: icon }, s.tasks[i].image) } else { sign(mut v, "s", "doc", z(s, 18.0), pen(s, 0.8)) }
             }
             v.on_input { move e =>
                 match e.kind {
@@ -347,13 +347,13 @@ fn task_button(mut v: ui.View<Msg>, s: State, i: u64) {
             }
         }
         v.col("m", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .End, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: 1.0 } }) { mut v =>
-            v.rect("d", ui.Box { w: .Fixed(mark), h: .Fixed(3.0), style: v.style(ui.Style { radius: 1.5, bg: .Some(if t.asks != 0u32 { orange() } else if on { white(0.95) } else { white(0.5) }) }) })
+            v.rect("d", ui.Box { w: .Fixed(mark), h: .Fixed(3.0), style: v.style(ui.Style { radius: 1.5, bg: .Some(if t.asks != 0u32 { orange(s) } else if on { pen(s, 0.95) } else { pen(s, 0.5) }) }) })
         }
     }
 }
 
 fn tasks(mut v: ui.View<Msg>, s: State, w: f32) {
-    let look = v.style(ui.Style { radius: pill_high(s) / 2.0, corners: .Squircle, bg: .Some(base(s)), color: .Some(white(1.0)), border_w: 1.0, border: .Some(rim()), clip_children: true, pad: ui.Insets.xy(4.0, 0.0) })
+    let look = v.style(ui.Style { radius: pill_high(s) / 2.0, corners: .Squircle, bg: .Some(base(s)), color: .Some(pen(s, 1.0)), border_w: 1.0, border: .Some(rim(s)), clip_children: true, pad: ui.Insets.xy(4.0, 0.0) })
     v.row("tasks", ui.Box { w: .Fixed(w), h: .Fixed(pill_high(s)), align: .Center, style: look }) { mut v =>
         for i in 0..s.tasks.len() { task_button(mut v, s, i) }
     }
@@ -364,18 +364,18 @@ fn tasks(mut v: ui.View<Msg>, s: State, w: f32) {
 const MENU_W: f32 = 270.0
 const ITEM: f32 = 34.0
 
-fn menu_item(mut v: ui.View<Msg>, key: str, icon: str, text: str, move msg: Msg) {
-    let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(white(0.11)), pressed_bg: .Some(white(0.18)) })
+fn menu_item(mut v: ui.View<Msg>, s: State, key: str, icon: str, text: str, move msg: Msg) {
+    let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(pen(s, 0.11)), pressed_bg: .Some(pen(s, 0.18)) })
     v.row(key, ui.Box { w: .Fixed(MENU_W - 12.0), h: .Fixed(ITEM), gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
         v.on_click(msg.clone())
         v.describe_click_label(text)
-        sign(mut v, "i", icon, 14.0, white(0.8))
-        v.row("t", ui.Box { w: .Fixed(MENU_W - 70.0) }) { mut v => line(mut v, "l", text, 13.0, ui.FACE_MEDIUM, white(0.95)) }
+        sign(mut v, "i", icon, 14.0, pen(s, 0.8))
+        v.row("t", ui.Box { w: .Fixed(MENU_W - 70.0) }) { mut v => line(mut v, "l", text, 13.0, ui.FACE_MEDIUM, pen(s, 0.95)) }
     }
 }
 
-fn rule(mut v: ui.View<Msg>, key: str) {
-    v.col(key, ui.Box { w: .Fixed(MENU_W - 12.0), h: .Fixed(9.0), justify: .Center }) { mut v => v.rect("l", ui.Box { w: .Fixed(MENU_W - 12.0), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(white(0.1)) }) }) }
+fn rule(mut v: ui.View<Msg>, s: State, key: str) {
+    v.col(key, ui.Box { w: .Fixed(MENU_W - 12.0), h: .Fixed(9.0), justify: .Center }) { mut v => v.rect("l", ui.Box { w: .Fixed(MENU_W - 12.0), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(pen(s, 0.1)) }) }) }
 }
 
 /// The menu below (or above) an app button: its windows, then what can be done with the app.
@@ -392,26 +392,26 @@ fn menu(mut v: ui.View<Msg>, s: State) {
     let y = away(s) + pill_high(s) - slip
     let place = ui.Insets { left: x, right: 0.0, top: if s.bottom { 0.0 } else { y }, bottom: if s.bottom { y } else { 0.0 } }
     v.col("place", ui.Box { w: .Fixed(s.wide), h: .Fill, justify: if s.bottom { .End } else { .Start }, pad: place }) { mut v =>
-        let look = v.style(ui.Style { opacity: a, radius: 17.0, corners: .Squircle, bg: .Some(base(s)), color: .Some(white(1.0)), border_w: 1.0, border: .Some(rim()), pad: ui.Insets.all(6.0) })
+        let look = v.style(ui.Style { opacity: a, radius: 17.0, corners: .Squircle, bg: .Some(base(s)), color: .Some(pen(s, 1.0)), border_w: 1.0, border: .Some(rim(s)), pad: ui.Insets.all(6.0) })
         v.col("menu", ui.Box { w: .Fixed(MENU_W), h: .Hug, style: look }) { mut v =>
             if s.menu_id == 0u32 {
-                menu_item(mut v, "task", "waveform.path.ecg", "Task manager", .ManOpen)
-                menu_item(mut v, "own", "gear", "Aorta settings", .HomeTab { to: 2 })
+                menu_item(mut v, s, "task", "waveform.path.ecg", "Task manager", .ManOpen)
+                menu_item(mut v, s, "own", "gear", "Aorta settings", .HomeTab { to: 2 })
             } else {
                 let id = s.menu_id
-                v.row("name", ui.Box { w: .Fixed(MENU_W - 12.0), h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => v.row("t", ui.Box { w: .Fixed(MENU_W - 36.0) }) { mut v => line(mut v, "l", s.tasks[at].name, 12.0, ui.FACE_SEMIBOLD, white(0.5)) } }
+                v.row("name", ui.Box { w: .Fixed(MENU_W - 12.0), h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => v.row("t", ui.Box { w: .Fixed(MENU_W - 36.0) }) { mut v => line(mut v, "l", s.tasks[at].name, 12.0, ui.FACE_SEMIBOLD, pen(s, 0.5)) } }
                 for i in 0..s.menu.len() {
-                    let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(white(0.11)), pressed_bg: .Some(white(0.18)) })
+                    let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(pen(s, 0.11)), pressed_bg: .Some(pen(s, 0.18)) })
                     v.row_at("w", i, ui.Box { w: .Fixed(MENU_W - 12.0), h: .Fixed(ITEM), gap: 4.0, align: .Center, pad: ui.Insets { left: 10.0, right: 5.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
                         v.on_click(.Task { id, what: 4u32, ix: i })
-                        v.row("t", ui.Box { w: .Fixed(MENU_W - 58.0) }) { mut v => line(mut v, "l", s.menu[i], 13.0, 0u8, white(0.95)) }
-                        glyph(mut v, "x", "xmark", "Close this window", 24.0, 10.0, 0.7, .Task { id, what: 5u32, ix: i })
+                        v.row("t", ui.Box { w: .Fixed(MENU_W - 58.0) }) { mut v => line(mut v, "l", s.menu[i], 13.0, 0u8, pen(s, 0.95)) }
+                        glyph(mut v, s, "x", "xmark", "Close this window", 24.0, 10.0, 0.7, .Task { id, what: 5u32, ix: i })
                     }
                 }
-                if s.menu.len() > 0 { rule(mut v, "r") }
-                menu_item(mut v, "new", "plus", if s.menu.len() > 0 { "Open another" } else { "Open" }, .Task { id, what: 1u32, ix: 0 })
-                menu_item(mut v, "pin", if s.tasks[at].info.pinned != 0u32 { "pin.fill" } else { "pin" }, if s.tasks[at].info.pinned != 0u32 { "Unpin" } else { "Pin to the bar" }, .Task { id, what: 2u32, ix: 0 })
-                if s.menu.len() > 1 { menu_item(mut v, "all", "xmark", "Close all ${s.menu.len()} windows", .Task { id, what: 3u32, ix: 0 }) }
+                if s.menu.len() > 0 { rule(mut v, s, "r") }
+                menu_item(mut v, s, "new", "plus", if s.menu.len() > 0 { "Open another" } else { "Open" }, .Task { id, what: 1u32, ix: 0 })
+                menu_item(mut v, s, "pin", if s.tasks[at].info.pinned != 0u32 { "pin.fill" } else { "pin" }, if s.tasks[at].info.pinned != 0u32 { "Unpin" } else { "Pin to the bar" }, .Task { id, what: 2u32, ix: 0 })
+                if s.menu.len() > 1 { menu_item(mut v, s, "all", "xmark", "Close all ${s.menu.len()} windows", .Task { id, what: 3u32, ix: 0 }) }
             }
         }
     }

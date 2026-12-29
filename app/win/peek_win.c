@@ -89,6 +89,8 @@ static void show(uint32_t app) {
     }
     if (!g_n) { hide(); return; }
     int slip = fresh ? px(8) * (bar_bottom() ? 1 : -1) : 0;
+    DWORD rim = bar_is_light() ? RGB(206, 206, 212) : RGB(44, 44, 48); // DWMWA_BORDER_COLOR
+    (void)DwmSetWindowAttribute(g_me, 34, &rim, sizeof rim);
     (void)SetWindowPos(g_me, HWND_TOPMOST, x, y + slip, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     (void)InvalidateRect(g_me, NULL, FALSE);
     (void)UpdateWindow(g_me);
@@ -123,20 +125,21 @@ static void paint(void) {
     HDC d = CreateCompatibleDC(to);
     HBITMAP b = CreateCompatibleBitmap(to, all.right, all.bottom);
     HGDIOBJ old = SelectObject(d, b);
-    (void)SetDCBrushColor(d, RGB(20, 20, 23));
+    bool light = bar_is_light();
+    (void)SetDCBrushColor(d, light ? RGB(246, 246, 249) : RGB(20, 20, 23));
     (void)FillRect(d, &all, GetStockObject(DC_BRUSH));
     (void)SetBkMode(d, TRANSPARENT);
     for (uint32_t i = 0; i < g_n; i++) {
         RECT r = g_cells[i].cell, t;
         bool hot = (int)i == g_hot;
-        if (hot) round_box(d, r, px(14), RGB(46, 46, 51));
+        if (hot) round_box(d, r, px(14), light ? RGB(226, 226, 232) : RGB(46, 46, 51));
         t = (RECT){ r.left + px(9), r.top, r.right - px(hot ? CLOSE + 8 : 9), r.top + px(HEAD) };
         (void)SelectObject(d, g_font);
-        (void)SetTextColor(d, RGB(240, 240, 242));
+        (void)SetTextColor(d, light ? RGB(26, 26, 31) : RGB(240, 240, 242));
         (void)DrawTextW(d, g_cells[i].title, -1, &t, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
         if (hot) {
             RECT x = { r.right - px(CLOSE + 4), r.top + px(3), r.right - px(4), r.top + px(3 + CLOSE) };
-            if (g_on_x) round_box(d, x, px(12), RGB(214, 62, 58));
+            if (g_on_x) { round_box(d, x, px(12), RGB(214, 62, 58)); (void)SetTextColor(d, RGB(255, 255, 255)); }
             (void)SelectObject(d, g_signs);
             (void)DrawTextW(d, L"\xE8BB", 1, &x, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
         }
@@ -195,9 +198,8 @@ static DWORD WINAPI run(void *up) {
     (void)RegisterClassW(&wc);
     g_me = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, L"AortaPeek", L"Windows", WS_POPUP, 0, 0, 10, 10, NULL, NULL, wc.hInstance, NULL);
     if (g_me) {
-        DWORD rounded = 2, rim = RGB(44, 44, 48);  // DWMWA_WINDOW_CORNER_PREFERENCE, DWMWA_BORDER_COLOR
+        DWORD rounded = 2;                        // DWMWA_WINDOW_CORNER_PREFERENCE
         (void)DwmSetWindowAttribute(g_me, 33, &rounded, sizeof rounded);
-        (void)DwmSetWindowAttribute(g_me, 34, &rim, sizeof rim);
     }
     (void)SetEvent((HANDLE)up);
     MSG m;

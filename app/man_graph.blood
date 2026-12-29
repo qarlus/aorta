@@ -12,7 +12,7 @@ fn things(m: Man) -> Vec<Thing> {
     for i in 0..m.gpus.len() { out.push(Thing { kind: 4u32, ix: i, id: m.gpus[i].luid ^ 0x47 }) }
     out
 }
-fn ink_of(m: Man, kind: u32) -> ui.Color { if kind == 0u32 { accent(m.s) } else if kind == 1u32 { ui.Color.srgb(168u8, 128u8, 255u8, 1.0) } else if kind == 2u32 { green() } else if kind == 3u32 { orange() } else { ui.Color.srgb(255u8, 104u8, 148u8, 1.0) } }
+fn ink_of(m: Man, kind: u32) -> ui.Color { if kind == 0u32 { accent(m.s) } else if kind == 1u32 { accent_of(m.s, 3u32) } else if kind == 2u32 { green(m.s) } else if kind == 3u32 { orange(m.s) } else { accent_of(m.s, 4u32) } }
 fn thing_name(m: Man, t: Thing) -> str {
     if t.kind == 0u32 { "CPU" } else if t.kind == 1u32 { "Memory" }
     else if t.kind == 2u32 { let l = name_of(m.disks[t.ix].letters); if l.len() > 0 { "Disk ${m.disks[t.ix].ix} (${l})" } else { "Disk ${m.disks[t.ix].ix}" } }
@@ -37,12 +37,12 @@ fn past_of(m: Man, id: u64, which: u64) -> Vec<f32> {
 fn most_of(points: Vec<f32>) -> f32 { let most: f32 = 0.0; for p in points { most = std.num.max<f32>(most, p) }; most }
 
 /// The last minute, newest at the right. `under`: a second row of points, drawn as a paler line.
-fn plot(mut v: ui.View<Msg>, key: str, w: f32, h: f32, points: Vec<f32>, under: Vec<f32>, top: f32, color: ui.Color, small_one: bool) {
-    let look = v.style(ui.Style { radius: if small_one { 5.0 } else { 9.0 }, bg: .Some(on_paper(color, 0.05)), border_w: 1.0, border: .Some(on_paper(color, if small_one { 0.35 } else { 0.45 })), clip_children: true })
+fn plot(mut v: ui.View<Msg>, s: State, key: str, w: f32, h: f32, points: Vec<f32>, under: Vec<f32>, top: f32, color: ui.Color, small_one: bool) {
+    let look = v.style(ui.Style { radius: if small_one { 5.0 } else { 9.0 }, bg: .Some(on_paper(s, color, 0.05)), border_w: 1.0, border: .Some(on_paper(s, color, if small_one { 0.35 } else { 0.45 })), clip_children: true })
     v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h), style: look }) { mut v =>
         v.canvas("g", ui.Size { w, h }) { mut c, _t =>
             if !small_one {
-                let grid = ui.canvas.StrokeStyle { width: 1.0, ink: on_paper(color, 0.13) }
+                let grid = ui.canvas.StrokeStyle { width: 1.0, ink: on_paper(s, color, 0.13) }
                 for i in 1..4u64 { let y = std.f32.round(h * i.to_f32() / 4.0) + 0.5; c.line(ui.canvas.Pt.new(0.0, y), ui.canvas.Pt.new(w, y), grid) }
                 for i in 1..6u64 { let x = std.f32.round(w * i.to_f32() / 6.0) + 0.5; c.line(ui.canvas.Pt.new(x, 0.0), ui.canvas.Pt.new(x, h), grid) }
             }
@@ -58,12 +58,12 @@ fn plot(mut v: ui.View<Msg>, key: str, w: f32, h: f32, points: Vec<f32>, under: 
                     let a = ui.canvas.Pt.new(from + (i - 1).to_f32() * step, h - 1.5 - ui.clamp01(some[i - 1] / top) * room)
                     let b = ui.canvas.Pt.new(from + i.to_f32() * step, h - 1.5 - ui.clamp01(some[i] / top) * room)
                     if k == 0 {
-                        let fill = on_paper(color, 0.16)
+                        let fill = on_paper(s, color, 0.16)
                         // A little too wide, as their soft edges would leave a gap between them.
                         c.tri_solid(a, ui.canvas.Pt.new(b.x + 0.7, b.y), ui.canvas.Pt.new(b.x + 0.7, h), fill, 0u32)
                         c.tri_solid(a, ui.canvas.Pt.new(b.x + 0.7, h), ui.canvas.Pt.new(a.x, h), fill, 0u32)
                     }
-                    c.line(a, b, ui.canvas.StrokeStyle { width: if small_one { 1.3 } else { 1.6 }, ink: if k == 0 { color } else { on_paper(color, 0.5) }, caps: 3u32 })
+                    c.line(a, b, ui.canvas.StrokeStyle { width: if small_one { 1.3 } else { 1.6 }, ink: if k == 0 { color } else { on_paper(s, color, 0.5) }, caps: 3u32 })
                 }
             }
         }
@@ -81,16 +81,16 @@ fn man_perf(mut v: ui.View<Msg>, m: Man, w: f32, h: f32) {
             for i in 0..all.len() {
                 let t = all[i]
                 let on = i == at
-                v.row_ix(i, ui.Box { w: .Fixed(THING_W), h: .Fixed(high), gap: 10.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(if on { grey(48u8) } else { ui.Color.clear() }), hover_bg: .Some(grey(if on { 48u8 } else { 32u8 })) }) }) { mut v =>
+                v.row_ix(i, ui.Box { w: .Fixed(THING_W), h: .Fixed(high), gap: 10.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(if on { tone(m.s, 48u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(m.s, if on { 48u8 } else { 32u8 })) }) }) { mut v =>
                     v.on_click(mm(.Look { id: t.id }))
                     v.describe_click_label(thing_name(m, t))
                     let points = past_of(m, t.id, 0)
                     let up = if t.kind == 3u32 { past_of(m, t.id, 1) } else { [] }
                     let top: f32 = if t.kind == 3u32 { ceiling(std.num.max<f32>(most_of(points), most_of(up)), 100000.0) } else { 100.0 }
-                    plot(mut v, "p", 56.0, std.num.min<f32>(38.0, high - 10.0), points, up, top, ink_of(m, t.kind), true)
+                    plot(mut v, m.s, "p", 56.0, std.num.min<f32>(38.0, high - 10.0), points, up, top, ink_of(m, t.kind), true)
                     v.col("t", ui.Box { w: .Fixed(THING_W - 84.0), gap: 1.0 }) { mut v =>
-                        line(mut v, "n", thing_name(m, t), 13.0, ui.FACE_MEDIUM, white(0.95))
-                        line(mut v, "v", thing_now(m, t), 11.0, 0u8, white(0.6))
+                        line(mut v, "n", thing_name(m, t), 13.0, ui.FACE_MEDIUM, pen(m.s, 0.95))
+                        line(mut v, "v", thing_now(m, t), 11.0, 0u8, pen(m.s, 0.6))
                     }
                 }
             }
@@ -101,15 +101,15 @@ fn man_perf(mut v: ui.View<Msg>, m: Man, w: f32, h: f32) {
 }
 
 /// Names with their numbers, `per` beside each other.
-fn facts_of(mut v: ui.View<Msg>, key: str, w: f32, per: u64, facts: Vec<(str, str)>) {
+fn facts_of(mut v: ui.View<Msg>, s: State, key: str, w: f32, per: u64, facts: Vec<(str, str)>) {
     let each = w / per.to_f32()
     v.col(key, ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
         for r in 0..(facts.len() + per - 1) / per {
             v.row_ix(r, ui.Box { w: .Fixed(w) }) { mut v =>
                 for i in r * per..std.num.min<u64>(r * per + per, facts.len()) {
                     v.col_ix(i, ui.Box { w: .Fixed(each - 6.0), gap: 0.0 }) { mut v =>
-                        line(mut v, "n", facts[i].0, 11.5, 0u8, white(0.55))
-                        line(mut v, "v", facts[i].1, 17.0, ui.FACE_MEDIUM, white(0.97))
+                        line(mut v, "n", facts[i].0, 11.5, 0u8, pen(s, 0.55))
+                        line(mut v, "v", facts[i].1, 17.0, ui.FACE_MEDIUM, pen(s, 0.97))
                     }
                     v.spacer("s${i}", .Fixed(6.0), .Fixed(1.0))
                 }
@@ -117,22 +117,22 @@ fn facts_of(mut v: ui.View<Msg>, key: str, w: f32, per: u64, facts: Vec<(str, st
         }
     }
 }
-fn list_of(mut v: ui.View<Msg>, key: str, w: f32, label: f32, facts: Vec<(str, str)>) {
+fn list_of(mut v: ui.View<Msg>, s: State, key: str, w: f32, label: f32, facts: Vec<(str, str)>) {
     v.col(key, ui.Box { w: .Fixed(w), gap: 3.0 }) { mut v =>
         for i in 0..facts.len() {
             if facts[i].1.len() == 0 { continue }
             v.row_ix(i, ui.Box { w: .Fixed(w), h: .Fixed(18.0), align: .Center }) { mut v =>
-                v.row("n", ui.Box { w: .Fixed(label) }) { mut v => line(mut v, "t", facts[i].0, 12.0, 0u8, white(0.55)) }
-                v.row("v", ui.Box { w: .Fixed(w - label) }) { mut v => line(mut v, "t", facts[i].1, 12.0, ui.FACE_MEDIUM, white(0.92)) }
+                v.row("n", ui.Box { w: .Fixed(label) }) { mut v => line(mut v, "t", facts[i].0, 12.0, 0u8, pen(s, 0.55)) }
+                v.row("v", ui.Box { w: .Fixed(w - label) }) { mut v => line(mut v, "t", facts[i].1, 12.0, ui.FACE_MEDIUM, pen(s, 0.92)) }
             }
         }
     }
 }
-fn caption(mut v: ui.View<Msg>, key: str, w: f32, left: str, right: str) {
+fn caption(mut v: ui.View<Msg>, s: State, key: str, w: f32, left: str, right: str) {
     v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(16.0), align: .Center }) { mut v =>
-        line(mut v, "l", left, 11.5, 0u8, white(0.5))
+        line(mut v, "l", left, 11.5, 0u8, pen(s, 0.5))
         v.space()
-        line(mut v, "r", right, 11.5, 0u8, white(0.5))
+        line(mut v, "r", right, 11.5, 0u8, pen(s, 0.5))
     }
 }
 fn cache(kb: u32) -> str { if kb == 0u32 { "" } else if kb < 1024u32 { "${kb} KB" } else { "${one_place(kb.to_f64() / 1024.0)} MB" } }
@@ -141,9 +141,9 @@ fn thing_page(mut v: ui.View<Msg>, m: Man, t: Thing, w: f32, h: f32) {
     let p = m.perf
     let what = if t.kind == 0u32 { name_of(p.name) } else if t.kind == 1u32 { "${gigs(p.mem_all)} GB" } else if t.kind == 2u32 { name_of(m.disks[t.ix].name) } else if t.kind == 3u32 { name_of(m.nets[t.ix].what) } else { name_of(m.gpus[t.ix].name) }
     v.row("title", ui.Box { w: .Fixed(w), h: .Fixed(30.0), align: .Center, gap: 12.0 }) { mut v =>
-        line(mut v, "n", thing_name(m, t), 18.0, ui.FACE_SEMIBOLD, white(1.0))
+        line(mut v, "n", thing_name(m, t), 18.0, ui.FACE_SEMIBOLD, pen(m.s, 1.0))
         v.space()
-        v.row("w", ui.Box { w: .Fixed(w * 0.62), justify: .End }) { mut v => line(mut v, "t", what, 12.5, 0u8, white(0.65)) }
+        v.row("w", ui.Box { w: .Fixed(w * 0.62), justify: .End }) { mut v => line(mut v, "t", what, 12.5, 0u8, pen(m.s, 0.65)) }
     }
     if t.kind == 0u32 { cpu_page(mut v, m, w, h) } else if t.kind == 1u32 { mem_page(mut v, m, w, h) } else if t.kind == 2u32 { disk_page(mut v, m, t, w, h) } else if t.kind == 3u32 { net_page(mut v, m, t, w, h) } else { gpu_page(mut v, m, t, w, h) }
 }
@@ -157,9 +157,9 @@ fn cpu_page(mut v: ui.View<Msg>, m: Man, w: f32, h: f32) {
     let p = m.perf
     let ink = ink_of(m, 0u32)
     v.row("cap", ui.Box { w: .Fixed(w), h: .Fixed(24.0), align: .Center }) { mut v =>
-        line(mut v, "l", "% in use, ${minute}", 11.5, 0u8, white(0.5))
+        line(mut v, "l", "% in use, ${minute}", 11.5, 0u8, pen(m.s, 0.5))
         v.space()
-        man_button(mut v, "each", "", if m.per_core { "Show the whole" } else { "Show each processor" }, grey(40u8), true, .PerCore)
+        man_button(mut v, m.s, "each", "", if m.per_core { "Show the whole" } else { "Show each processor" }, tone(m.s, 40u8), true, .PerCore)
     }
     let n = std.num.min<u64>(p.logical.to_u64(), 128)
     if m.per_core && n > 0 {
@@ -169,12 +169,12 @@ fn cpu_page(mut v: ui.View<Msg>, m: Man, w: f32, h: f32) {
         let cw = (w - gap * (across - 1).to_f32()) / across.to_f32()
         let ch = (graph_h - gap * (rows - 1).to_f32()) / rows.to_f32()
         v.col("cores", ui.Box { w: .Fixed(w), h: .Fixed(graph_h), gap }) { mut v =>
-            for r in 0..rows { v.row_ix(r, ui.Box { w: .Fixed(w), h: .Fixed(ch), gap }) { mut v => for i in r * across..std.num.min<u64>((r + 1) * across, n) { plot(mut v, "c${i}", cw, ch, past_of(m, 1, i + 1), [], 100.0, ink, true) } } }
+            for r in 0..rows { v.row_ix(r, ui.Box { w: .Fixed(w), h: .Fixed(ch), gap }) { mut v => for i in r * across..std.num.min<u64>((r + 1) * across, n) { plot(mut v, m.s, "c${i}", cw, ch, past_of(m, 1, i + 1), [], 100.0, ink, true) } } }
         }
-    } else { plot(mut v, "all", w, graph_h, past_of(m, 1, 0), [], 100.0, ink, false) }
+    } else { plot(mut v, m.s, "all", w, graph_h, past_of(m, 1, 0), [], 100.0, ink, false) }
     v.row("facts", ui.Box { w: .Fixed(w) }) { mut v =>
-        facts_of(mut v, "a", left, 3, [("In use", share_pct(p.cpu)), ("Speed", "${std.text.fmt_f32_fixed(p.ghz, 2)} GHz"), ("Up time", time_up(p.up)), ("Processes", grouped(p.procs.to_u64())), ("Threads", grouped(p.threads.to_u64())), ("Handles", grouped(p.handles.to_u64()))])
-        list_of(mut v, "b", w - left, 122.0, [("Base speed", "${std.text.fmt_f32_fixed(p.base, 2)} GHz"), ("Sockets", "${p.sockets}"), ("Cores", "${p.cores}"), ("Logical processors", "${p.logical}"), ("Virtualisation", if p.virt != 0u32 { "On" } else { "Off" }), ("L1 cache", cache(p.l1)), ("L2 cache", cache(p.l2)), ("L3 cache", cache(p.l3))])
+        facts_of(mut v, m.s, "a", left, 3, [("In use", share_pct(p.cpu)), ("Speed", "${std.text.fmt_f32_fixed(p.ghz, 2)} GHz"), ("Up time", time_up(p.up)), ("Processes", grouped(p.procs.to_u64())), ("Threads", grouped(p.threads.to_u64())), ("Handles", grouped(p.handles.to_u64()))])
+        list_of(mut v, m.s, "b", w - left, 122.0, [("Base speed", "${std.text.fmt_f32_fixed(p.base, 2)} GHz"), ("Sockets", "${p.sockets}"), ("Cores", "${p.cores}"), ("Logical processors", "${p.logical}"), ("Virtualisation", if p.virt != 0u32 { "On" } else { "Off" }), ("L1 cache", cache(p.l1)), ("L2 cache", cache(p.l2)), ("L3 cache", cache(p.l3))])
     }
 }
 
@@ -184,20 +184,20 @@ fn mem_page(mut v: ui.View<Msg>, m: Man, w: f32, h: f32) {
     let minute = minute_of(m)
     let p = m.perf
     let ink = ink_of(m, 1u32)
-    caption(mut v, "cap", w, "Memory in use, ${minute}", "${gigs(p.mem_all)} GB")
-    plot(mut v, "all", w, graph_h - 40.0, past_of(m, 2, 0), [], 100.0, ink, false)
+    caption(mut v, m.s, "cap", w, "Memory in use, ${minute}", "${gigs(p.mem_all)} GB")
+    plot(mut v, m.s, "all", w, graph_h - 40.0, past_of(m, 2, 0), [], 100.0, ink, false)
     // In use, kept for later, and free.
-    v.row("parts", ui.Box { w: .Fixed(w), h: .Fixed(24.0), style: v.style(ui.Style { radius: 7.0, bg: .Some(on_paper(ink, 0.06)), border_w: 1.0, border: .Some(on_paper(ink, 0.45)), clip_children: true }) }) { mut v =>
+    v.row("parts", ui.Box { w: .Fixed(w), h: .Fixed(24.0), style: v.style(ui.Style { radius: 7.0, bg: .Some(on_paper(m.s, ink, 0.06)), border_w: 1.0, border: .Some(on_paper(m.s, ink, 0.45)), clip_children: true }) }) { mut v =>
         let whole = std.num.max<f64>(p.mem_all.to_f64(), 1.0)
         let used = (p.mem_use.to_f64() / whole).to_f32() * w
         let kept = std.num.min<f32>((p.cached.to_f64() / whole).to_f32() * w, w - used)
-        v.rect("u", ui.Box { w: .Fixed(used), h: .Fixed(24.0), style: v.style(ui.Style { bg: .Some(on_paper(ink, 0.5)) }) })
-        v.rect("k", ui.Box { w: .Fixed(kept), h: .Fixed(24.0), style: v.style(ui.Style { bg: .Some(on_paper(ink, 0.2)) }) })
+        v.rect("u", ui.Box { w: .Fixed(used), h: .Fixed(24.0), style: v.style(ui.Style { bg: .Some(on_paper(m.s, ink, 0.5)) }) })
+        v.rect("k", ui.Box { w: .Fixed(kept), h: .Fixed(24.0), style: v.style(ui.Style { bg: .Some(on_paper(m.s, ink, 0.2)) }) })
     }
-    caption(mut v, "cap2", w, "In use, cached, and free", "")
+    caption(mut v, m.s, "cap2", w, "In use, cached, and free", "")
     v.row("facts", ui.Box { w: .Fixed(w) }) { mut v =>
-        facts_of(mut v, "a", left, 2, [("In use", sized(p.mem_use)), ("Available", sized(p.mem_free)), ("Committed", "${gigs(p.commit)}/${gigs(p.commit_max)} GB"), ("Cached", sized(p.cached)), ("Paged pool", sized(p.paged)), ("Non-paged pool", sized(p.nonpaged))])
-        list_of(mut v, "b", w - left, 122.0, [("Speed", if p.mem_speed > 0u32 { "${p.mem_speed} MT/s" } else { "" }), ("Slots used", if p.slots > 0u32 { "${p.slots_used} of ${p.slots}" } else { "" }), ("Form factor", name_of(p.form)), ("Installed", if p.installed > 0 { sized(p.installed) } else { "" }), ("Hardware reserved", if p.installed > p.mem_all { sized(p.installed - p.mem_all) } else { "" })])
+        facts_of(mut v, m.s, "a", left, 2, [("In use", sized(p.mem_use)), ("Available", sized(p.mem_free)), ("Committed", "${gigs(p.commit)}/${gigs(p.commit_max)} GB"), ("Cached", sized(p.cached)), ("Paged pool", sized(p.paged)), ("Non-paged pool", sized(p.nonpaged))])
+        list_of(mut v, m.s, "b", w - left, 122.0, [("Speed", if p.mem_speed > 0u32 { "${p.mem_speed} MT/s" } else { "" }), ("Slots used", if p.slots > 0u32 { "${p.slots_used} of ${p.slots}" } else { "" }), ("Form factor", name_of(p.form)), ("Installed", if p.installed > 0 { sized(p.installed) } else { "" }), ("Hardware reserved", if p.installed > p.mem_all { sized(p.installed - p.mem_all) } else { "" })])
     }
 }
 
@@ -207,16 +207,16 @@ fn disk_page(mut v: ui.View<Msg>, m: Man, t: Thing, w: f32, h: f32) {
     let minute = minute_of(m)
     let ink = ink_of(m, 2u32)
     let d = m.disks[t.ix]
-    caption(mut v, "cap", w, "Active time, ${minute}", "100%")
-    plot(mut v, "all", w, graph_h * 0.55, past_of(m, t.id, 0), [], 100.0, ink, false)
+    caption(mut v, m.s, "cap", w, "Active time, ${minute}", "100%")
+    plot(mut v, m.s, "all", w, graph_h * 0.55, past_of(m, t.id, 0), [], 100.0, ink, false)
     let reads = past_of(m, t.id, 1)
     let writes = past_of(m, t.id, 2)
     let top = ceiling(std.num.max<f32>(most_of(reads), most_of(writes)) / 1048576.0, 0.1) * 1048576.0
-    caption(mut v, "cap2", w, "Read, and written as the paler line", disk_speed(top.to_u64()))
-    plot(mut v, "speed", w, graph_h * 0.45 - 26.0, reads, writes, top, ink, false)
+    caption(mut v, m.s, "cap2", w, "Read, and written as the paler line", disk_speed(top.to_u64()))
+    plot(mut v, m.s, "speed", w, graph_h * 0.45 - 26.0, reads, writes, top, ink, false)
     v.row("facts", ui.Box { w: .Fixed(w) }) { mut v =>
-        facts_of(mut v, "a", left, 2, [("Active time", share_pct(d.busy)), ("Average response", "${one_place(d.wait.to_f64())} ms"), ("Reading", disk_speed(d.read)), ("Writing", disk_speed(d.write))])
-        list_of(mut v, "b", w - left, 122.0, [("Capacity", sized(d.size)), ("System disk", if d.system != 0u32 { "Yes" } else { "No" }), ("Page file", if d.pagefile != 0u32 { "Yes" } else { "No" }), ("Type", ["", "HDD", "SSD", "SSD (NVMe)", "USB"][std.num.min<u64>(d.kind.to_u64(), 4)].clone())])
+        facts_of(mut v, m.s, "a", left, 2, [("Active time", share_pct(d.busy)), ("Average response", "${one_place(d.wait.to_f64())} ms"), ("Reading", disk_speed(d.read)), ("Writing", disk_speed(d.write))])
+        list_of(mut v, m.s, "b", w - left, 122.0, [("Capacity", sized(d.size)), ("System disk", if d.system != 0u32 { "Yes" } else { "No" }), ("Page file", if d.pagefile != 0u32 { "Yes" } else { "No" }), ("Type", ["", "HDD", "SSD", "SSD (NVMe)", "USB"][std.num.min<u64>(d.kind.to_u64(), 4)].clone())])
     }
 }
 
@@ -229,11 +229,11 @@ fn net_page(mut v: ui.View<Msg>, m: Man, t: Thing, w: f32, h: f32) {
     let down = past_of(m, t.id, 0)
     let up = past_of(m, t.id, 1)
     let top = ceiling(std.num.max<f32>(most_of(down), most_of(up)), 100000.0)
-    caption(mut v, "cap", w, "Received, and sent as the paler line, ${minute}", net_speed((top / 8.0).to_u64()))
-    plot(mut v, "all", w, graph_h, down, up, top, ink, false)
+    caption(mut v, m.s, "cap", w, "Received, and sent as the paler line, ${minute}", net_speed((top / 8.0).to_u64()))
+    plot(mut v, m.s, "all", w, graph_h, down, up, top, ink, false)
     v.row("facts", ui.Box { w: .Fixed(w) }) { mut v =>
-        facts_of(mut v, "a", left, 2, [("Receiving", net_speed(n.down)), ("Sending", net_speed(n.up))])
-        list_of(mut v, "b", w - left, 92.0, [("Adapter", name_of(n.name)), ("Type", if n.wifi != 0u32 { "Wi-Fi" } else { "Ethernet" }), ("IPv4", name_of(n.ip4)), ("IPv6", name_of(n.ip6)), ("DNS suffix", name_of(n.dns)), ("Link speed", if n.speed > 0 { net_speed(n.speed / 8) } else { "" })])
+        facts_of(mut v, m.s, "a", left, 2, [("Receiving", net_speed(n.down)), ("Sending", net_speed(n.up))])
+        list_of(mut v, m.s, "b", w - left, 92.0, [("Adapter", name_of(n.name)), ("Type", if n.wifi != 0u32 { "Wi-Fi" } else { "Ethernet" }), ("IPv4", name_of(n.ip4)), ("IPv6", name_of(n.ip6)), ("DNS suffix", name_of(n.dns)), ("Link speed", if n.speed > 0 { net_speed(n.speed / 8) } else { "" })])
     }
 }
 
@@ -247,14 +247,14 @@ fn gpu_page(mut v: ui.View<Msg>, m: Man, t: Thing, w: f32, h: f32) {
     let each = (graph_h - 44.0 - 26.0) / 3.0
     for r in 0..2u64 {
         v.col_at("eng", r, ui.Box { w: .Fixed(w), gap: 4.0 }) { mut v =>
-            v.row("n", ui.Box { w: .Fixed(w), gap: 10.0 }) { mut v => for i in 0..2u64 { caption(mut v, "c${i}", half, ["3D", "Copy", "Video decode", "Video encode"][r * 2 + i], share_pct(g.eng[r * 2 + i])) } }
-            v.row("g", ui.Box { w: .Fixed(w), gap: 10.0 }) { mut v => for i in 0..2u64 { plot(mut v, "p${i}", half, each, past_of(m, t.id, 1 + r * 2 + i), [], 100.0, ink, false) } }
+            v.row("n", ui.Box { w: .Fixed(w), gap: 10.0 }) { mut v => for i in 0..2u64 { caption(mut v, m.s, "c${i}", half, ["3D", "Copy", "Video decode", "Video encode"][r * 2 + i], share_pct(g.eng[r * 2 + i])) } }
+            v.row("g", ui.Box { w: .Fixed(w), gap: 10.0 }) { mut v => for i in 0..2u64 { plot(mut v, m.s, "p${i}", half, each, past_of(m, t.id, 1 + r * 2 + i), [], 100.0, ink, false) } }
         }
     }
-    caption(mut v, "cap", w, "Its own memory in use, ${minute}", sized(g.all))
-    plot(mut v, "mem", w, each, past_of(m, t.id, 5), [], 100.0, ink, false)
+    caption(mut v, m.s, "cap", w, "Its own memory in use, ${minute}", sized(g.all))
+    plot(mut v, m.s, "mem", w, each, past_of(m, t.id, 5), [], 100.0, ink, false)
     v.row("facts", ui.Box { w: .Fixed(w) }) { mut v =>
-        facts_of(mut v, "a", left, 2, [("In use", share_pct(g.busy)), ("Own memory", "${gigs(g.used)}/${gigs(g.all)} GB"), ("Shared memory", "${gigs(g.shared)}/${gigs(g.shared_all)} GB"), ("Memory in all", "${gigs(g.used + g.shared)}/${gigs(g.all + g.shared_all)} GB")])
-        list_of(mut v, "b", w - left, 92.0, [("Driver", name_of(g.driver)), ("Driver date", name_of(g.date))])
+        facts_of(mut v, m.s, "a", left, 2, [("In use", share_pct(g.busy)), ("Own memory", "${gigs(g.used)}/${gigs(g.all)} GB"), ("Shared memory", "${gigs(g.shared)}/${gigs(g.shared_all)} GB"), ("Memory in all", "${gigs(g.used + g.shared)}/${gigs(g.all + g.shared_all)} GB")])
+        list_of(mut v, m.s, "b", w - left, 92.0, [("Driver", name_of(g.driver)), ("Driver date", name_of(g.date))])
     }
 }

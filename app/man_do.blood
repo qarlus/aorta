@@ -857,13 +857,14 @@ fn man_on(mut m: Man, move msg: Msg, mut c: ui.Cmds<Msg>) needs { Tasks, Apps, F
 }
 
 /// The task manager, until its window is closed.
-fn task_manager() needs { Tasks, Apps, Files, Sys, User32, Far, ui.WindowHost } {
+fn task_manager() needs { Looks, Tasks, Apps, Files, Sys, User32, Far, ui.WindowHost } {
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
     let m = Man {}
     let buf: Vec<u8> = Vec.filled(8192, 0u8)
     let n = Sys.load(3u32, mut buf)
     m.s.set = prefs_in(std.text.from_utf8_lossy(buf[0..n]))
+    let _ = sync_hue(mut m.s)
     n = Sys.load(6u32, mut buf)
     man_read(mut m, std.text.from_utf8_lossy(buf[0..n]))
     let size = ui.app.Size { w: m.place[2], h: m.place[3] }
@@ -874,7 +875,7 @@ fn task_manager() needs { Tasks, Apps, Files, Sys, User32, Far, ui.WindowHost } 
     while r.next(
         mut m,
         { m, mut sh =>
-            sh.window_with(.Man, "Task Manager", ui.app.WindowSpec { kind: .Standard { initial_size: size, initial_origin: origin, min: .Some(ui.app.Size { w: 1000.0, h: 560.0 }) }, capacity: 2048u64 })
+            sh.window_with(.Man, "Task Manager", ui.app.WindowSpec { kind: .Standard { initial_size: size, initial_origin: origin, min: .Some(ui.app.Size { w: 1000.0, h: 560.0 }) }, theme: theme_of(m.s), capacity: 2048u64 })
             if m.said_until != 0 { sh.every("said", std.time.millis(500), mm(.Tick)) }
         },
         { w, m, mut v => man_draw(w, m, mut v) },
@@ -889,8 +890,12 @@ fn task_manager() needs { Tasks, Apps, Files, Sys, User32, Far, ui.WindowHost } 
         if rev != m.rev {
             m.rev = rev
             man_sync(mut m)
+            // The bar may have been given other colours meanwhile.
+            let k = Sys.load(3u32, mut buf)
+            m.s.set = prefs_in(std.text.from_utf8_lossy(buf[0..k]))
             r.invalidate(.Man)
         }
+        if sync_hue(mut m.s) { r.invalidate(.Man) }
         let found = Tasks.find_rev()
         if found != m.find_rev {
             m.find_rev = found

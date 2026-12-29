@@ -94,7 +94,7 @@ fn ai_count(s: State) -> u64 {
     n
 }
 /// Orange when it gets tight, red when there is next to nothing left.
-fn ai_color(s: State, level: f32) -> ui.Color { if level >= 0.95 { ui.Color.srgb(255u8, 92u8, 84u8, 1.0) } else if level >= 0.8 { orange() } else { accent(s) } }
+fn ai_color(s: State, level: f32) -> ui.Color { if level >= 0.95 { if is_light(s) { red() } else { ui.Color.srgb(255u8, 92u8, 84u8, 1.0) } } else if level >= 0.8 { orange(s) } else { accent(s) } }
 fn logo(mut v: ui.View<Msg>, s: State, k: u64, size: f32, a: f32) {
     if !s.logos[k].is_none() { v.image_styled("logo", ui.Size { w: size, h: size }, s.logos[k], v.style(ui.Style { opacity: a })) }
 }
@@ -111,7 +111,7 @@ fn ai_one(mut v: ui.View<Msg>, s: State) {
     let d = even(s, 24.0)
     let n = ai_count(s)
     let levels: [f32; 6] = [0.0; 6]
-    let inks: [ui.Color; 6] = [white(0.6); 6]
+    let inks: [ui.Color; 6] = [pen(s, 0.6); 6]
     let i: u64 = 0
     let only = LOGO_ANY
     for k in 0..AIS {
@@ -151,7 +151,7 @@ fn ai_pill(mut v: ui.View<Msg>, s: State) {
             let level = v.spring("ai.ring${k}", ui.clamp01(fullest(u, s.ai_now)), motion.REFLOW)
             let d = even(s, 24.0)
             v.stack_ix(k, ui.Box { w: .Fixed(d), h: .Fixed(d) }) { mut v =>
-                ring(mut v, "r", d, 2.0, level, if u.state == A_TOLD { ai_color(s, fullest(u, s.ai_now)) } else { white(0.6) })
+                ring(mut v, "r", d, 2.0, level, if u.state == A_TOLD { ai_color(s, fullest(u, s.ai_now)) } else { pen(s, 0.6) })
                 v.row("c", ui.Box { w: .Fixed(d), h: .Fixed(d), align: .Center, justify: .Center }) { mut v => logo(mut v, s, k, even(s, 13.0), if u.state == A_TOLD { 0.95 } else { 0.4 }) }
             }
         }
@@ -189,12 +189,12 @@ fn limit_row(mut v: ui.View<Msg>, s: State, k: u64, i: u64, a: f32) {
     let w = AI_IN - 28.0
     v.col_ix(i, ui.Box { w: .Fixed(w), h: .Fixed(AI_LINE), justify: .Center, gap: 5.0 }) { mut v =>
         v.row("t", ui.Box { w: .Fixed(w), h: .Fixed(17.0), gap: 8.0, align: .Center }) { mut v =>
-            line(mut v, "n", limit_name(l), 12.5, ui.FACE_MEDIUM, white(0.85))
-            line(mut v, "r", resets_text(l, s.ai_now, clock_at(s, l.at)), 11.5, 0u8, white(0.45))
+            line(mut v, "n", limit_name(l), 12.5, ui.FACE_MEDIUM, pen(s, 0.85))
+            line(mut v, "r", resets_text(l, s.ai_now, clock_at(s, l.at)), 11.5, 0u8, pen(s, 0.45))
             v.space()
-            line(mut v, "p", if level > 0.0 && level < 0.01 { "under 1%" } else { percent(level) }, 12.5, ui.FACE_SEMIBOLD, if level >= 0.8 { ai_color(s, level) } else { white(0.95) })
+            line(mut v, "p", if level > 0.0 && level < 0.01 { "under 1%" } else { percent(level) }, 12.5, ui.FACE_SEMIBOLD, if level >= 0.8 { ai_color(s, level) } else { pen(s, 0.95) })
         }
-        v.row("bar", ui.Box { w: .Fixed(w), h: .Fixed(6.0), style: v.style(ui.Style { radius: 3.0, bg: .Some(grey(54u8)), clip_children: true }) }) { mut v =>
+        v.row("bar", ui.Box { w: .Fixed(w), h: .Fixed(6.0), style: v.style(ui.Style { radius: 3.0, bg: .Some(tone(s, 54u8)), clip_children: true }) }) { mut v =>
             // Fills up as the panel opens.
             let to = v.spring("ai.bar${k}.${i}", if s.open == .Ai { ui.clamp01(level) } else { 0.0 }, motion.REFLOW) * ui.clamp01(a * 1.2)
             v.rect("on", ui.Box { w: .Fixed(ui.clamp01(to) * w), h: .Fixed(6.0), style: v.style(ui.Style { radius: 3.0, bg: .Some(ai_color(s, level)) }) })
@@ -205,26 +205,26 @@ fn ai_card(mut v: ui.View<Msg>, s: State, k: u64, a: f32) {
     let u = s.ai[k]
     let w = AI_IN - 28.0
     let ok = u.state == A_TOLD
-    let slip = v.style(ui.Style { opacity: a, radius: 18.0, corners: .Squircle, bg: .Some(card_color()) })
+    let slip = v.style(ui.Style { opacity: a, radius: 18.0, corners: .Squircle, bg: .Some(card_color(s)) })
     v.col_at("ai", k, ui.Box { w: .Fixed(AI_IN), h: .Fixed(ai_card_height(u)), pad: ui.Insets.xy(14.0, 10.0), style: slip }) { mut v =>
         v.row("head", ui.Box { w: .Fixed(w), h: .Fixed(if ok { 30.0 } else { 38.0 }), gap: 9.0, align: .Center }) { mut v =>
             logo(mut v, s, k, 17.0, if ok { 1.0 } else { 0.5 })
-            line(mut v, "n", AI_NAMES[k], 14.0, ui.FACE_SEMIBOLD, white(0.97))
-            line(mut v, "p", name_of(u.plan), 12.0, 0u8, white(0.45))
+            line(mut v, "n", AI_NAMES[k], 14.0, ui.FACE_SEMIBOLD, pen(s, 0.97))
+            line(mut v, "p", name_of(u.plan), 12.0, 0u8, pen(s, 0.45))
             v.space()
-            if !ok { line(mut v, "x", ai_trouble(k, u.state), 12.0, 0u8, if u.state == A_SILENT || u.state == A_NO_PLAN { white(0.5) } else { orange() }) } else if s.ai_now - u.asked > 1800 && u.asked > 0 {
+            if !ok { line(mut v, "x", ai_trouble(k, u.state), 12.0, 0u8, if u.state == A_SILENT || u.state == A_NO_PLAN { pen(s, 0.5) } else { orange(s) }) } else if s.ai_now - u.asked > 1800 && u.asked > 0 {
                 // It hasn't answered since.
-                line(mut v, "old", "${long_ago(((s.ai_now - u.asked) / 60).to_u32())}", 11.5, 0u8, orange())
+                line(mut v, "old", "${long_ago(((s.ai_now - u.asked) / 60).to_u32())}", 11.5, 0u8, orange(s))
             }
         }
         if ok {
             for i in 0..u.n.to_u64() { limit_row(mut v, s, k, i, a) }
             if u.tokens > 0u32 {
                 v.row("tokens", ui.Box { w: .Fixed(w), h: .Fixed(26.0), gap: 7.0, align: .Center }) { mut v =>
-                    sign(mut v, "i", "arrow.counterclockwise", 11.0, green())
-                    line(mut v, "t", tokens_text(u), 12.0, ui.FACE_MEDIUM, green())
+                    sign(mut v, "i", "arrow.counterclockwise", 11.0, green(s))
+                    line(mut v, "t", tokens_text(u), 12.0, ui.FACE_MEDIUM, green(s))
                     v.space()
-                    if u.until > 0 { line(mut v, "u", "until ${date_of(u.until_at)}", 11.5, 0u8, white(0.45)) }
+                    if u.until > 0 { line(mut v, "u", "until ${date_of(u.until_at)}", 11.5, 0u8, pen(s, 0.45)) }
                 }
             }
         }
@@ -241,12 +241,12 @@ fn ai_panel(mut v: ui.View<Msg>, s: State, q: f32) {
     let n = ai_count(s)
     v.col("in", ui.Box { w: .Fixed(AI_W), gap: 8.0, pad: ui.Insets { left: 14.0, right: 14.0, top: 12.0, bottom: 14.0 } }) { mut v =>
         v.row("head", ui.Box { w: .Fixed(AI_IN), h: .Fixed(40.0), gap: 4.0, align: .Center, pad: ui.Insets { left: 6.0, right: 0.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: part(s, q, 0, n + 1) }) }) { mut v =>
-            line(mut v, "t", "AI Usage", 19.0, ui.FACE_SEMIBOLD, white(1.0))
+            line(mut v, "t", "AI Usage", 19.0, ui.FACE_SEMIBOLD, pen(s, 1.0))
             v.space()
-            line(mut v, "w", ai_when(s), 12.0, 0u8, white(0.45))
+            line(mut v, "w", ai_when(s), 12.0, 0u8, pen(s, 0.45))
             v.row("gap", ui.Box { w: .Fixed(2.0) }) { mut _v => }
-            glyph(mut v, "again", "arrow.clockwise", "Ask again", 30.0, 13.0, 0.8, .AiAgain)
-            glyph(mut v, "cog", "gear", "Choose what is here", 30.0, 14.0, 0.8, .SetUp { page: PAGE_AI })
+            glyph(mut v, s, "again", "arrow.clockwise", "Ask again", 30.0, 13.0, 0.8, .AiAgain)
+            glyph(mut v, s, "cog", "gear", "Choose what is here", 30.0, 14.0, 0.8, .SetUp { page: PAGE_AI })
         }
         let h = ai_height(s) - 74.0
         v.scroll("list", ui.Box { w: .Fixed(AI_IN), h: .Fixed(h), gap: 8.0 }) { mut v =>
@@ -256,7 +256,7 @@ fn ai_panel(mut v: ui.View<Msg>, s: State, q: f32) {
                 i += 1
                 ai_card(mut v, s, k, part(s, q, i, n + 1))
             }
-            if n == 0 { nothing(mut v, "timer", if s.ai_busy != 0u32 { "Asking…" } else { "Nothing to show" }, if s.ai_busy != 0u32 { "This takes a moment the first time" } else { "Choose your tools with the cog above" }, AI_IN, h) }
+            if n == 0 { nothing(mut v, s, "timer", if s.ai_busy != 0u32 { "Asking…" } else { "Nothing to show" }, if s.ai_busy != 0u32 { "This takes a moment the first time" } else { "Choose your tools with the cog above" }, AI_IN, h) }
         }
     }
 }
@@ -268,13 +268,13 @@ fn ai_row(mut v: ui.View<Msg>, s: State, k: u64) {
     let which = P_CODEX + k.to_u32()
     let on = has(s, which)
     let u = s.ai[k]
-    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, hover_bg: .Some(white(0.025)), pressed_bg: .Some(white(0.05)) })
+    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, hover_bg: .Some(pen(s, 0.025)), pressed_bg: .Some(pen(s, 0.05)) })
     v.row_at("ai", k, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(38.0), gap: 11.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: look }) { mut v =>
         v.on_click(.Set { which, to: if on { 0u32 } else { 1u32 } })
         v.describe_click_label("${AI_NAMES[k]}: ${if on { "on" } else { "off" }}")
         logo(mut v, s, k, 18.0, if on { 1.0 } else { 0.5 })
         let does = if !on { "Not asked" } else if u.state == 0u32 { if has(s, P_AI) { "Asking…" } else { "" } } else if u.state == A_TOLD { used_text(name_of(u.plan), fullest(u, s.ai_now)) } else { ai_trouble(k, u.state) }
-        about(mut v, AI_NAMES[k], does, 330.0)
+        about(mut v, s, AI_NAMES[k], does, 330.0)
         v.space()
         switch(mut v, s, "ai${k}", on)
     }
@@ -291,14 +291,14 @@ fn ai_page(mut v: ui.View<Msg>, s: State) {
     if ai_on(s, AI_GO) {
         v.row("key", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(44.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
             if s.go_key {
-                line(mut v, "t", "Your OpenCode Go key is kept encrypted on this PC", 12.0, 0u8, white(0.55))
+                line(mut v, "t", "Your OpenCode Go key is kept encrypted on this PC", 12.0, 0u8, pen(s, 0.55))
                 v.space()
-                words_button(mut v, "drop", "Forget it", false, .AiKeyDrop)
+                words_button(mut v, s, "drop", "Forget it", false, .AiKeyDrop)
             } else {
                 let bad = s.pass.len() > 0 && !good_key(s.pass.trim())
                 pass_field(mut v, s, "OpenCode Go key, if opencode isn't signed in", PAGE_W - 24.0 - 78.0)
                 v.space()
-                words_button(mut v, "save", "Save", s.pass.len() > 0 && !bad, .PassGo)
+                words_button(mut v, s, "save", "Save", s.pass.len() > 0 && !bad, .PassGo)
             }
         }
     }

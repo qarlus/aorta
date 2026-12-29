@@ -122,42 +122,42 @@ fn events_on(s: State, day: i64) -> u64 {
 
 // ---- The parts ----
 
-fn text_box(mut v: ui.View<Msg>, a: f32, full: bool) -> ui.StyleId {
+fn text_box(mut v: ui.View<Msg>, s: State, a: f32, full: bool) -> ui.StyleId {
     // Never quite invisible: what cannot be seen cannot take the keyboard.
-    v.style(ui.Style { opacity: std.num.max<f32>(a, 0.02), radius: 11.0, corners: .Squircle, bg: .Some(lifted()), hover_bg: .Some(lifted()), pressed_bg: .Some(lifted()), color: .Some(white(if full { 0.97 } else { 0.5 })), font: ui.Font.sized(13.0, 0u8), pad: ui.Insets.xy(12.0, 8.0) })
+    v.style(ui.Style { opacity: std.num.max<f32>(a, 0.02), radius: 11.0, corners: .Squircle, bg: .Some(lifted(s)), hover_bg: .Some(lifted(s)), pressed_bg: .Some(lifted(s)), color: .Some(pen(s, if full { 0.97 } else { 0.5 })), font: ui.Font.sized(13.0, 0u8), pad: ui.Insets.xy(12.0, 8.0) })
 }
 
 fn timer_row(mut v: ui.View<Msg>, s: State, w: f32, a: f32) {
     let run = s.ends != 0
-    let look = v.style(ui.Style { opacity: a, radius: 16.0, corners: .Squircle, bg: .Some(card_color()) })
+    let look = v.style(ui.Style { opacity: a, radius: 16.0, corners: .Squircle, bg: .Some(card_color(s)) })
     v.row("timer", ui.Box { w: .Fixed(w), h: .Fixed(52.0), gap: 11.0, align: .Center, pad: ui.Insets { left: 12.0, right: 10.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
-        ring(mut v, "r", 30.0, 4.0, s.left.to_f32() / s.whole.to_f32(), orange())
+        ring(mut v, "r", 30.0, 4.0, s.left.to_f32() / s.whole.to_f32(), orange(s))
         v.col("t", ui.Box { w: .Fixed(116.0) }) { mut v =>
-            line(mut v, "n", countdown(s), 17.0, ui.FACE_SEMIBOLD, white(1.0))
-            line(mut v, "s", if run { "Focus" } else if s.left != s.whole { "Paused" } else { "Focus timer" }, 11.5, 0u8, white(0.5))
+            line(mut v, "n", countdown(s), 17.0, ui.FACE_SEMIBOLD, pen(s, 1.0))
+            line(mut v, "s", if run { "Focus" } else if s.left != s.whole { "Paused" } else { "Focus timer" }, 11.5, 0u8, pen(s, 0.5))
         }
         v.space()
         if s.left == s.whole && !run {
-            glyph(mut v, "less", "minus", "Five minutes less", 28.0, 11.0, 0.8, .TimerAdd { minutes: -5 })
-            glyph(mut v, "add", "plus", "Five minutes more", 28.0, 11.0, 0.8, .TimerAdd { minutes: 5 })
-        } else { glyph(mut v, "again", "arrow.counterclockwise", "Start over", 28.0, 12.0, 0.8, .TimerReset) }
-        round(mut v, "go", if run { "pause.fill" } else { "play.fill" }, "Start or pause the timer", 32.0, 13.0, orange(), .TimerRun)
+            glyph(mut v, s, "less", "minus", "Five minutes less", 28.0, 11.0, 0.8, .TimerAdd { minutes: -5 })
+            glyph(mut v, s, "add", "plus", "Five minutes more", 28.0, 11.0, 0.8, .TimerAdd { minutes: 5 })
+        } else { glyph(mut v, s, "again", "arrow.counterclockwise", "Start over", 28.0, 12.0, 0.8, .TimerReset) }
+        round(mut v, s, "go", if run { "pause.fill" } else { "play.fill" }, "Start or pause the timer", 32.0, 13.0, orange(s), .TimerRun)
     }
 }
 
 /// What a list is of, and how many wait in it.
-fn title(mut v: ui.View<Msg>, key: str, text: str, more: str, w: f32, a: f32) {
+fn title(mut v: ui.View<Msg>, s: State, key: str, text: str, more: str, w: f32, a: f32) {
     v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(36.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { opacity: a }) }) { mut v =>
-        line(mut v, "t", text, 14.0, ui.FACE_SEMIBOLD, white(0.95))
-        if more.len() > 0 { line(mut v, "n", more, 13.0, ui.FACE_MEDIUM, white(0.45)) }
+        line(mut v, "t", text, 14.0, ui.FACE_SEMIBOLD, pen(s, 0.95))
+        if more.len() > 0 { line(mut v, "n", more, 13.0, ui.FACE_MEDIUM, pen(s, 0.45)) }
     }
 }
 
-fn nothing(mut v: ui.View<Msg>, icon: str, what: str, more: str, w: f32, h: f32) {
+fn nothing(mut v: ui.View<Msg>, s: State, icon: str, what: str, more: str, w: f32, h: f32) {
     v.col("none", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 5.0, align: .Center, justify: .Center }) { mut v =>
-        sign(mut v, "i", icon, 24.0, white(0.25))
-        line(mut v, "a", what, 13.5, ui.FACE_SEMIBOLD, white(0.7))
-        line(mut v, "b", more, 12.0, 0u8, white(0.42))
+        sign(mut v, "i", icon, 24.0, pen(s, 0.25))
+        line(mut v, "a", what, 13.5, ui.FACE_SEMIBOLD, pen(s, 0.7))
+        line(mut v, "b", more, 12.0, 0u8, pen(s, 0.42))
     }
 }
 
@@ -168,7 +168,7 @@ fn clip_row(mut v: ui.View<Msg>, s: State, i: u64) {
     let on = s.clip_paste && i == s.clip_at
     let row = v.id_at("clip", id.to_u64())
     let over = v.hover_within(row)
-    let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(if on { grey(52u8) } else if over { grey(34u8) } else { ui.Color.clear() }), pressed_bg: .Some(grey(46u8)) })
+    let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(if on { tone(s, 52u8) } else if over { tone(s, 34u8) } else { ui.Color.clear() }), pressed_bg: .Some(tone(s, 46u8)) })
     v.row_at("clip", id.to_u64(), ui.Box { w: .Fixed(LEFT_W), h: .Fixed(CLIP_ROW), gap: 8.0, align: .Center, pad: ui.Insets { left: 8.0, right: 5.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
         // A picture is on the clipboard already: a press has the card show it. After Win+V it goes where the user was.
         let look = c.kind == 3u32 && !s.clip_paste
@@ -177,13 +177,13 @@ fn clip_row(mut v: ui.View<Msg>, s: State, i: u64) {
         if c.kind != 1u32 { hand_out(mut v, s, .ClipDrag { id }, press.clone()) }
         v.describe_click_label(if look { "Look at it, or drag it into a program: ${s.clips[i].text}" } else { "Copy: ${s.clips[i].text}" })
         if !s.clips[i].image.is_none() { v.image_styled("p", ui.Size { w: 36.0, h: 36.0 }, s.clips[i].image, v.style(ui.Style { radius: 8.0 })) } else {
-            v.row("i", ui.Box { w: .Fixed(36.0), h: .Fixed(36.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(white(0.07)) }) }) { mut v => sign(mut v, "s", if c.kind == 2u32 { "folder" } else { "doc.on.doc" }, 14.0, white(0.6)) }
+            v.row("i", ui.Box { w: .Fixed(36.0), h: .Fixed(36.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(pen(s, 0.07)) }) }) { mut v => sign(mut v, "s", if c.kind == 2u32 { "folder" } else { "doc.on.doc" }, 14.0, pen(s, 0.6)) }
         }
-        v.row("t", ui.Box { w: .Fixed(192.0) }) { mut v => line(mut v, "l", s.clips[i].text, 13.0, 0u8, white(0.95)) }
+        v.row("t", ui.Box { w: .Fixed(192.0) }) { mut v => line(mut v, "l", s.clips[i].text, 13.0, 0u8, pen(s, 0.95)) }
         v.space()
-        v.row("w", ui.Box { w: .Fixed(38.0), justify: .End }) { mut v => line(mut v, "l", ago(c.minutes), 11.0, 0u8, white(0.4)) }
-        glyph_in(mut v, "pin", if c.pinned != 0u32 { "pin.fill" } else { "pin" }, if c.pinned != 0u32 { "Unpin" } else { "Keep it" }, 24.0, 11.0, if c.pinned != 0u32 { 1.0 } else { 0.45 }, if c.pinned != 0u32 { accent(s) } else { white(1.0) }, .Clip { id, what: 2u32 })
-        remove(mut v, over || on, .Clip { id, what: 3u32 })
+        v.row("w", ui.Box { w: .Fixed(38.0), justify: .End }) { mut v => line(mut v, "l", ago(c.minutes), 11.0, 0u8, pen(s, 0.4)) }
+        glyph_in(mut v, s, "pin", if c.pinned != 0u32 { "pin.fill" } else { "pin" }, if c.pinned != 0u32 { "Unpin" } else { "Keep it" }, 24.0, 11.0, if c.pinned != 0u32 { 1.0 } else { 0.45 }, if c.pinned != 0u32 { accent(s) } else { pen(s, 1.0) }, .Clip { id, what: 2u32 })
+        remove(mut v, s, over || on, .Clip { id, what: 3u32 })
     }
 }
 
@@ -191,7 +191,7 @@ fn copied(mut v: ui.View<Msg>, s: State, a: f32) {
     let fade = v.style(ui.Style { opacity: a })
     v.col("copied", ui.Box { w: .Fixed(LEFT_W), h: .Fixed(LIST_H), style: fade }) { mut v =>
         if s.clips.len() == 0 {
-            if s.clip_query.len() > 0 { nothing(mut v, "doc.on.doc", "Not found", "Nothing you copied has that in it", LEFT_W, LIST_H) } else { nothing(mut v, "doc.on.doc", "Nothing here yet", "What you copy waits here for you", LEFT_W, LIST_H) }
+            if s.clip_query.len() > 0 { nothing(mut v, s, "doc.on.doc", "Not found", "Nothing you copied has that in it", LEFT_W, LIST_H) } else { nothing(mut v, s, "doc.on.doc", "Nothing here yet", "What you copy waits here for you", LEFT_W, LIST_H) }
         } else {
             v.scroll("list", ui.Box { w: .Fixed(LEFT_W), h: .Fixed(LIST_H) }) { mut v => for i in 0..s.clips.len() { clip_row(mut v, s, i) } }
         }
@@ -201,39 +201,39 @@ fn copied(mut v: ui.View<Msg>, s: State, a: f32) {
 fn todo(mut v: ui.View<Msg>, s: State, w: f32, a: f32) {
     let fade = v.style(ui.Style { opacity: a })
     v.col("todo", ui.Box { w: .Fixed(w), h: .Fixed(TODO_H), style: fade }) { mut v =>
-        if s.todo.len() == 0 { nothing(mut v, "checkmark", "All done", "Write down what you must not forget", w, TODO_H) } else {
+        if s.todo.len() == 0 { nothing(mut v, s, "checkmark", "All done", "Write down what you must not forget", w, TODO_H) } else {
             v.scroll("list", ui.Box { w: .Fixed(w), h: .Fixed(TODO_H) }) { mut v =>
                 let theirs = s.todo.any({ t => t.from.len() > 0 })
                 for i in 0..s.todo.len() {
                     let t = s.todo[i]
                     let done = t.done
                     if theirs && (i == 0 || s.todo[i - 1].from != t.from) {
-                        v.row_at("of", i, ui.Box { w: .Fixed(w), h: .Fixed(if i == 0 { 24.0 } else { 32.0 }), align: .End, pad: ui.Insets { left: 9.0, right: 9.0, top: 0.0, bottom: 5.0 } }) { mut v => v.row("t", ui.Box { w: .Fixed(w - 18.0) }) { mut v => line(mut v, "t", if t.from.len() > 0 { t.place } else { "Your own" }, 11.5, ui.FACE_SEMIBOLD, if t.from.len() > 0 { accent(s) } else { white(0.5) }) } }
+                        v.row_at("of", i, ui.Box { w: .Fixed(w), h: .Fixed(if i == 0 { 24.0 } else { 32.0 }), align: .End, pad: ui.Insets { left: 9.0, right: 9.0, top: 0.0, bottom: 5.0 } }) { mut v => v.row("t", ui.Box { w: .Fixed(w - 18.0) }) { mut v => line(mut v, "t", if t.from.len() > 0 { t.place } else { "Your own" }, 11.5, ui.FACE_SEMIBOLD, if t.from.len() > 0 { accent(s) } else { pen(s, 0.5) }) } }
                     }
                     let row = v.id_at("item", i)
                     let over = v.hover_within(row)
-                    let look = v.style(ui.Style { radius: 10.0, corners: .Squircle, bg: .Some(if over { grey(34u8) } else { ui.Color.clear() }), pressed_bg: .Some(grey(46u8)) })
+                    let look = v.style(ui.Style { radius: 10.0, corners: .Squircle, bg: .Some(if over { tone(s, 34u8) } else { ui.Color.clear() }), pressed_bg: .Some(tone(s, 46u8)) })
                     let room = w - 96.0
                     // What a thread asks for may take as many lines as it needs.
                     let long = t.from.len() > 0 && v.measure_text(t.text, ui.Font.sized(13.5, 0u8)) > room
                     v.row_at("item", i, ui.Box { w: .Fixed(w), h: if long { .Hug } else { .Fixed(38.0) }, gap: 11.0, align: .Center, pad: ui.Insets { left: 9.0, right: 6.0, top: if long { 8.0 } else { 0.0 }, bottom: if long { 8.0 } else { 0.0 } }, style: look }) { mut v =>
                         v.on_click(if t.from.len() > 0 { Msg.TodoGo { ix: i } } else { Msg.TodoDone { ix: i } })
                         v.describe_click_label(if t.from.len() > 0 { "Open the thread: ${t.text}" } else { t.text })
-                        let dot = v.style(ui.Style { corners: .Circle, bg: .Some(if done { accent(s) } else { ui.Color.clear() }), hover_bg: .Some(if done { accent(s) } else { white(0.2) }), border_w: if done { 0.0 } else { 1.5 }, border: .Some(white(0.45)) })
+                        let dot = v.style(ui.Style { corners: .Circle, bg: .Some(if done { accent(s) } else { ui.Color.clear() }), hover_bg: .Some(if done { accent(s) } else { pen(s, 0.2) }), border_w: if done { 0.0 } else { 1.5 }, border: .Some(pen(s, 0.45)) })
                         v.row("dot", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center, style: dot }) { mut v =>
                             v.on_click(.TodoDone { ix: i })
                             v.describe_click_label(if done { "To do again" } else { "Done" })
-                            if done { sign(mut v, "c", "checkmark", 10.0, ink()) }
+                            if done { sign(mut v, "c", "checkmark", 10.0, on_pen(s)) }
                         }
                         v.row("t", ui.Box { w: .Fixed(room) }) { mut v =>
-                            let color = white(if done { 0.4 } else { 0.95 })
+                            let color = pen(s, if done { 0.4 } else { 0.95 })
                             if long {
                                 let st = text_style(mut v, 13.5, 0u8, color)
                                 v.text_box("t", t.text, .Fixed(room), .Hug, st)
                             } else { line(mut v, "t", t.text, 13.5, 0u8, color) }
                         }
                         v.space()
-                        remove(mut v, over, .TodoDrop { ix: i })
+                        remove(mut v, s, over, .TodoDrop { ix: i })
                     }
                 }
             }
@@ -250,23 +250,23 @@ fn month(mut v: ui.View<Msg>, s: State, a: f32) {
     let days = month_days(y.to_u64(), m)
     let today = today_of(s)
     let on_day = chosen_day(s)
-    card(mut v, "month", a, .Fixed(RIGHT_W), 244.0, 6.0, card_color()) { mut v =>
+    card(mut v, s, "month", a, .Fixed(RIGHT_W), 244.0, 6.0, card_color(s)) { mut v =>
         v.row("h", ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets { left: 11.0, right: 2.0, top: 0.0, bottom: 0.0 } }) { mut v =>
-            line(mut v, "t", "${MONTHS[m - 1]} ${y}", 14.0, ui.FACE_SEMIBOLD, white(0.95))
+            line(mut v, "t", "${MONTHS[m - 1]} ${y}", 14.0, ui.FACE_SEMIBOLD, pen(s, 0.95))
             v.space()
             if s.month != 0 || on_day != today {
-                let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(white(0.07)), hover_bg: .Some(white(0.13)) })
+                let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(pen(s, 0.07)), hover_bg: .Some(pen(s, 0.13)) })
                 v.row("now", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
                     v.on_click(.Day { day: 0 })
                     v.describe_click_label("Back to today")
-                    line(mut v, "t", "Today", 11.5, ui.FACE_MEDIUM, white(0.85))
+                    line(mut v, "t", "Today", 11.5, ui.FACE_MEDIUM, pen(s, 0.85))
                 }
             }
-            glyph(mut v, "prev", "chevron.left", "Month before", 30.0, 11.0, 0.8, .MonthMove { by: -1 })
-            glyph(mut v, "next", "chevron.right", "Next month", 30.0, 11.0, 0.8, .MonthMove { by: 1 })
+            glyph(mut v, s, "prev", "chevron.left", "Month before", 30.0, 11.0, 0.8, .MonthMove { by: -1 })
+            glyph(mut v, s, "next", "chevron.right", "Next month", 30.0, 11.0, 0.8, .MonthMove { by: 1 })
         }
         v.row("names", ui.Box { h: .Fixed(20.0), align: .Center }) { mut v =>
-            for i in 0..7u64 { v.row_ix(i, ui.Box { w: .Fixed(45.7), justify: .Center }) { mut v => line(mut v, "n", DAYS[(i + late) % 7], 11.0, ui.FACE_MEDIUM, white(0.4)) } }
+            for i in 0..7u64 { v.row_ix(i, ui.Box { w: .Fixed(45.7), justify: .Center }) { mut v => line(mut v, "n", DAYS[(i + late) % 7], 11.0, ui.FACE_MEDIUM, pen(s, 0.4)) } }
         }
         for r in 0..6u64 {
             v.row_at("r", r, ui.Box { h: .Fixed(29.5), align: .Center }) { mut v =>
@@ -278,11 +278,11 @@ fn month(mut v: ui.View<Msg>, s: State, a: f32) {
                             let day = day_number(y, m, d)
                             let on = day == on_day
                             let busy = events_on(s, day) > 0
-                            let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(if on { white(0.96) } else { ui.Color.clear() }), hover_bg: .Some(if on { white(1.0) } else { white(0.09) }), border_w: if day == today && !on { 1.5 } else { 0.0 }, border: .Some(accent(s)) })
+                            let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(if on { pen(s, 0.96) } else { ui.Color.clear() }), hover_bg: .Some(if on { pen(s, 1.0) } else { pen(s, 0.09) }), border_w: if day == today && !on { 1.5 } else { 0.0 }, border: .Some(accent(s)) })
                             v.stack("d", ui.Box { w: .Fixed(36.0), h: .Fixed(27.0), style: look }) { mut v =>
                                 v.on_click(.Day { day })
                                 v.describe_click_label(day_name(day))
-                                v.row("n", ui.Box { w: .Fixed(36.0), h: .Fixed(if busy { 23.0 } else { 27.0 }), align: .Center, justify: .Center }) { mut v => line(mut v, "t", "${d}", 13.0, ui.FACE_MEDIUM, if on { ink() } else { white(if (i + late) % 7 > 4 { 0.6 } else { 0.92 }) }) }
+                                v.row("n", ui.Box { w: .Fixed(36.0), h: .Fixed(if busy { 23.0 } else { 27.0 }), align: .Center, justify: .Center }) { mut v => line(mut v, "t", "${d}", 13.0, ui.FACE_MEDIUM, if on { on_pen(s) } else { pen(s, if (i + late) % 7 > 4 { 0.6 } else { 0.92 }) }) }
                                 if busy { v.col("b", ui.Box { w: .Fixed(36.0), h: .Fixed(27.0), align: .Center, justify: .End, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: 3.0 } }) { mut v => v.rect("o", ui.Box { w: .Fixed(4.0), h: .Fixed(4.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(accent(s)) }) }) } }
                             }
                         }
@@ -298,11 +298,11 @@ fn plan(mut v: ui.View<Msg>, s: State, a: f32) {
     let day = chosen_day(s)
     let today = today_of(s)
     let now = s.now.hour.to_i64() * 60 + s.now.minute.to_i64()
-    card(mut v, "plan", a, .Fixed(RIGHT_W), PLAN_H, 8.0, card_color()) { mut v =>
-        v.row("h", ui.Box { h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v => line(mut v, "t", if day == today { "Today" } else if day == day_after(today) { "Tomorrow" } else { day_name(day) }, 13.0, ui.FACE_SEMIBOLD, white(0.95)) }
+    card(mut v, s, "plan", a, .Fixed(RIGHT_W), PLAN_H, 8.0, card_color(s)) { mut v =>
+        v.row("h", ui.Box { h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v => line(mut v, "t", if day == today { "Today" } else if day == day_after(today) { "Tomorrow" } else { day_name(day) }, 13.0, ui.FACE_SEMIBOLD, pen(s, 0.95)) }
         let h = PLAN_H - 16.0 - 28.0 - 42.0
         if events_on(s, day) == 0 {
-            v.row("none", ui.Box { w: .Fixed(RIGHT_W - 16.0), h: .Fixed(h), align: .Center, justify: .Center }) { mut v => line(mut v, "t", "Nothing planned", 12.5, 0u8, white(0.42)) }
+            v.row("none", ui.Box { w: .Fixed(RIGHT_W - 16.0), h: .Fixed(h), align: .Center, justify: .Center }) { mut v => line(mut v, "t", "Nothing planned", 12.5, 0u8, pen(s, 0.42)) }
         } else {
             v.scroll("list", ui.Box { w: .Fixed(RIGHT_W - 16.0), h: .Fixed(h) }) { mut v =>
                 for i in 0..s.events.len() {
@@ -310,18 +310,18 @@ fn plan(mut v: ui.View<Msg>, s: State, a: f32) {
                         let at = s.events[i].at
                         let past = day < today || (day == today && at >= 0 && at < now)
                         v.row_ix(i, ui.Box { w: .Fixed(RIGHT_W - 16.0), h: .Fixed(34.0), gap: 9.0, align: .Center, pad: ui.Insets { left: 8.0, right: 4.0, top: 0.0, bottom: 0.0 } }) { mut v =>
-                            v.rect("c", ui.Box { w: .Fixed(3.0), h: .Fixed(18.0), style: v.style(ui.Style { radius: 1.5, bg: .Some(if past { white(0.25) } else { accent(s) }) }) })
-                            v.row("w", ui.Box { w: .Fixed(if has(s, P_H12) { 62.0 } else { 48.0 }) }) { mut v => line(mut v, "t", if at < 0 { "All day" } else { time_text(s, at) }, 12.0, ui.FACE_SEMIBOLD, white(0.55)) }
-                            v.row("t", ui.Box { w: .Fixed(if has(s, P_H12) { 186.0 } else { 200.0 }) }) { mut v => line(mut v, "t", s.events[i].text, 13.0, 0u8, white(if past { 0.5 } else { 0.95 })) }
+                            v.rect("c", ui.Box { w: .Fixed(3.0), h: .Fixed(18.0), style: v.style(ui.Style { radius: 1.5, bg: .Some(if past { pen(s, 0.25) } else { accent(s) }) }) })
+                            v.row("w", ui.Box { w: .Fixed(if has(s, P_H12) { 62.0 } else { 48.0 }) }) { mut v => line(mut v, "t", if at < 0 { "All day" } else { time_text(s, at) }, 12.0, ui.FACE_SEMIBOLD, pen(s, 0.55)) }
+                            v.row("t", ui.Box { w: .Fixed(if has(s, P_H12) { 186.0 } else { 200.0 }) }) { mut v => line(mut v, "t", s.events[i].text, 13.0, 0u8, pen(s, if past { 0.5 } else { 0.95 })) }
                             v.space()
-                            glyph(mut v, "x", "xmark", "Remove", 24.0, 11.0, 0.5, .EventDrop { ix: i })
+                            glyph(mut v, s, "x", "xmark", "Remove", 24.0, 11.0, 0.5, .EventDrop { ix: i })
                         }
                     }
                 }
             }
         }
         v.col("add", ui.Box { h: .Fixed(42.0), justify: .End }) { mut v =>
-            let look = text_box(mut v, 1.0, s.event_draft.len() > 0)
+            let look = text_box(mut v, s, 1.0, s.event_draft.len() > 0)
             v.field("new", "Add: lunch 13:00", s.event_draft, ui.FieldSpec { w: .Fixed(RIGHT_W - 16.0), h: .Fixed(36.0), style: look }) { move text => .EventDraft { text: move text } }
             v.on_key(.Enter, ui.Mods {}, .EventAdd)
         }
@@ -329,33 +329,33 @@ fn plan(mut v: ui.View<Msg>, s: State, a: f32) {
 }
 
 /// "Memory 50%", with a ring that says the same.
-fn share(mut v: ui.View<Msg>, key: str, used: f32, all: f32, color: ui.Color, text: str) {
+fn share(mut v: ui.View<Msg>, s: State, key: str, used: f32, all: f32, color: ui.Color, text: str) {
     v.row(key, ui.Box { w: .Hug, h: .Fixed(24.0), gap: 8.0, align: .Center }) { mut v =>
         ring(mut v, "r", 18.0, 3.0, used / std.num.max<f32>(all, 0.01), color)
-        line(mut v, "t", text, 12.0, 0u8, white(0.6))
+        line(mut v, "t", text, 12.0, 0u8, pen(s, 0.6))
     }
 }
 
 fn home_tab(mut v: ui.View<Msg>, s: State, key: str, text: str, more: str, to: u64) {
     let on = s.home_tab == to
-    let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(if on { grey(52u8) } else { ui.Color.clear() }), hover_bg: .Some(grey(if on { 52u8 } else { 38u8 })) })
+    let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(if on { tone(s, 52u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, if on { 52u8 } else { 38u8 })) })
     v.row(key, ui.Box { w: .Hug, h: .Fixed(32.0), gap: 7.0, align: .Center, pad: ui.Insets.xy(14.0, 0.0), style: look }) { mut v =>
         v.on_click(.HomeTab { to })
         v.describe_click_label(text)
-        line(mut v, "t", text, 13.0, ui.FACE_MEDIUM, white(if on { 1.0 } else { 0.65 }))
-        if more.len() > 0 { line(mut v, "n", more, 12.5, ui.FACE_SEMIBOLD, if s.unseen > 0 { orange() } else { white(0.45) }) }
+        line(mut v, "t", text, 13.0, ui.FACE_MEDIUM, pen(s, if on { 1.0 } else { 0.65 }))
+        if more.len() > 0 { line(mut v, "n", more, 12.5, ui.FACE_SEMIBOLD, if s.unseen > 0 { orange(s) } else { pen(s, 0.45) }) }
     }
 }
 
 /// The cog behind the tabs: the settings, and back.
 fn home_cog(mut v: ui.View<Msg>, s: State) {
     let on = s.home_tab == 2
-    let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(if on { grey(52u8) } else { ui.Color.clear() }), hover_bg: .Some(grey(if on { 52u8 } else { 38u8 })) })
+    let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(if on { tone(s, 52u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, if on { 52u8 } else { 38u8 })) })
     v.row("cog", ui.Box { w: .Fixed(36.0), h: .Fixed(32.0), align: .Center, justify: .Center, style: look }) { mut v =>
         v.on_click(.HomeTab { to: if on { 0 } else { 2 } })
         v.describe_click_label("Aorta settings")
         // A newer Aorta is there.
-        sign(mut v, "i", "gear", 15.0, if (has_update(s) || s.ended.is_some()) && !on { orange() } else { white(if on { 1.0 } else { 0.65 }) })
+        sign(mut v, "i", "gear", 15.0, if (has_update(s) || s.ended.is_some()) && !on { orange(s) } else { pen(s, if on { 1.0 } else { 0.65 }) })
     }
 }
 
@@ -375,7 +375,7 @@ fn home_panel(mut v: ui.View<Msg>, s: State, q: f32) {
     let right = if clips { RIGHT_W } else { w }
     v.col("in", ui.Box { w: .Fixed(HOME_W), gap: 6.0, pad: ui.Insets { left: 16.0, right: 16.0, top: 12.0, bottom: 0.0 } }) { mut v =>
         v.row("head", ui.Box { w: .Fixed(w), h: .Fixed(46.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { opacity: part(s, q, 0, 4) }) }) { mut v =>
-            line(mut v, "g", hello(s), 22.0, ui.FACE_SEMIBOLD, white(1.0))
+            line(mut v, "g", hello(s), 22.0, ui.FACE_SEMIBOLD, pen(s, 1.0))
             v.space()
             v.row("tabs", ui.Box { w: .Hug, h: .Fixed(32.0), gap: 4.0 }) { mut v =>
                 home_tab(mut v, s, "first", "Overview", "", 0)
@@ -388,21 +388,21 @@ fn home_panel(mut v: ui.View<Msg>, s: State, q: f32) {
                 let a = part(s, q, 1, 4)
                 v.col("left", ui.Box { w: .Fixed(LEFT_W), gap: 8.0 }) { mut v =>
                     v.row("top", ui.Box { w: .Fixed(LEFT_W), h: .Fixed(36.0), align: .Center }) { mut v =>
-                        title(mut v, "name", "Clipboard", "", LEFT_W - 150.0, a)
+                        title(mut v, s, "name", "Clipboard", "", LEFT_W - 150.0, a)
                         v.space()
                         // The way back to those that were taken lately.
                         if s.shots.len() > 0 {
-                            let look = v.style(ui.Style { opacity: a, radius: 9.0, corners: .Squircle, bg: .Some(card_color()), hover_bg: .Some(lifted()) })
+                            let look = v.style(ui.Style { opacity: a, radius: 9.0, corners: .Squircle, bg: .Some(card_color(s)), hover_bg: .Some(lifted(s)) })
                             v.row("shots", ui.Box { w: .Hug, h: .Fixed(26.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
                                 v.on_click(.Show { panel: .Shot })
                                 v.describe_click_label("The last screenshots")
-                                sign(mut v, "i", "camera.viewfinder", 12.0, white(0.8))
-                                line(mut v, "t", if s.shots.len() == 1 { "1 screenshot" } else { "${s.shots.len()} screenshots" }, 11.5, ui.FACE_MEDIUM, white(0.85))
+                                sign(mut v, "i", "camera.viewfinder", 12.0, pen(s, 0.8))
+                                line(mut v, "t", if s.shots.len() == 1 { "1 screenshot" } else { "${s.shots.len()} screenshots" }, 11.5, ui.FACE_MEDIUM, pen(s, 0.85))
                             }
                         }
                     }
                     copied(mut v, s, a)
-                    let look = text_box(mut v, a, s.clip_query.len() > 0)
+                    let look = text_box(mut v, s, a, s.clip_query.len() > 0)
                     v.field("seek", "Search what you copied", s.clip_query, ui.FieldSpec { w: .Fixed(LEFT_W), h: .Fixed(36.0), style: look }) { move text => .ClipFind { text: move text } }
                     v.on_key(.Enter, ui.Mods {}, .ClipRun)
                     v.on_key(.Down, ui.Mods {}, .ClipMove { by: 1 })
@@ -414,31 +414,31 @@ fn home_panel(mut v: ui.View<Msg>, s: State, q: f32) {
                 let a = part(s, q, 2, 4)
                 let open: u64 = 0
                 for t in s.todo { if !t.done { open += 1 } }
-                title(mut v, "name", "To do", if open > 0 { "${open}" } else { "" }, right, a)
+                title(mut v, s, "name", "To do", if open > 0 { "${open}" } else { "" }, right, a)
                 todo(mut v, s, right, a)
-                let look = text_box(mut v, a, s.draft.len() > 0)
+                let look = text_box(mut v, s, a, s.draft.len() > 0)
                 v.field("new", "Add something to do", s.draft, ui.FieldSpec { w: .Fixed(right), h: .Fixed(36.0), style: look }) { move text => .Draft { text: move text } }
                 v.on_key(.Enter, ui.Mods {}, .TodoAdd)
             }
         } } }
         v.row("foot", ui.Box { w: .Fixed(w), h: .Fixed(40.0), gap: 12.0, align: .Center, pad: ui.Insets { left: 0.0, right: 8.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: part(s, q, 3, 4) }) }) { mut v =>
             // How full the memory is leads to what fills it.
-            let to = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(white(0.09)), pressed_bg: .Some(white(0.14)) })
+            let to = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(pen(s, 0.09)), pressed_bg: .Some(pen(s, 0.14)) })
             v.row("tasks", ui.Box { w: .Hug, h: .Fixed(30.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: to }) { mut v =>
                 v.on_click(.ManOpen)
                 v.describe_click_label("Task manager")
-                share(mut v, "mem", s.shares[0], s.shares[1], accent(s), "${std.f32.round(100.0 * s.shares[0] / std.num.max<f32>(s.shares[1], 0.01)).to_u32()}% of memory used")
+                share(mut v, s, "mem", s.shares[0], s.shares[1], accent(s), "${std.f32.round(100.0 * s.shares[0] / std.num.max<f32>(s.shares[1], 0.01)).to_u32()}% of memory used")
             }
-            share(mut v, "disk", s.shares[2], s.shares[3], green(), "${std.f32.round(s.shares[3] - s.shares[2]).to_u32()} GB free on C:")
+            share(mut v, s, "disk", s.shares[2], s.shares[3], green(s), "${std.f32.round(s.shares[3] - s.shares[2]).to_u32()} GB free on C:")
             v.space()
             let wipe = if first { clips && s.clips.len() > 0 && s.clip_query.len() == 0 } else { s.home_tab == 1 && s.notes.len() > 0 }
             if wipe {
                 let what = if first { "Clear the clipboard" } else { "Clear all notifications" }
-                let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(white(0.09)) })
+                let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(pen(s, 0.09)) })
                 v.row("clear", ui.Box { w: .Hug, h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
                     v.on_click(if first { .Clip { id: 0u32, what: 4u32 } } else { .Note { id: 0u32, what: 2u32 } })
                     v.describe_click_label(what)
-                    line(mut v, "t", what, 12.0, ui.FACE_MEDIUM, white(0.6))
+                    line(mut v, "t", what, 12.0, ui.FACE_MEDIUM, pen(s, 0.6))
                 }
             }
         }
@@ -449,12 +449,12 @@ fn home_panel(mut v: ui.View<Msg>, s: State, q: f32) {
 fn days_panel(mut v: ui.View<Msg>, s: State, q: f32) {
     v.col("in", ui.Box { w: .Fixed(DAYS_W), gap: 8.0, pad: ui.Insets { left: 14.0, right: 14.0, top: 12.0, bottom: 14.0 } }) { mut v =>
         v.row("head", ui.Box { w: .Fixed(RIGHT_W), h: .Fixed(54.0), align: .Center, gap: 14.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { opacity: part(s, q, 0, 3) }) }) { mut v =>
-            line(mut v, "t", s.clock, 36.0, ui.FACE_SEMIBOLD, white(1.0))
+            line(mut v, "t", s.clock, 36.0, ui.FACE_SEMIBOLD, pen(s, 1.0))
             v.space()
             v.col("d", ui.Box { w: .Hug, align: .End }) { mut v =>
                 let d = today_of(s)
-                line(mut v, "w", LONG_DAYS[(s.now.weekday.to_u64() + 6) % 7], 13.5, ui.FACE_SEMIBOLD, white(0.95))
-                line(mut v, "d", "${d % 100} ${MONTHS[(s.now.month.to_u64() + 11) % 12]}", 12.5, 0u8, white(0.55))
+                line(mut v, "w", LONG_DAYS[(s.now.weekday.to_u64() + 6) % 7], 13.5, ui.FACE_SEMIBOLD, pen(s, 0.95))
+                line(mut v, "d", "${d % 100} ${MONTHS[(s.now.month.to_u64() + 11) % 12]}", 12.5, 0u8, pen(s, 0.55))
             }
         }
         month(mut v, s, part(s, q, 1, 3))

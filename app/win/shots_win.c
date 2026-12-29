@@ -345,11 +345,6 @@ static void glass(RECT r) {
     if (g_held && some(g_sel)) (void)swprintf_s(t, 40, L"%ld \x00D7 %ld", g_sel.right - g_sel.left, g_sel.bottom - g_sel.top); else (void)swprintf_s(t, 40, L"%ld, %ld", g_at.x + g_all.left, g_at.y + g_all.top);
     plate((RECT){ r.left, r.bottom - px_of(28), r.right, r.bottom }, t);
 }
-static uint32_t accent(void) {
-    static const uint32_t k[] = { 0x4a9eff, 0xff9529, 0x3ecf7a, 0xa880ff, 0xff6894, 0xd63e3a };
-    uint32_t i = bar_pref(P_ACCENT);
-    return k[i < ARRAYSIZE(k) ? i : 0];
-}
 static RECT around(RECT r, int by) { (void)InflateRect(&r, by, by); return r; }
 static RECT both(RECT a, RECT b) { RECT o; (void)UnionRect(&o, &a, &b); return o; }
 static void compose(RECT r) {
@@ -364,7 +359,7 @@ static void compose(RECT r) {
     }
     int line = max(2, px_of(2));                  // Around what is picked, so none of it is covered; at the edge of the screen on it.
     RECT o = within(around(g_sel, line));
-    HBRUSH ink = CreateSolidBrush(RGB(accent() >> 16 & 255, accent() >> 8 & 255, accent() & 255));
+    HBRUSH ink = CreateSolidBrush(RGB(bar_accent() >> 16 & 255, bar_accent() >> 8 & 255, bar_accent() & 255));
     RECT edge[4] = { { o.left, o.top, o.right, o.top + line }, { o.left, o.bottom - line, o.right, o.bottom }, { o.left, o.top, o.left + line, o.bottom }, { o.right - line, o.top, o.right, o.bottom } };
     for (int i = 0; i < 4; i++) (void)FillRect(g_back.dc, &edge[i], ink);
     (void)DeleteObject(ink);

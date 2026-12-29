@@ -448,7 +448,13 @@ pub struct State {
     home_tab: u64 = 0
     /// What `Desk.quiet` says, while the notifications are on screen.
     quiet: u32 = 0
-    set: [u32; 47] = [0u32; 47]
+    set: [u32; 48] = [0u32; 48]
+    /// How Windows and the wallpaper look, and what the C side was told of it.
+    hue: Hue = Hue {}
+    hue_rev: u32 = 0
+    hue_told: [u32; 3] = [0u32; 3]
+    /// The look the logos were made for.
+    signs_light: bool = false
     page: u64 = 0
     /// What the island of the clock holds: the calendar, or the controls.
     clock_is: Panel = .Days
@@ -559,7 +565,7 @@ pub struct State {
 }
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.10.1"
+const VERSION: str = "0.11.0"
 const WIDE: f32 = 2900.0
 /// Rows that fit in Start.
 const ROWS: u64 = 10
@@ -1659,7 +1665,7 @@ fn follow(mut s: State, host: u64) needs { Dimmer, Sys, Apps, Net, Far, Files, A
 }
 
 pub fn main() -> u8 {
-    provide { Shots, Dimmer, Sky, ui.WindowHost, User32, Sys, Apps, Desk, Clips, Net, Far, Order, Files, Update, Ai, T3, Talk, Log, Cli, Tasks } {
+    provide { Looks, Shots, Dimmer, Sky, ui.WindowHost, User32, Sys, Apps, Desk, Clips, Net, Far, Order, Files, Update, Ai, T3, Talk, Log, Cli, Tasks } {
         let asked = Tasks.asked()
         if asked != 0u32 { if asked == 1u32 { task_manager() }; return 0u8 }
         if Desk.helper() != 0u32 { return 0u8 }
@@ -1667,6 +1673,7 @@ pub fn main() -> u8 {
         defer r.close()
         let s = State {}
         load_prefs(mut s)
+        let _ = sync_hue(mut s)
         use_prefs(mut s)
         load_order(mut s)
         read_ended(mut s)
@@ -1693,7 +1700,7 @@ pub fn main() -> u8 {
         while r.next(
             mut s,
             { s, mut sh =>
-                sh.window_with(.Bar, "Aorta", ui.app.WindowSpec { kind: .OverlayHud { size: ui.app.Size { w: first_wide, h: SHORT }, origin: .Some(ui.app.Point { x, y }) }, capacity: 128u64 })
+                sh.window_with(.Bar, "Aorta", ui.app.WindowSpec { kind: .OverlayHud { size: ui.app.Size { w: first_wide, h: SHORT }, origin: .Some(ui.app.Point { x, y }) }, theme: theme_of(s), capacity: 128u64 })
                 sh.every("tick", std.time.millis(1000), .Tick)
                 if s.sys.playing != 0u32 && s.open == .Music { sh.every("song", std.time.millis(250), .Song) }
                 if telling(s) && (s.lit_until != 0 || !news_stays(s.news[0])) { sh.every("news", std.time.millis(200), .Tick) }
@@ -1736,6 +1743,7 @@ pub fn main() -> u8 {
             if Update.gone() != 0u32 {
                 let _ = r.send(mut s, .Bar, .Quit, { mut s, move m, mut c => on(mut s, move m, mut c) })
             }
+            if sync_hue(mut s) { r.invalidate(.Bar) }
             if Update.rev() != s.update.rev {
                 Update.read(mut s.update)
                 r.invalidate(.Bar)
@@ -1843,12 +1851,25 @@ pub fn main() -> u8 {
                 sync_sky(mut s)
                 r.invalidate(.Bar)
             }
+            // The signs that are pictures have other colours in the other look.
+            let light = is_light(s)
+            if light != s.signs_light {
+                s.signs_light = light
+                r.with_window(.Bar, |mut sh| {
+                    for k in 0..LOGOS.len() { if !s.logos[k].is_none() { sh.release_image(s.logos[k]); s.logos[k] = ui.ImageId.none() } }
+                    for k in 0..SKY_PICS {
+                        if !s.skies[k].is_none() { sh.release_image(s.skies[k]); s.skies[k] = ui.ImageId.none() }
+                        if !s.skies_big[k].is_none() { sh.release_image(s.skies_big[k]); s.skies_big[k] = ui.ImageId.none() }
+                    }
+                    if !s.mark.is_none() { sh.release_image(s.mark); s.mark = ui.ImageId.none() }
+                })
+            }
             if s.skies[0].is_none() && s.sky.is_some() {
-                r.with_window(.Bar, |mut sh| { for k in 0..SKY_PICS { s.skies[k] = sh.replace_image(s.skies[k], sky_pixels(k, SKY_SMALL), SKY_SMALL, SKY_SMALL) } })
+                r.with_window(.Bar, |mut sh| { for k in 0..SKY_PICS { s.skies[k] = sh.replace_image(s.skies[k], sky_pixels(k, SKY_SMALL, light), SKY_SMALL, SKY_SMALL) } })
                 r.invalidate(.Bar)
             }
             if s.skies_big[0].is_none() && s.open == .Weather {
-                r.with_window(.Bar, |mut sh| { for k in 0..SKY_PICS { s.skies_big[k] = sh.replace_image(s.skies_big[k], sky_pixels(k, SKY_LARGE), SKY_LARGE, SKY_LARGE) } })
+                r.with_window(.Bar, |mut sh| { for k in 0..SKY_PICS { s.skies_big[k] = sh.replace_image(s.skies_big[k], sky_pixels(k, SKY_LARGE, light), SKY_LARGE, SKY_LARGE) } })
                 r.invalidate(.Bar)
             }
             if Talk.rev() != s.talk_rev {
@@ -1866,11 +1887,11 @@ pub fn main() -> u8 {
                 r.invalidate(.Bar)
             }
             if s.logos[0].is_none() && (ai_count(s) > 0 || s.open == .T3 || (s.open == .Home && s.home_tab == 2 && s.page == PAGE_AI)) {
-                r.with_window(.Bar, |mut sh| { for k in 0..LOGOS.len() { s.logos[k] = sh.replace_image(s.logos[k], logo_pixels(k), LOGO_SIDE, LOGO_SIDE) } })
+                r.with_window(.Bar, |mut sh| { for k in 0..LOGOS.len() { s.logos[k] = sh.replace_image(s.logos[k], dyed(logo_pixels(k), light), LOGO_SIDE, LOGO_SIDE) } })
                 r.invalidate(.Bar)
             }
             if s.mark.is_none() && s.open == .Home && s.home_tab == 2 {
-                r.with_window(.Bar, |mut sh| { s.mark = sh.replace_image(s.mark, mark_pixels(), MARK_SIDE, MARK_SIDE) })
+                r.with_window(.Bar, |mut sh| { s.mark = sh.replace_image(s.mark, dyed(mark_pixels(), light), MARK_SIDE, MARK_SIDE) })
                 r.invalidate(.Bar)
             }
             if s.stale {

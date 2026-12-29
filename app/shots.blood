@@ -119,13 +119,13 @@ fn shot_height(s: State) -> f32 {
     let room: f32 = if shot_with(s, s.shot) is .Some(i) { shot_room(i) } else { 90.0 }
     16.0 + 36.0 + 12.0 + room + (if shot_others(s) { 12.0 + 52.0 } else { 0.0 }) + 12.0 + 32.0 + 14.0
 }
-fn shot_button(mut v: ui.View<Msg>, key: str, icon: str, label: str, w: f32, move msg: Msg) {
-    let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(card_color()), hover_bg: .Some(lifted()), pressed_bg: .Some(grey(58u8)) })
+fn shot_button(mut v: ui.View<Msg>, s: State, key: str, icon: str, label: str, w: f32, move msg: Msg) {
+    let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(card_color(s)), hover_bg: .Some(lifted(s)), pressed_bg: .Some(tone(s, 58u8)) })
     v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(32.0), gap: 7.0, align: .Center, justify: .Center, style: look }) { mut v =>
         v.on_click(msg.clone())
         v.describe_click_label(label)
-        sign(mut v, "i", icon, 13.0, white(0.9))
-        if w > 40.0 { line(mut v, "t", label, 12.5, ui.FACE_MEDIUM, white(0.95)) }
+        sign(mut v, "i", icon, 13.0, pen(s, 0.9))
+        if w > 40.0 { line(mut v, "t", label, 12.5, ui.FACE_MEDIUM, pen(s, 0.95)) }
     }
 }
 fn shot_panel(mut v: ui.View<Msg>, s: State, q: f32) {
@@ -140,14 +140,14 @@ fn shot_panel(mut v: ui.View<Msg>, s: State, q: f32) {
     v.col("shot", ui.Box { w: .Fixed(SHOT_W), pad: ui.Insets { left: 16.0, right: 16.0, top: 16.0, bottom: 0.0 } }) { mut v =>
         v.row("head", ui.Box { w: .Fixed(SHOT_IN), h: .Fixed(36.0), align: .Center, style: v.style(ui.Style { opacity: a }) }) { mut v =>
             v.col("t", ui.Box { w: .Fixed(SHOT_IN - 40.0), gap: 1.0 }) { mut v =>
-                line(mut v, "t", if loose { "Picture" } else { "Screenshot" }, 15.0, ui.FACE_SEMIBOLD, white(1.0))
-                line(mut v, "w", "${shot_size(i)}  ·  ${ago(i.minutes)}  ·  ${if i.saved != 0u32 { "drag it anywhere" } else { "copied, but it couldn't be saved" }}", 11.5, 0u8, white(0.5))
+                line(mut v, "t", if loose { "Picture" } else { "Screenshot" }, 15.0, ui.FACE_SEMIBOLD, pen(s, 1.0))
+                line(mut v, "w", "${shot_size(i)}  ·  ${ago(i.minutes)}  ·  ${if i.saved != 0u32 { "drag it anywhere" } else { "copied, but it couldn't be saved" }}", 11.5, 0u8, pen(s, 0.5))
             }
             v.space()
-            glyph(mut v, "x", "xmark", if id == s.look.id { "Back to Home" } else { "Put it away. The file stays" }, 28.0, 11.0, 0.7, .Shot { id, what: SHOT_FORGET })
+            glyph(mut v, s, "x", "xmark", if id == s.look.id { "Back to Home" } else { "Put it away. The file stays" }, 28.0, 11.0, 0.7, .Shot { id, what: SHOT_FORGET })
         }
         v.row("picture", ui.Box { w: .Fixed(SHOT_IN), h: .Fixed(12.0 + room), align: .End, justify: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: 12.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: a }) }) { mut v =>
-            v.row("p", ui.Box { w: .Fixed(SHOT_IN), h: .Fixed(room), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 12.0, bg: .Some(card_color()), clip_children: true }) }) { mut v =>
+            v.row("p", ui.Box { w: .Fixed(SHOT_IN), h: .Fixed(room), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 12.0, bg: .Some(card_color(s)), clip_children: true }) }) { mut v =>
                 if i.saved != 0u32 {
                     v.on_click(.Shot { id, what: SHOT_OPEN })
                     hand_out(mut v, s, .ShotDrag { id }, .Shot { id, what: SHOT_OPEN })
@@ -161,7 +161,7 @@ fn shot_panel(mut v: ui.View<Msg>, s: State, q: f32) {
                 for k in 0..s.shots.len() {
                     let o = s.shots[k].info
                     let on = o.id == id
-                    let look = v.style(ui.Style { radius: 9.0, bg: .Some(card_color()), border_w: if on { 2.0 } else { 1.0 }, border: .Some(if on { accent(s) } else { rim() }), hover_opacity: .Some(0.85), clip_children: true })
+                    let look = v.style(ui.Style { radius: 9.0, bg: .Some(card_color(s)), border_w: if on { 2.0 } else { 1.0 }, border: .Some(if on { accent(s) } else { rim(s) }), hover_opacity: .Some(0.85), clip_children: true })
                     v.row_at("one", o.id.to_u64(), ui.Box { w: .Fixed(86.0), h: .Fixed(52.0), align: .Center, justify: .Center, style: look }) { mut v =>
                         v.on_click(.ShotPick { id: o.id })
                         if o.saved != 0u32 { hand_out(mut v, s, .ShotDrag { id: o.id }, .ShotPick { id: o.id }) }
@@ -173,11 +173,11 @@ fn shot_panel(mut v: ui.View<Msg>, s: State, q: f32) {
         }
         v.row("do", ui.Box { w: .Fixed(SHOT_IN), h: .Fixed(44.0), gap: 8.0, align: .End, style: v.style(ui.Style { opacity: b }) }) { mut v =>
             if i.saved != 0u32 {
-                shot_button(mut v, "copy", "doc.on.doc", "Copy", 101.0, .Shot { id, what: SHOT_COPY })
-                shot_button(mut v, "edit", "pencil", "Edit", 101.0, .Shot { id, what: SHOT_EDIT })
-                if loose { shot_button(mut v, "save", "square.and.arrow.down", "Save", 150.0, .Shot { id, what: SHOT_SAVE }) } else {
-                    shot_button(mut v, "where", "folder", "Folder", 102.0, .Shot { id, what: SHOT_FOLDER })
-                    shot_button(mut v, "bin", "trash", "Delete", 40.0, .Shot { id, what: SHOT_DELETE })
+                shot_button(mut v, s, "copy", "doc.on.doc", "Copy", 101.0, .Shot { id, what: SHOT_COPY })
+                shot_button(mut v, s, "edit", "pencil", "Edit", 101.0, .Shot { id, what: SHOT_EDIT })
+                if loose { shot_button(mut v, s, "save", "square.and.arrow.down", "Save", 150.0, .Shot { id, what: SHOT_SAVE }) } else {
+                    shot_button(mut v, s, "where", "folder", "Folder", 102.0, .Shot { id, what: SHOT_FOLDER })
+                    shot_button(mut v, s, "bin", "trash", "Delete", 40.0, .Shot { id, what: SHOT_DELETE })
                 }
             }
         }
@@ -191,9 +191,9 @@ fn shots_page(mut v: ui.View<Msg>, s: State) {
         flip(mut v, s, "f11", "Ctrl+F11 picks an area", "As Ctrl+Print Screen and Win+Shift+S do", P_F11)
     }
     v.row("where", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-        about(mut v, "Where they go", "Onto the clipboard, and into Screenshots in your Pictures", 370.0)
+        about(mut v, s, "Where they go", "Onto the clipboard, and into Screenshots in your Pictures", 370.0)
     }
     v.row("how", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-        about(mut v, "While you pick", "Click a window or drag an area. Arrows move a pixel, Enter: whole screen", 420.0)
+        about(mut v, s, "While you pick", "Click a window or drag an area. Arrows move a pixel, Enter: whole screen", 420.0)
     }
 }
