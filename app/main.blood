@@ -429,7 +429,7 @@ pub struct State {
 }
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.6.17"
+const VERSION: str = "0.6.18"
 const WIDE: f32 = 2900.0
 /// Rows that fit in Start.
 const ROWS: u64 = 8

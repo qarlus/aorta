@@ -1,6 +1,8 @@
 // Fetches what Tailscale, `ssh`, the user's list and boxd say about other computers, and opens the terminals to them.
 // What any of it means is worked out in Blood: `servers.blood`, called from the threads here.
 // Tailscale is asked through its own pipe, which costs next to nothing; boxd only while the list is on screen.
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include "bar_win.h"
 #include <stdio.h>
 
@@ -480,6 +482,52 @@ static DWORD WINAPI look(void *arg) {
         if (g_want != want || g_flip) continue;
         (void)WaitForSingleObject(g_wake, flip_to ? 400 : want ? LOOK_MS : !bar_pref(P_FAR) ? INFINITE : f.tail == TAIL_MISSING ? ABSENT_MS : REST_MS);
     }
+}
+
+// Addresses in the Tailscale network where the port of T3 Code is open. All are knocked at together, for a second and a half.
+uint32_t bar_far_servers(char (*out)[72], uint32_t cap) {
+    enum { PORT = 3773, KNOCK_MS = 1500 };
+    char fake[256], (*at)[72] = calloc(MOST, sizeof *at), *t = NULL;
+    Way *rows = calloc(MOST * 2, sizeof *rows);
+    uint8_t *add = malloc(ADDED);
+    Looked o = { 0 };
+    uint32_t n = 0, found = 0;
+    WSADATA w;
+    DWORD k = testing() ? GetEnvironmentVariableA("AORTA_T3_NEAR", fake, sizeof fake) : 0;
+    if (testing() && (k == 0 || k >= sizeof fake || strcmp(fake, "real") != 0)) {
+        // A list of our own: host:port host:port
+        char *rest = NULL;
+        for (char *p = k && k < sizeof fake ? strtok_s(fake, " ", &rest) : NULL; p && found < cap; p = strtok_s(NULL, " ", &rest)) (void)strncpy_s(out[found++], 72, p, _TRUNCATE);
+    } else if (at && rows && add && tailscale("GET", "status", "", &t) == 2) {
+        (void)aorta_look(TEXT_OF(t), TEXT_OF(""), TEXT_OF(""), TEXT_OF(""), 0, rows, MOST * 2, &o, add, ADDED);
+        for (uint32_t i = 0; i < o.devices && i < MOST && n < FD_SETSIZE; i++) if (rows[i].row.online == 1 && rows[i].row.kind != 4) memcpy(at[n++], rows[i].row.more, sizeof *at);
+    }
+    if (n && WSAStartup(MAKEWORD(2, 2), &w) == 0) {
+        SOCKET s[FD_SETSIZE];
+        for (uint32_t i = 0; i < n; i++) {
+            struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(PORT) };
+            u_long quick = 1;
+            s[i] = inet_pton(AF_INET, at[i], &a.sin_addr) == 1 ? socket(AF_INET, SOCK_STREAM, IPPROTO_TCP) : INVALID_SOCKET;
+            if (s[i] != INVALID_SOCKET && (ioctlsocket(s[i], FIONBIO, &quick) != 0 || (connect(s[i], (struct sockaddr *)&a, sizeof a) != 0 && WSAGetLastError() != WSAEWOULDBLOCK))) { (void)closesocket(s[i]); s[i] = INVALID_SOCKET; }
+        }
+        for (ULONGLONG end = GetTickCount64() + KNOCK_MS, now; (now = GetTickCount64()) < end;) {
+            fd_set open, shut;
+            FD_ZERO(&open); FD_ZERO(&shut);
+            for (uint32_t i = 0; i < n; i++) if (s[i] != INVALID_SOCKET) { FD_SET(s[i], &open); FD_SET(s[i], &shut); }
+            struct timeval left = { 0, (long)(end - now) % 1000 * 1000 };
+            left.tv_sec = (long)(end - now) / 1000;
+            if (open.fd_count == 0 || select(0, NULL, &open, &shut, &left) <= 0) break;
+            for (uint32_t i = 0; i < n; i++) if (s[i] != INVALID_SOCKET && (FD_ISSET(s[i], &open) || FD_ISSET(s[i], &shut))) {
+                if (FD_ISSET(s[i], &open) && found < cap) (void)_snprintf_s(out[found++], 72, _TRUNCATE, "%s:%d", at[i], PORT);
+                (void)closesocket(s[i]);
+                s[i] = INVALID_SOCKET;
+            }
+        }
+        for (uint32_t i = 0; i < n; i++) if (s[i] != INVALID_SOCKET) (void)closesocket(s[i]);
+        (void)WSACleanup();
+    }
+    free(t); free(at); free(rows); free(add);
+    return found;
 }
 
 static DWORD WINAPI look_clouds(void *arg) {

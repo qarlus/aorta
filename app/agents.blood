@@ -260,10 +260,28 @@ fn server_address(s: str) -> str {
     let usual = if scheme == "https" { "443" } else { "80" }
     if port.len() == 0 || port == usual { "${scheme}://${name}/" } else { "${scheme}://${name}:${port}/" }
 }
+/// The code as T3 Code writes it, or nothing if `t` isn't one. It has no 0, 1, I and O.
+fn bare_code(t: str) -> str {
+    let up = std.text.ascii_upper_str(t)
+    if up.len() < 6 || up.len() > 40 { return "" }
+    for b in std.bytes.of_str(up) { if !((b >= '2' && b <= '9') || (b >= 'A' && b <= 'Z' && b != 'I' && b != 'O')) { return "" } }
+    up
+}
 /// The address and the code in what T3 Code shows as a link for pairing: `https://server/pair#token=…`, the same inside of
-/// `t3code://pair`, or one of its own site that names the server as `host`.
+/// `t3code://pair`, or one of its own site that names the server as `host`. Also a bare code, with the server's name or
+/// address in front of it or without: then the address is empty.
 fn pairing_in(link: str) -> Option<(str, str)> {
     let link = link.trim()
+    let bare = bare_code(link)
+    if bare.len() > 0 { return .Some(("", bare)) }
+    let (who, rest) = cut(link, " ")
+    let after = bare_code(rest.trim())
+    if after.len() > 0 {
+        let (host, port) = cut(who, ":")
+        let near = nearby(std.text.ascii_lower_str(host))
+        let address = server_address(if who.contains("://") || !near { who } else if port.len() > 0 { "http://${who}" } else { "http://${who}:3773" })
+        return if address.len() > 0 { .Some((address, after)) } else { .None }
+    }
     if std.text.ascii_lower_str(link).starts_with("t3code") {
         let (head, query) = cut(link, "?")
         let inner = asked_for(query, "pairingUrl")
@@ -323,12 +341,13 @@ fn token_in(text: [u8], now: i64) -> Option<(str, i64)> {
     .Some((t, now + (number_in(c, "expires_in") ?? 0.0).to_i64()))
 }
 
+/// 2 for a code without an address.
 @export("aorta_t3_pairing")
 pub fn aorta_t3_pairing(link: [u8], mut address: [u8], mut code: [u8]) -> u32 {
     let (a, c) = pairing_in(std.text.from_utf8_lossy(link)) ?? return 0u32
     put(mut address, a)
     put(mut code, c)
-    1u32
+    if a.len() > 0 { 1u32 } else { 2u32 }
 }
 /// Who a server is.
 @export("aorta_t3_about")
@@ -431,7 +450,9 @@ test "links for pairing" {
     assert pair_is("http://100.90.1.2:3773/pair#token=A%2BB", "http://100.90.1.2:3773/", "A+B")
     assert pair_is("https://app.t3.codes/pair?host=https%3A%2F%2Fbox.example.com%3A8443&label=Box#token=ABC", "https://box.example.com:8443/", "ABC")
     assert pair_is("t3code://pair?pairingUrl=https%3A%2F%2Fbox.example.com%2Fpair%23token%3DABC", "https://box.example.com/", "ABC") && pair_is("t3code-dev://pair/?pairingUrl=http%3A%2F%2Fbox%3A3773%2F%23token%3DABC", "http://box:3773/", "ABC")
-    for bad in ["", "abc", "żółć", "https://box.example.com/pair", "https://box.example.com/pair#token=", "http://box.example.com/pair#token=ABC", "http://100.200.1.2/#token=ABC", "ftp://box/#token=ABC", "https://user@box.example.com/#token=ABC", "https:///pair#token=ABC", "t3code://threads/a/b", "t3code://pair?pairingUrl=t3code%3A%2F%2Fpair"] { assert pairing_in(bad).is_none() }
+    assert pair_is(" abc234def567 ", "", "ABC234DEF567") && pair_is("obiter-dev ABC234DEF567", "http://obiter-dev:3773/", "ABC234DEF567") && pair_is("100.90.1.2:4000  ABC234", "http://100.90.1.2:4000/", "ABC234")
+    assert pair_is("box.example.com ABC234", "https://box.example.com/", "ABC234") && pair_is("http://100.90.1.2:3773/ ABC234", "http://100.90.1.2:3773/", "ABC234")
+    for bad in ["ABC10O", "http://box.example.com ABC234", "a b ABC234", "", "abc", "żółć", "https://box.example.com/pair", "https://box.example.com/pair#token=", "http://box.example.com/pair#token=ABC", "http://100.200.1.2/#token=ABC", "ftp://box/#token=ABC", "https://user@box.example.com/#token=ABC", "https:///pair#token=ABC", "t3code://threads/a/b", "t3code://pair?pairingUrl=t3code%3A%2F%2Fpair"] { assert pairing_in(bad).is_none() }
 }
 test "letters of a signature" {
     assert base64url([]) == "" && base64url(std.bytes.of_str("f")) == "Zg" && base64url(std.bytes.of_str("fo")) == "Zm8" && base64url(std.bytes.of_str("foo")) == "Zm9v" && base64url(std.bytes.of_str("foob")) == "Zm9vYg" && base64url([251u8, 255u8]) == "-_8"

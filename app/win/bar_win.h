@@ -103,6 +103,7 @@ typedef struct BarFar { uint32_t tail, busy, there, rents, boxd, rev; } BarFar;
 // kind: 1 Windows, 2 Mac, 3 Linux, 4 a phone; of a boxd machine 0 running, 1 standby, 2 asleep, 3 stopped, 4 something else.
 typedef struct BarFarRow { uint32_t id, online, ago, slow, kind, ready, site; char name[72], more[72], user[40]; } BarFarRow;
 void bar_far_news(void);
+uint32_t bar_far_servers(char (*out)[72], uint32_t cap); // Addresses in the Tailscale network where T3 Code's port is open. Takes a moment.
 void bar_copy(const uint8_t *text, size_t len);
 // Files on other drives, see drives_win.c.
 void bar_files_again(void);

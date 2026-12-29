@@ -23,6 +23,8 @@ const PAIR_REFUSED: u32 = 4
 const PAIR_OWN: u32 = 5
 const PAIR_FULL: u32 = 6
 const PAIR_NONSENSE: u32 = 7
+const PAIR_NOBODY: u32 = 8
+const PAIR_MANY: u32 = 9
 
 fn sync_t3(mut s: State) needs { T3 } {
     s.t3_rev = T3.rev()
@@ -195,7 +197,7 @@ fn t3_panel(mut v: ui.View<Msg>, s: State, q: f32) {
 const PAGE_T3: u64 = 3
 fn pairing_text(s: State) -> str {
     let p = s.pairing
-    if p == PAIR_BUSY { "Connecting…" } else if p == PAIR_DONE { "Connected" } else if p == PAIR_SILENT { "It doesn't answer. Is it reachable from this PC?" } else if p == PAIR_REFUSED { "It turned the link down. Each works once, and not for long: make a new one" } else if p == PAIR_OWN { "That is this PC, which is here already" } else if p == PAIR_FULL { "There is room for eight. Forget one first" } else if p == PAIR_NONSENSE { "That isn't a link for pairing" } else { "On the server, open T3 Code: Settings, Sharing & access, new link. Then paste it here" }
+    if p == PAIR_BUSY { "Connecting…" } else if p == PAIR_DONE { "Connected" } else if p == PAIR_SILENT { "It doesn't answer. Is it reachable from this PC?" } else if p == PAIR_REFUSED { "Turned down. Each code works once, and not for long: make a new one" } else if p == PAIR_OWN { "That is this PC, which is here already" } else if p == PAIR_FULL { "There is room for eight. Forget one first" } else if p == PAIR_NONSENSE { "That isn't a code or link for pairing" } else if p == PAIR_NOBODY { "No server found in your Tailscale network. Paste the whole link" } else if p == PAIR_MANY { "Which server? Write its name, a space, then the code" } else { "Made in T3 Code on the server: Settings, Sharing & access" }
 }
 fn t3_page(mut v: ui.View<Msg>, s: State) {
     flip(mut v, s, "t3", "Agents of T3 Code in the bar", "Which wait for you, work or are done. Click one to open its thread", P_T3)
@@ -211,7 +213,7 @@ fn t3_page(mut v: ui.View<Msg>, s: State) {
         }
     }
     v.row("pair", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(44.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-        pass_field(mut v, s, "Link for pairing, to add a server", PAGE_W - 24.0 - 94.0)
+        pass_field(mut v, s, "Code or link, to add a server", PAGE_W - 24.0 - 94.0)
         v.space()
         words_button(mut v, "go", "Connect", s.pass.trim().len() > 0 && s.pairing != PAIR_BUSY, .PassGo)
     }

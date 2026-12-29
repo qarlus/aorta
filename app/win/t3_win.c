@@ -9,7 +9,7 @@
 #include <stdio.h>
 
 enum { T_NONE, T_TOLD, T_MISSING, T_NEW, T_SILENT, T_ENDED };                          // In agents.blood
-enum { L_NONE, L_BUSY, L_DONE, L_SILENT, L_REFUSED, L_OWN, L_FULL };                    // In t3.blood
+enum { L_NONE, L_BUSY, L_DONE, L_SILENT, L_REFUSED, L_OWN, L_FULL, L_NOBODY = 8, L_MANY }; // In t3.blood
 enum { PEERS = 8, SITES = PEERS + 1, ROWS = 64, TOKEN = 4096, MOST = 8 * 1024 * 1024 };
 enum { HERE_MS = 2000, AWAY_MS = 10000, GONE_MS = 60000, OPEN_MS = 5000, FAR_MS = 15000, IDLE_FAR_MS = 120000, FAIL_MS = 30000, IDLE_MS = 10 * 60000, MARK = 0x33540001 };
 #define TEXT_OF(s) (const uint8_t *)(s), strlen(s)
@@ -320,9 +320,38 @@ static int trade(Peer *p, bool first, const char *what) {
     free(t);
     return code;
 }
-static uint32_t pair(void) {
-    char link[sizeof g_link], code[512], url[300], own[64], *t = NULL;
+static bool who_is(Peer *p) {
+    char url[300], *t = NULL;
     size_t n = 0;
+    (void)_snprintf_s(url, sizeof url, _TRUNCATE, "%s.well-known/t3/environment", p->address);
+    bool ok = call("GET", url, "", NULL, &t, &n) == 200 && aorta_t3_about((const uint8_t *)t, n, (uint8_t *)p->id, sizeof p->id, (uint8_t *)p->name, sizeof p->name);
+    free(t);
+    return ok;
+}
+// Whose code it is, when that isn't said: the one server of the Tailscale network that isn't connected yet, or else the one
+// that is. A code is never tried on several.
+static uint32_t find_server(Peer *p) {
+    enum { NEAR_BY = 32 };
+    char at[NEAR_BY][72], own[64] = "", id[2][64] = { "" }, address[2][sizeof p->address] = { "" };
+    uint32_t n = bar_far_servers(at, NEAR_BY), found[2] = { 0 };
+    (void)own_id(own);
+    for (uint32_t i = 0; i < n; i++) {
+        Peer *q = calloc(1, sizeof *q);
+        if (!q) break;
+        (void)_snprintf_s(q->address, sizeof q->address, _TRUNCATE, "http://%s/", at[i]);
+        if (who_is(q) && strcmp(q->id, own) != 0) {
+            uint32_t had = 0;
+            for (uint32_t k = 0; k < g_peers; k++) if (strcmp(g_peer[k].id, q->id) == 0) had = 1;
+            if (strcmp(id[had], q->id) != 0) { found[had]++; memcpy(id[had], q->id, sizeof q->id); memcpy(address[had], q->address, sizeof q->address); }
+        }
+        free(q);
+    }
+    uint32_t which = found[0] == 0;
+    if (found[which] == 1) memcpy(p->address, address[which], sizeof p->address);
+    return found[which] == 1 ? L_NONE : found[which] ? L_MANY : L_NOBODY;
+}
+static uint32_t pair(void) {
+    char link[sizeof g_link], code[512], own[64];
     Peer *p = calloc(1, sizeof *p);
     uint32_t did = L_SILENT;
     AcquireSRWLockExclusive(&g_mu);
@@ -330,21 +359,20 @@ static uint32_t pair(void) {
     SecureZeroMemory(g_link, sizeof g_link);
     ReleaseSRWLockExclusive(&g_mu);
     if (!p || !aorta_t3_pairing(TEXT_OF(link), (uint8_t *)p->address, sizeof p->address, (uint8_t *)code, sizeof code)) { free(p); return L_REFUSED; }
-    (void)_snprintf_s(url, sizeof url, _TRUNCATE, "%s.well-known/t3/environment", p->address);
-    int got = call("GET", url, "", NULL, &t, &n);
-    if (got == 200 && aorta_t3_about((const uint8_t *)t, n, (uint8_t *)p->id, sizeof p->id, (uint8_t *)p->name, sizeof p->name)) {
+    uint32_t lost = p->address[0] ? L_NONE : find_server(p);
+    if (lost != L_NONE) did = lost;
+    else if (who_is(p)) {
         uint32_t at = 0;
         while (at < g_peers && strcmp(g_peer[at].id, p->id) != 0) at++;
         // The link is good for one time: nothing is spent on a server that can't be kept.
         if (own_id(own) && strcmp(own, p->id) == 0) did = L_OWN;
         else if (at == PEERS) did = L_FULL;
         else if (new_key(p->key)) {
-            got = trade(p, true, code);
+            int got = trade(p, true, code);
             did = got == 200 ? L_DONE : refused(got) ? L_REFUSED : L_SILENT;
             if (did == L_DONE) { g_peer[at] = *p; if (at == g_peers) g_peers++; keep(); show_peers(); }
         }
     }
-    free(t);
     SecureZeroMemory(link, sizeof link);
     SecureZeroMemory(code, sizeof code);
     SecureZeroMemory(p, sizeof *p);
@@ -474,7 +502,7 @@ void bar_t3_open(const uint8_t *id, size_t n, uint32_t site) {
     link[aorta_t3_link(TEXT_OF(env), id, n, (uint8_t *)link, sizeof link - 1)] = 0;
     bar_link(TEXT_OF(link));
 }
-// Connects a server with a link for pairing. 0: that isn't one.
+// Connects a server with a code or a link for pairing. 0: that isn't one.
 uint32_t bar_t3_pair(const uint8_t *text, size_t n) {
     char address[224], code[512];
     if (n >= sizeof g_link || !aorta_t3_pairing(text, n, (uint8_t *)address, sizeof address, (uint8_t *)code, sizeof code)) return 0;
