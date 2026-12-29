@@ -43,6 +43,9 @@ void bar_apps_start(void);
 bool bar_data_path(const wchar_t *file, wchar_t out[MAX_PATH + 40], bool make);
 void bar_write(const wchar_t *path, const void *text, size_t len);
 void bar_open(const wchar_t *what, bool link);
+void bar_link(const uint8_t *text, size_t len);   // The same for the user's browser or another program; in a test it is only written down.
+void bar_write_down(const char *what);            // A line in the log about ends that weren't meant to be
+void bar_ended_start(void);
 void bar_name_of(const wchar_t *id, char *out, int cap);
 uint8_t *bar_icon_of(const wchar_t *id, uint32_t *side);
 

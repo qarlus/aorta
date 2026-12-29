@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $dir = Join-Path $root 'target\test'
 New-Item -ItemType Directory -Force $dir | Out-Null
-foreach ($f in 'text', 'sums', 'prefs', 'find', 'servers', 'vitals', 'dial', 'drives', 'update', 'ai', 'agents') { Copy-Item (Join-Path $root "app\$f.blood") $dir -Force }
+foreach ($f in 'text', 'sums', 'prefs', 'find', 'servers', 'vitals', 'dial', 'drives', 'update', 'ai', 'agents', 'ended') { Copy-Item (Join-Path $root "app\$f.blood") $dir -Force }
 Set-Content (Join-Path $dir 'package.blood') @'
 Package {
     name: "aorta"

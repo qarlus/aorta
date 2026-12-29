@@ -1,0 +1,119 @@
+/// When the bar has ended and shouldn't have: what `ended.txt` says about it, and a report for GitHub made of that.
+/// `win/ended_win.c` writes the file. The user reads and sends the report, or not: nothing goes out by itself.
+namespace aorta
+
+/// The last time it happened.
+pub struct Ended { day: str = "", time: str = "", what: str = "", log: str = "" }
+
+/// "2026-12-29 16:35:12 crash c0000005 in Aorta.exe+1a2b" in its parts. What belongs to such a line is indented below it.
+fn ended_line(line: str) -> Option<(str, str, str)> {
+    let b = std.bytes.of_str(line)
+    if b.len() < 21 || b[4] != '-' || b[7] != '-' || b[10] != ' ' || b[13] != ':' || b[16] != ':' || b[19] != ' ' { return .None }
+    for i in 0..19u64 { if i != 4 && i != 7 && i != 10 && i != 13 && i != 16 && (b[i] < '0' || b[i] > '9') { return .None } }
+    .Some((line[0..10].clone(), line[11..19].clone(), line[20..line.len()].clone()))
+}
+/// Task Manager ends programs with 1, and somebody wanted that.
+fn unwanted(what: str) -> bool {
+    if !what.starts_with("ended with ") { return true }
+    let code = what[11..what.len()].clone()
+    code.starts_with("65 ") || code.len() > 8 && std.bytes.of_str(code)[8] == ' ' && std.bytes.of_str(code)[0] >= 'c'
+}
+fn seconds_of(time: str) -> i64 {
+    let b = std.bytes.of_str(time)
+    digits(b, 0).0 * 3600 + digits(b, 3).0 * 60 + digits(b, 6).0
+}
+/// The program, its guard and a newer copy each write a line about the same thing. They belong together.
+fn ended_in(file: str) -> Option<Ended> {
+    let out = Ended {}
+    let last: i64 = 0
+    let taking = false
+    for raw in file.split("\n") {
+        let line = raw.trim()
+        if line.len() == 0 { continue }
+        if ended_line(line) is .Some(parts) {
+            taking = unwanted(parts.2)
+            if !taking { continue }
+            let at = seconds_of(parts.1)
+            if out.log.len() == 0 || out.day != parts.0 || at < last || at - last > 120 { out = Ended { day: parts.0.clone(), time: parts.1[0..5].clone(), what: parts.2.clone(), log: "" } }
+            last = at
+            out.log.push(line)
+        } else {
+            if !taking { continue }
+            if line.starts_with("blood ") { out.what = line.clone() }
+            out.log.push("  ")
+            out.log.push(line)
+        }
+        out.log.push("\n")
+    }
+    if out.log.len() == 0 { .None } else { .Some(out) }
+}
+/// "Today at 16:35".
+fn ended_when(e: Ended, year: i64, month: i64, day: i64) -> str {
+    let b = std.bytes.of_str(e.day)
+    let m = digits(b, 5).0
+    let d = digits(b, 8).0
+    if digits(b, 0).0 == year && m == month && d == day { return "Today at ${e.time}" }
+    "${d} ${SHORT_MONTHS[((m + 11) % 12).to_u64()]} at ${e.time}"
+}
+
+/// For the part of an address after the "?". Spaces are shorter as a plus.
+fn in_query(t: str) -> str { escaped(t).replace("%20", "+") }
+/// Windows takes no longer ones.
+const LONGEST: u64 = 2000
+/// The start of `t`, in whole characters.
+fn at_most(t: str, most: u64) -> str {
+    let b = std.bytes.of_str(t)
+    if b.len() <= most { return t.clone() }
+    let n = most
+    while n > 0 && b[n] >= 128u8 && b[n] < 192u8 { n -= 1 }
+    t[0..n].clone()
+}
+/// Opens a new issue with everything filled in. As much of the log as fits, from its start: that is where the reason is.
+fn report_link(e: Ended) -> str {
+    let out = "https://github.com/qarlus/aorta/issues/new?title=${in_query("Ended unexpectedly: ${at_most(e.what, 110)}")}&body=${in_query("What were you doing when it happened?\n\n\n\nThe log:\n```\n")}"
+    let end = in_query("```\n")
+    for line in e.log.split("\n") {
+        if line.len() == 0 { continue }
+        let more = in_query("${line}\n")
+        if out.len() + more.len() + end.len() > LONGEST {
+            // The calls are one long line. The first ones matter most.
+            let room = LONGEST - out.len() - end.len()
+            let some = ""
+            for word in line.split(" < ") {
+                let next = in_query(if some.len() == 0 { word.clone() } else { " < ${word}" })
+                if some.len() + next.len() + 3 > room { break }
+                some.push(next)
+            }
+            if some.len() > 0 { out.push(some); out.push("%0A") }
+            break
+        }
+        out.push(more)
+    }
+    out.push(end)
+    out
+}
+
+test "what the log says" {
+    assert ended_in("").is_none()
+    assert ended_in("2026-12-29 16:00:00 ended with 1 after 40 s\r\n").is_none()
+    let t = "alf a line\r\n2026-12-28 09:00:00 crash c0000005 in x.dll+1\r\n  old\r\n2026-12-29 16:35:12 stopped by Blood\r\n  blood trap: bounds in aorta.f at apps/aorta/x.blood:3:4: index 9\r\n  Aorta 0.6.15, Home open\r\n  Aorta.exe+1 < Aorta.exe+2\r\n2026-12-29 16:35:13 ended with 65 after 100 s\r\n2026-12-29 18:00:00 ended with 1 after 9 s\r\n"
+    let e = ended_in(t) ?? Ended {}
+    assert e.time == "16:35"
+    assert e.what.starts_with("blood trap: bounds in aorta.f")
+    assert e.log.starts_with("2026-12-29 16:35:12 stopped by Blood\n  blood trap")
+    assert e.log.ends_with("ended with 65 after 100 s\n")
+    assert !e.log.contains("old")
+    assert ended_when(e, 2026, 12, 29) == "Today at 16:35"
+    assert ended_when(e, 2026, 12, 30) == "29 Dec at 16:35"
+    assert ended_in("2026-12-29 16:35:12 ended with c0000409 after 5 s").is_some()
+    assert ended_in("2026-12-29 16:35:12 ended with 40010004 after 5 s").is_none()
+}
+test "a report" {
+    let e = Ended { day: "2026-12-29", time: "16:35", what: "crash c0000005 in Aorta.exe+1a&b", log: "2026-12-29 16:35:12 crash\n  Aorta.exe+1 < b\n" }
+    let l = report_link(e)
+    assert l == "https://github.com/qarlus/aorta/issues/new?title=Ended+unexpectedly%3A+crash+c0000005+in+Aorta.exe%2B1a%26b&body=What+were+you+doing+when+it+happened%3F%0A%0A%0A%0AThe+log%3A%0A%60%60%60%0A2026-12-29+16%3A35%3A12+crash%0A++Aorta.exe%2B1+%3C+b%0A%60%60%60%0A"
+    for i in 0..200u64 { e.log.push(" < Aorta.exe+${i}") }
+    let long = report_link(e)
+    assert long.len() <= LONGEST && long.len() > LONGEST - 60
+    assert long.ends_with("%0A%60%60%60%0A")
+}

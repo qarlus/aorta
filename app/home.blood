@@ -329,7 +329,7 @@ fn home_cog(mut v: ui.View<Msg>, s: State) {
         v.on_click(.HomeTab { to: if on { 0 } else { 2 } })
         v.describe_click_label("Aorta settings")
         // A newer Aorta is there.
-        sign(mut v, "i", "gear", 15.0, if has_update(s) && !on { orange() } else { white(if on { 1.0 } else { 0.65 }) })
+        sign(mut v, "i", "gear", 15.0, if (has_update(s) || s.ended.is_some()) && !on { orange() } else { white(if on { 1.0 } else { 0.65 }) })
     }
 }
 

@@ -3,6 +3,7 @@ namespace aorta
 
 const PAGE_W: f32 = HOME_W - 32.0 - 162.0 - 14.0
 const PAGES: [str; 8] = ["Bar", "Pills", "AI Usage", "T3 Code", "Look", "Clock", "Keys and mouse", "About"]
+const PAGE_ABOUT: u64 = 7
 const PAGE_ICONS: [str; 8] = ["display", "list.bullet", "chart.bar", "chevron.left.forwardslash.chevron.right", "circle.lefthalf.filled", "timer", "globe", "gear"]
 
 /// The C side has a copy of them, because its threads need some.
@@ -196,7 +197,48 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
         }
         toggle(mut v, s, "starts", "Start with Windows", "From where the program is now", s.starts, .Starts)
         flip(mut v, s, "updates", "Look for updates", "Once a day, on GitHub. Nothing is installed until you say so", P_UPDATES)
+        if s.ended is .Some(e) {
+            v.row("ended", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), gap: 4.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                about(mut v, "Aorta ended unexpectedly", "${ended_when(e, s.now.year.to_i64(), s.now.month.to_i64(), s.now.day.to_i64())}. Report fills in a GitHub issue", 290.0)
+                v.space()
+                words_button(mut v, "report", "Report", true, .Ended { what: 2u32 })
+                button(mut v, "log", "Open the log", { mut v => sign(mut v, "i", "doc.text", 15.0, white(1.0)) }, .Ended { what: 0u32 })
+                button(mut v, "copy", "Copy what it says", { mut v => sign(mut v, "i", "doc.on.doc", 15.0, white(1.0)) }, .Ended { what: 1u32 })
+                button(mut v, "away", "Don't show this again", { mut v => sign(mut v, "i", "xmark", 13.0, white(1.0)) }, .Ended { what: 3u32 })
+            }
+        }
     }
+}
+
+/// About times the bar has ended and shouldn't have, see `ended.blood`.
+pub extern service Log {
+    /// What the bar is at, in case it ends now.
+    fn doing(text: [u8]) = "bar_ended_doing"
+    fn read(mut out: [u8]) -> u64 = "bar_ended_read"
+    fn show() = "bar_ended_show"
+    fn forget() = "bar_ended_forget"
+    fn link(address: [u8]) = "bar_link"
+}
+fn read_ended(mut s: State) needs { Log } {
+    let buf: Vec<u8> = Vec.filled(8192, 0u8)
+    let n = Log.read(mut buf)
+    s.ended = ended_in(std.text.from_utf8_lossy(buf[0..n]))
+}
+/// Names of places in the bar only, nothing of what is in them.
+fn doing_now(s: State) -> str {
+    let where = match s.open {
+        .None => "nothing"
+        .Start => "Start"
+        .Menu => "the menu"
+        .Controls => "sound and network"
+        .Music => "music"
+        .Home => if s.home_tab == 2 { "settings (${PAGES[s.page]})" } else { "Home (tab ${s.home_tab})" }
+        .Days => "the calendar"
+        .Tray => "background programs"
+        .Ai => "AI Usage"
+        .T3 => "T3 Code"
+    }
+    "Aorta ${VERSION}, ${where} open"
 }
 
 /// Same layout as `BarUpdate` in `win/bar_win.h`.
@@ -250,7 +292,7 @@ fn settings_body(mut v: ui.View<Msg>, s: State, w: f32, h: f32, a: f32) {
                 v.row_ix(i, ui.Box { w: .Fixed(162.0), h: .Fixed(38.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(11.0, 0.0), style: look }) { mut v =>
                     v.on_click(.Page { page: i })
                     v.describe_click_label(PAGES[i])
-                    sign(mut v, "i", PAGE_ICONS[i], 14.0, if on { accent(s) } else { white(0.6) })
+                    sign(mut v, "i", PAGE_ICONS[i], 14.0, if i == PAGE_ABOUT && (has_update(s) || s.ended.is_some()) { orange() } else if on { accent(s) } else { white(0.6) })
                     line(mut v, "t", PAGES[i], 13.0, ui.FACE_MEDIUM, white(if on { 1.0 } else { 0.75 }))
                 }
             }

@@ -800,12 +800,13 @@ void bar_name_of(const wchar_t *id, char *out, int cap) {
 }
 uint8_t *bar_icon_of(const wchar_t *id, uint32_t *side) { *side = g_row_icon; return item_icon(id, (int)g_row_icon); }
 
-typedef struct { bool link; wchar_t key[1024]; } Start;
+enum { ADDRESS = 2100 };                          // Windows takes no longer ones.
+typedef struct { bool link; wchar_t key[ADDRESS]; } Start;
 static DWORD WINAPI launch(void *arg) {
     Start *s = arg;
-    wchar_t what[1024 + 24];
+    wchar_t what[ADDRESS + 24];
     (void)CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    if (swprintf_s(what, 1024 + 24, s->link || is_path(s->key) ? L"%s" : L"shell:AppsFolder\\%s", s->key) > 0) (void)ShellExecuteW(NULL, NULL, what, NULL, NULL, SW_SHOWNORMAL);
+    if (swprintf_s(what, ADDRESS + 24, s->link || is_path(s->key) ? L"%s" : L"shell:AppsFolder\\%s", s->key) > 0) (void)ShellExecuteW(NULL, NULL, what, NULL, NULL, SW_SHOWNORMAL);
     CoUninitialize();
     free(s);
     return 0;
@@ -815,7 +816,7 @@ void bar_open(const wchar_t *key, bool link) {
     Start *s = malloc(sizeof *s);
     if (!s) return;
     s->link = link;
-    (void)wcsncpy_s(s->key, 1024, key, _TRUNCATE);
+    (void)wcsncpy_s(s->key, ADDRESS, key, _TRUNCATE);
     (void)AllowSetForegroundWindow(ASFW_ANY);
     HANDLE h = CreateThread(NULL, 512 * 1024, launch, s, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
     if (h) (void)CloseHandle(h); else free(s);

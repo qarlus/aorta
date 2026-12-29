@@ -465,18 +465,14 @@ uint32_t bar_t3_at(uint32_t site, uint32_t i, BarAgent *out) {
     ReleaseSRWLockShared(&g_mu);
     return ok;
 }
-// Opens a thread in T3 Code. In a test it is only written down.
+// Opens a thread in T3 Code.
 void bar_t3_open(const uint8_t *id, size_t n, uint32_t site) {
     char env[64] = "", link[600];
-    wchar_t wide[600], path[MAX_PATH + 40];
     AcquireSRWLockShared(&g_mu);
     if (site < SITES) memcpy(env, g_site[site].id, sizeof env);
     ReleaseSRWLockShared(&g_mu);
     link[aorta_t3_link(TEXT_OF(env), id, n, (uint8_t *)link, sizeof link - 1)] = 0;
-    if (!link[0]) return;
-    if (GetEnvironmentVariableW(L"AORTA_DATA", NULL, 0)) { if (bar_data_path(L"opened.txt", path, true)) bar_write(path, link, strlen(link)); return; }
-    (void)swprintf_s(wide, ARRAYSIZE(wide), L"%hs", link);
-    bar_open(wide, true);
+    bar_link(TEXT_OF(link));
 }
 // Connects a server with a link for pairing. 0: that isn't one.
 uint32_t bar_t3_pair(const uint8_t *text, size_t n) {

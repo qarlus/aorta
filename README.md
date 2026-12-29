@@ -21,6 +21,8 @@ Each pill grows into a panel when you click it:
 
 While it runs, the Windows taskbar is out of the way. It comes back as soon as the bar ends, also after a crash: a second, tiny process sees to that.
 
+If the bar ever ends by itself, Settings → About says when. **Report** opens a GitHub issue with everything filled in: what stopped it, the calls that led there, the version, for how long it had run and which panel was open. You read it and send it, or not; nothing goes out by itself, and nothing of what the panels showed is in it. `tools\where.ps1` turns the numbers in such a log into names of functions.
+
 It is small and quick: a program of 2.6 MB that uses about 11 MB of memory of its own at rest, and draws on the processor instead of the graphics card.
 
 ## State
@@ -80,7 +82,7 @@ Once a day Aorta asks GitHub for the version of the latest release, and tells it
 | Folder | What is in it |
 |---|---|
 | `app/*.blood` | what you see, and what it does |
-| `app/servers.blood`, `vitals.blood`, `find.blood`, `prefs.blood`, `sums.blood`, `dial.blood`, `drives.blood`, `update.blood`, `ai.blood` | what the bar works out by itself; `tools\test.ps1` tests these in seconds |
+| `app/servers.blood`, `vitals.blood`, `find.blood`, `prefs.blood`, `sums.blood`, `dial.blood`, `drives.blood`, `update.blood`, `ai.blood`, `agents.blood`, `ended.blood` | what the bar works out by itself; `tools\test.ps1` tests these in seconds |
 | `app/win/*.c` | the parts that talk to Windows: one thread each, asleep until Windows reports something. They fetch, Blood decides what it means |
 | `patches` | our changes to Blood 0.0.25 |
 | `tools` | building, testing, and `release.ps1`, which publishes a version |

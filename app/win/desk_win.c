@@ -149,32 +149,6 @@ static void again(const wchar_t *args) {
     (void)CloseHandle(pi.hThread);
     (void)CloseHandle(pi.hProcess);
 }
-// Why a bar has ended when it shouldn't have: a line for each time, so that it can be looked into. Small, and never sent anywhere.
-static void write_down(const char *what) {
-    wchar_t path[MAX_PATH + 40];
-    char line[300];
-    SYSTEMTIME t;
-    DWORD did;
-    if (!bar_data_path(L"ended.txt", path, true)) return;
-    HANDLE f = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (f == INVALID_HANDLE_VALUE) return;
-    GetLocalTime(&t);
-    int n = _snprintf_s(line, sizeof line, _TRUNCATE, "%04d-%02d-%02d %02d:%02d:%02d %s\r\n", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, what);
-    if (n > 0 && GetFileSize(f, NULL) < 65536) (void)WriteFile(f, line, (DWORD)n, &did, NULL);
-    (void)CloseHandle(f);
-}
-static LONG WINAPI crashed(EXCEPTION_POINTERS *e) {
-    static volatile LONG once;
-    char what[200], file[MAX_PATH] = "?";
-    HMODULE m = NULL;
-    const void *at = e->ExceptionRecord->ExceptionAddress;
-    if (InterlockedExchange(&once, 1)) return EXCEPTION_CONTINUE_SEARCH;
-    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (const wchar_t *)at, &m)) (void)GetModuleFileNameA(m, file, MAX_PATH);
-    const char *name = strrchr(file, '\\');
-    (void)_snprintf_s(what, sizeof what, _TRUNCATE, "crash %08lx in %s+%llx", e->ExceptionRecord->ExceptionCode, name ? name + 1 : file, (unsigned long long)((uintptr_t)at - (uintptr_t)m));
-    write_down(what);
-    return EXCEPTION_CONTINUE_SEARCH;
-}
 // While this file is there a newer copy has just taken over, and whoever sees it gone brings it back. See `bar_leave`.
 static bool taken_over(bool still) {
     wchar_t path[MAX_PATH + 40];
@@ -207,13 +181,13 @@ static void guard(DWORD pid, bool twice) {
     if (code != 0) {
         char what[100];
         (void)_snprintf_s(what, sizeof what, _TRUNCATE, "ended with %lx after %llu s", code, (GetTickCount64() - from) / 1000);
-        write_down(what);
+        bar_write_down(what);
     }
     // A newer copy has taken over. If it doesn't last, for whatever reason, it gets another chance.
     for (int i = 0; i < 240 && taken_over(false); i++) {
         if (!running()) {
             settled_in();
-            write_down("the newer copy was gone, starting it again");
+            bar_write_down("the newer copy was gone, starting it again");
             again(L"--again");
             return;
         }
@@ -247,7 +221,7 @@ uint32_t bar_helper(void) {
         return 1;
     }
     if ((a = wcsstr(line, L"--guard ")) != NULL) { guard(wcstoul(a + 8, NULL, 10), wcsstr(line, L"--again") != NULL); return 1; }
-    (void)SetUnhandledExceptionFilter(crashed);
+    bar_ended_start();
     // Windows starts us before Explorer is ready. With a taskbar of ours there first, Explorer would take us for the desktop
     // and stay away, so wait until it has its own.
     if (wcsstr(line, L"--logon")) {

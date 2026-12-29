@@ -1,5 +1,5 @@
 # Publishes what is committed and pushed as a release: tests, builds, and uploads Aorta.exe with the small file that the
-# updater reads (`version.txt`: the version, the SHA-256 of the program, its size).
+# updater reads (`version.txt`: the version, the SHA-256 of the program, its size) and the map that `where.ps1` reads.
 #   tools\release.ps1 -Notes <file.md> [-DryRun]
 param([Parameter(Mandatory)][string]$Notes, [switch]$DryRun)
 $ErrorActionPreference = 'Stop'
@@ -22,7 +22,8 @@ $exe = Join-Path $out 'Aorta.exe'
 if ($LASTEXITCODE -or -not (Test-Path $exe)) { throw 'The build failed.' }
 # Nothing about the PC it was built on may be in there.
 $bytes = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($exe))
-$plain = $bytes + $bytes.Replace("`0", '')
+$map = Join-Path $out 'Aorta.map'
+$plain = $bytes + $bytes.Replace("`0", '') + [IO.File]::ReadAllText($map)
 foreach ($s in $env:USERNAME, $env:COMPUTERNAME, $root, $root.Replace('\', '/'), $env:USERPROFILE, '.pdb') {
     if ($s -and $plain.IndexOf($s, [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw "The program contains '$s'." }
 }
@@ -31,5 +32,5 @@ $line = "$version $sum $((Get-Item $exe).Length)"
 [IO.File]::WriteAllText("$out\version.txt", "$line`n")
 $line
 if ($DryRun) { return }
-gh release create "v$version" $exe "$out\version.txt" --repo qarlus/aorta --target $head --title "Aorta $version" --notes-file $notes
+gh release create "v$version" $exe "$out\version.txt" $map --repo qarlus/aorta --target $head --title "Aorta $version" --notes-file $notes
 if ($LASTEXITCODE) { throw 'GitHub said no.' }
