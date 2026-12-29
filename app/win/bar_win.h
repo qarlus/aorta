@@ -54,7 +54,7 @@ void bar_starts_look(void);
 uint32_t bar_bottom(void);
 
 // The settings, see settings.blood. Same order as the P_ constants in settings.blood.
-enum { P_BOTTOM, P_REPLACE, P_ROOM, P_HIDE, P_WIN, P_KEYS, P_MIDDLE, P_MUSIC, P_TRAY, P_CONTROLS, P_BELL, P_ICONS, P_H12, P_SECONDS, P_DATE, P_SUNDAY, P_ACCENT, P_SHADE, P_FOCUS, P_CLIPS, P_PEEK, P_CENTER, P_FAR, P_HOME, P_SIZE, P_NEWS, P_DRIVES, P_UPDATES, P_AI, P_CODEX, P_CLAUDE, P_AGY, P_VIBE, P_GROK, P_GO, P_N };
+enum { P_BOTTOM, P_REPLACE, P_ROOM, P_HIDE, P_WIN, P_KEYS, P_MIDDLE, P_MUSIC, P_TRAY, P_CONTROLS, P_BELL, P_ICONS, P_H12, P_SECONDS, P_DATE, P_SUNDAY, P_ACCENT, P_SHADE, P_FOCUS, P_CLIPS, P_PEEK, P_CENTER, P_FAR, P_HOME, P_SIZE, P_NEWS, P_DRIVES, P_UPDATES, P_AI, P_CODEX, P_CLAUDE, P_AGY, P_VIBE, P_GROK, P_GO, P_T3, P_N };
 uint32_t bar_pref(uint32_t i);
 int bar_room(void);                               // Points from the edge that belong to the bar.
 void bar_desk_prefs(void);                        // Settings have changed: put the bar and the taskbar where they say.
@@ -155,4 +155,16 @@ size_t aorta_ai_heard(uint32_t k, const uint8_t *text, size_t text_n, const uint
 uint32_t aorta_ai_ended(uint32_t k, const uint8_t *text, size_t text_n, int32_t code, BarUsage *u);
 uint32_t aorta_ai_tokens(const uint8_t *text, size_t text_n, int64_t now, BarUsage *u);
 size_t aorta_ai_key(const uint8_t *text, size_t text_n, uint8_t *out, size_t cap);
+// Same layout as `aorta.Agent` and `aorta.Site`, see agents.blood: a thread of T3 Code, and a computer that has some.
+typedef struct BarAgent { int64_t since; uint32_t site, phase, fresh, helpers; char id[96], title[120], project[48]; } BarAgent;
+typedef struct BarSite { uint32_t state, n; char id[64], name[48]; } BarSite;
+size_t aorta_t3_ask(uint8_t *out, size_t cap);
+size_t aorta_t3_threads(const uint8_t *text, size_t text_n, int64_t now, uint32_t site, BarAgent *rows, size_t rows_n);
+size_t aorta_t3_link(const uint8_t *env, size_t env_n, const uint8_t *id, size_t id_n, uint8_t *out, size_t cap);
+uint32_t aorta_t3_pairing(const uint8_t *link, size_t link_n, uint8_t *address, size_t address_n, uint8_t *code, size_t code_n);
+uint32_t aorta_t3_about(const uint8_t *text, size_t text_n, uint8_t *id, size_t id_n, uint8_t *name, size_t name_n);
+size_t aorta_t3_proof(const uint8_t *method, size_t method_n, const uint8_t *url, size_t url_n, const uint8_t *pair, size_t pair_n, const uint8_t *once, size_t once_n, int64_t now, const uint8_t *sum, size_t sum_n, uint8_t *out, size_t cap);
+size_t aorta_t3_letters(const uint8_t *b, size_t n, uint8_t *out, size_t cap);
+size_t aorta_t3_form(uint32_t first, const uint8_t *token, size_t token_n, uint8_t *out, size_t cap);
+size_t aorta_t3_token(const uint8_t *text, size_t text_n, int64_t now, int64_t *until, uint8_t *out, size_t cap);
 wchar_t *bar_env_with(const wchar_t *extra);      // Our environment and one more NAME=value, to be freed.

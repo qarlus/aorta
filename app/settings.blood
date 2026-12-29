@@ -2,8 +2,8 @@
 namespace aorta
 
 const PAGE_W: f32 = HOME_W - 32.0 - 162.0 - 14.0
-const PAGES: [str; 7] = ["Bar", "Pills", "AI Usage", "Look", "Clock", "Keys and mouse", "About"]
-const PAGE_ICONS: [str; 7] = ["display", "list.bullet", "chart.bar", "circle.lefthalf.filled", "timer", "globe", "gear"]
+const PAGES: [str; 8] = ["Bar", "Pills", "AI Usage", "T3 Code", "Look", "Clock", "Keys and mouse", "About"]
+const PAGE_ICONS: [str; 8] = ["display", "list.bullet", "chart.bar", "chevron.left.forwardslash.chevron.right", "circle.lefthalf.filled", "timer", "globe", "gear"]
 
 /// The C side has a copy of them, because its threads need some.
 fn load_prefs(mut s: State) needs { Sys, Desk } {
@@ -126,14 +126,14 @@ fn button(mut v: ui.View<Msg>, key: str, label: str, body: |mut ui.View<Msg>| ->
 
 fn home_at_end(s: State) -> bool { !has(s, P_HOME) || s.order.len() > 0 && (s.order[0] == B_HOME || s.order[s.order.len() - 1] == B_HOME) }
 
-const PILL_NAMES: [str; 7] = ["Start", "Apps", "Status", "Music", "Background programs", "Home", "AI Usage"]
+const PILL_NAMES: [str; 8] = ["Start", "Apps", "Status", "Music", "Background programs", "Home", "AI Usage", "T3 Code"]
 /// A pill in the settings: its place, and whether it is there at all. From left to right in the bar is from top to bottom here.
 fn pill_row(mut v: ui.View<Msg>, s: State, i: u64) {
     let k = s.order[i]
-    let which = if k == B_MUSIC { P_MUSIC } else if k == B_TRAY { P_TRAY } else if k == B_HOME { P_HOME } else if k == B_AI { P_AI } else { PREFS.to_u32() }
+    let which = if k == B_MUSIC { P_MUSIC } else if k == B_TRAY { P_TRAY } else if k == B_HOME { P_HOME } else if k == B_AI { P_AI } else if k == B_T3 { P_T3 } else { PREFS.to_u32() }
     let up = if i > 0 { s.order[i - 1] } else { k }
     let down = if i + 1 < s.order.len() { s.order[i + 1] } else { k }
-    v.row_at("pill", k, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(32.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+    v.row_at("pill", k, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(27.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         glyph(mut v, "up", "chevron.up", "${PILL_NAMES[k]}: to the left", 26.0, 10.0, if up != k { 0.8 } else { 0.2 }, .PillMove { pill: k, past: up })
         glyph(mut v, "down", "chevron.down", "${PILL_NAMES[k]}: to the right", 26.0, 10.0, if down != k { 0.8 } else { 0.2 }, .PillMove { pill: k, past: down })
         v.row("n", ui.Box { w: .Fixed(290.0), pad: ui.Insets.xy(8.0, 0.0) }) { mut v => line(mut v, "t", PILL_NAMES[k], 13.5, ui.FACE_MEDIUM, white(0.95)) }
@@ -165,19 +165,19 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
         for i in 0..s.order.len() { pill_row(mut v, s, i) }
         flip(mut v, s, "bell", "Notifications in Home", "A tab of its own, and a bell in the pill while some wait", P_BELL)
         if has(s, P_BELL) { flip(mut v, s, "news", "Show new ones in the bar", "For a moment. Not while Windows' do not disturb is on", P_NEWS) }
-    } else if s.page == PAGE_AI { ai_page(mut v, s) } else if s.page == 3 {
+    } else if s.page == PAGE_AI { ai_page(mut v, s) } else if s.page == PAGE_T3 { t3_page(mut v, s) } else if s.page == 4 {
         colours(mut v, s, "shade", "Background", "Charcoal, black, midnight or see-through", P_SHADE, 4)
         colours(mut v, s, "accent", "Colour", "For switches and what is on", P_ACCENT, 6)
         flip(mut v, s, "signs", "Sound and network", "Small signs beside the clock", P_CONTROLS)
         flip(mut v, s, "far", "Tailscale and servers", "One more sign there", P_FAR)
         if has(s, P_TRAY) { count(mut v, s, "icons", "Icons in the bar", "Of background programs. The rest are behind the arrow", P_ICONS, 0u32, 8u32, 1u32, "") }
-    } else if s.page == 4 {
+    } else if s.page == 5 {
         choice(mut v, s, "h12", "Clock", "", P_H12, ["24 hours", "12 hours"], 84.0)
         flip(mut v, s, "seconds", "Seconds", "", P_SECONDS)
         flip(mut v, s, "date", "Date beside the clock", "", P_DATE)
         choice(mut v, s, "week", "Weeks start on", "", P_SUNDAY, ["Monday", "Sunday"], 84.0)
         count(mut v, s, "focus", "Focus timer", "How long it runs", P_FOCUS, 5u32, 180u32, 5u32, " min")
-    } else if s.page == 5 {
+    } else if s.page == 6 {
         flip(mut v, s, "win", "The Windows key opens Start here", "Ctrl+Esc too", P_WIN)
         flip(mut v, s, "keys", "Shortcuts", "Win+1 to 9: apps. Win+A, N, B, S: sound, notifications, icons, search", P_KEYS)
         flip(mut v, s, "clips", "Clipboard history", "Win+V. Forgotten when Aorta ends, except what you pin", P_CLIPS)

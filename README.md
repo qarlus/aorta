@@ -16,11 +16,12 @@ Each pill grows into a panel when you click it:
   - *Sound:* where it plays, with the other devices a click away, and how loud, also of each app. A click on an app's icon mutes it. An Arctis Nova Pro Wireless, whose volume Windows can't change, is turned at its base station over USB, by the slider and by the volume keys; it needs no SteelSeries program.
   - Bluetooth devices with their battery are behind the arrow; headphones and speakers connect from there.
 - **AI usage:** a ring for each AI tool you use, as full as its fullest limit. Behind it is what every plan has used of its 5 hours, week and month, when that resets, and the resets you can still spend. It knows Codex, Claude, Antigravity, Mistral Vibe, Grok and OpenCode Go; *AI Usage* in the settings says which to show.
+- **T3 Code:** the agents of [T3 Code](https://github.com/pingdotgg/t3code) on this PC and on your servers: how many wait for you (orange), work (blue) or have finished since you looked (green). Behind it is the list; click one to open its thread. This PC needs no setup. For a server, make a link for pairing there (*Settings, Sharing & access*) and paste it under *T3 Code* in the settings. Aorta may then read the list of threads on it and nothing else, and keeps that session encrypted on this PC.
 - **Home:** behind the greeting: what you copied, a to-do list, a focus timer, memory and free space. The notifications Windows keeps are its second tab; a bell in the pill counts them and opens it, and a new one stands in the pill for a few seconds: click it to open what sent it. That needs notifications to be on in Windows, and keeps quiet while "do not disturb" is on. The cog beside the tabs leads to the bar's settings.
 
 While it runs, the Windows taskbar is out of the way. It comes back as soon as the bar ends, also after a crash: a second, tiny process sees to that.
 
-It is small and quick: a program of 2.4 MB that uses about 11 MB of memory of its own at rest, and draws on the processor instead of the graphics card.
+It is small and quick: a program of 2.6 MB that uses about 11 MB of memory of its own at rest, and draws on the processor instead of the graphics card.
 
 ## State
 

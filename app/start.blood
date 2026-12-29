@@ -179,11 +179,8 @@ fn menu(mut v: ui.View<Msg>, s: State) {
         let look = v.style(ui.Style { opacity: a, radius: 17.0, corners: .Squircle, bg: .Some(base(s)), color: .Some(white(1.0)), border_w: 1.0, border: .Some(rim()), pad: ui.Insets.all(6.0) })
         v.col("menu", ui.Box { w: .Fixed(MENU_W), h: .Hug, style: look }) { mut v =>
             if s.menu_id == 0u32 {
-                menu_item(mut v, "own", "gear", "Aorta settings", .HomeTab { to: 2 })
-                menu_item(mut v, "set", "display", "Windows settings", .Act { what: 6u32 })
                 menu_item(mut v, "task", "waveform.path.ecg", "Task Manager", .Act { what: 8u32 })
-                rule(mut v, "r")
-                menu_item(mut v, "quit", "xmark", "Quit Aorta", .Quit)
+                menu_item(mut v, "own", "gear", "Aorta settings", .HomeTab { to: 2 })
             } else {
                 let id = s.menu_id
                 v.row("name", ui.Box { w: .Fixed(MENU_W - 12.0), h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => v.row("t", ui.Box { w: .Fixed(MENU_W - 36.0) }) { mut v => line(mut v, "l", s.tasks[at].name, 12.0, ui.FACE_SEMIBOLD, white(0.5)) } }

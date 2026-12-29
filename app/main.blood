@@ -159,7 +159,7 @@ pub extern service Sys {
 
 @derive(Copy, Eq) pub enum Win { Bar }
 /// The island that is open as a panel, if any.
-@derive(Copy, Eq) pub enum Panel { None, Start, Menu, Controls, Music, Home, Days, Tray, Ai }
+@derive(Copy, Eq) pub enum Panel { None, Start, Menu, Controls, Music, Home, Days, Tray, Ai, T3 }
 pub enum Msg {
     None, Tick, Song, Press, Mute, Close, Shrink
     Show { panel: Panel }
@@ -198,6 +198,9 @@ pub enum Msg {
     /// The settings, at this page.
     SetUp { page: u64 }
     AiAgain, AiKeyDrop
+    /// Opens a thread of T3 Code. Forgets a server.
+    Thread { ix: u64 }
+    T3Drop { site: u32 }
     /// Holds an app button, `by` points from where it was.
     Drag { id: u32, by: f32, done: bool }
     /// A pill that was at `from` is held `by` points from there, and goes past another one.
@@ -324,7 +327,7 @@ pub struct State {
     home_tab: u64 = 0
     /// What `Desk.quiet` says, while the notifications are on screen.
     quiet: u32 = 0
-    set: [u32; 35] = [0u32; 35]
+    set: [u32; 36] = [0u32; 36]
     page: u64 = 0
     /// What the island of the clock holds: the calendar, or the controls.
     clock_is: Panel = .Days
@@ -370,12 +373,17 @@ pub struct State {
     logos: [ui.ImageId; 6] = [ui.ImageId.none(); 6]
     /// A key for OpenCode Go was typed here once.
     go_key: bool = false
+    /// The threads of T3 Code, the computers they are on, and how connecting one goes.
+    agents: Vec<Agent> = []
+    sites: Vec<Site> = []
+    t3_rev: u32 = 0
+    pairing: u32 = 0
     /// The network whose password is being typed.
     ask: u32 = 0
     pass: str = ""
     pass_shown: bool = false
-    pull: u64 = 7
-    moved: u64 = 7
+    pull: u64 = 8
+    moved: u64 = 8
     held_from: f32 = 0.0
     held_x: f32 = 0.0
     focus: bool = false
@@ -406,7 +414,7 @@ pub struct State {
 }
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.6.12"
+const VERSION: str = "0.6.13"
 const WIDE: f32 = 2900.0
 /// Rows that fit in Start.
 const ROWS: u64 = 8
@@ -760,7 +768,7 @@ fn pressed(s: State, key: u32) -> Msg {
     .None
 }
 
-fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps, Desk, Clips, Net, Far, Files, Update, Ai } {
+fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps, Desk, Clips, Net, Far, Files, Update, Ai, T3 } {
     match m {
         .None => {}
         .Step { way } => {
@@ -822,12 +830,18 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
             look(mut s)
             if which == P_DRIVES && to == 0u32 { Files.drives(0u32) }
         }
-        .Page { page } => { s.page = page; s.pass = "" }
+        .Page { page } => { s.page = page; s.pass = ""; s.pairing = 0u32 }
         .SetUp { page } => {
             s.page = page
             c.send(.HomeTab { to: 2 })
         }
         .AiAgain => Ai.again()
+        .Thread { ix } => if ix < s.agents.len() {
+            s.agents[ix].fresh = 0u32
+            T3.open(std.bytes.of_str(name_of(s.agents[ix].id)), s.agents[ix].site)
+            s.open = .None
+        }
+        .T3Drop { site } => T3.drop(site)
         .AiKeyDrop => { let _ = Ai.key([]); s.go_key = false }
         .Drag { id, by, done } => {
             let at = s.tasks.len()
@@ -898,7 +912,9 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
             // Back to typing.
             s.focus = true
         }
-        .PassGo => if s.open == .Home {
+        .PassGo => if s.open == .Home && s.page == PAGE_T3 {
+            if T3.pair(std.bytes.of_str(s.pass.trim())) != 0u32 { s.pass = ""; s.pairing = PAIR_BUSY } else if s.pass.trim().len() > 0 { s.pairing = PAIR_NONSENSE }
+        } else if s.open == .Home {
             if good_key(s.pass.trim()) && Ai.key(std.bytes.of_str(s.pass.trim())) != 0u32 { s.go_key = true }
             s.pass = ""
         } else if s.ask != 0u32 && s.pass.len() >= 8 {
@@ -924,7 +940,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
             look(mut s)
             look_ahead(mut s)
             Sys.make_way()
-            if has(s, P_AI) { s.ai_now = Ai.now() }
+            if has(s, P_AI) || has(s, P_T3) { s.ai_now = Ai.now() }
             if has(s, P_UPDATES) { Update.look(std.bytes.of_str(VERSION), 0u32) }
             if s.open == .Home { Sys.shares(mut s.shares) }
         }
@@ -1094,7 +1110,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
 }
 
 /// Tells the window and the C side what the open panel needs. Runs between turns.
-fn follow(mut s: State, host: u64) needs { Sys, Apps, Net, Far, Files, Ai } {
+fn follow(mut s: State, host: u64) needs { Sys, Apps, Net, Far, Files, Ai, T3 } {
     if s.open == .Home { s.news = 0u32 }
     if Sys.left() != 0u32 { s.open = .None }
     if s.open != s.was_open {
@@ -1118,6 +1134,7 @@ fn follow(mut s: State, host: u64) needs { Sys, Apps, Net, Far, Files, Ai } {
     if has(s, P_FAR) { Far.want(if s.open != .Controls { 0u32 } else if s.sub == .Far { 2u32 } else { 0u32 }) }
     let ai = s.open == .Home && s.home_tab == 2 && s.page == PAGE_AI
     Ai.want(if !has(s, P_AI) { 0u32 } else if s.open == .Ai || ai { 2u32 } else { 1u32 }, ai_which(s))
+    T3.want(if !has(s, P_T3) { 0u32 } else if s.open == .T3 || (s.open == .Home && s.home_tab == 2 && s.page == PAGE_T3) { 2u32 } else { 1u32 })
     Far.ask(if s.open == .Controls && s.sub == .Far { s.who } else { 0u32 })
     let wide = Sys.frame(host, if s.tall { 1u32 } else { 0u32 })
     if wide > 0.0 { s.wide = wide }
@@ -1127,7 +1144,7 @@ fn follow(mut s: State, host: u64) needs { Sys, Apps, Net, Far, Files, Ai } {
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, User32, Sys, Apps, Desk, Clips, Net, Far, Order, Files, Update, Ai } {
+    provide { ui.WindowHost, User32, Sys, Apps, Desk, Clips, Net, Far, Order, Files, Update, Ai, T3 } {
         if Desk.helper() != 0u32 { return 0u8 }
         let r = ui.app.Runner.open<Win, Msg>()
         defer r.close()
@@ -1253,6 +1270,10 @@ pub fn main() -> u8 {
             }
             if Ai.rev() != s.ai_rev {
                 sync_ai(mut s)
+                r.invalidate(.Bar)
+            }
+            if T3.rev() != s.t3_rev {
+                sync_t3(mut s)
                 r.invalidate(.Bar)
             }
             if s.logos[0].is_none() && (ai_count(s) > 0 || (s.open == .Home && s.home_tab == 2 && s.page == PAGE_AI)) {

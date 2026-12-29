@@ -1,0 +1,416 @@
+/// The agents of T3 Code: what each thread is up to, on this PC and on servers. `win/t3_win.c` fetches, from the database T3
+/// Code keeps here and from other computers over the web, and calls the exports on a thread of its own. Nothing is written to
+/// T3 Code, and a server is only asked for the right to read.
+namespace aorta
+
+/// Same layout as `BarAgent` in `win/bar_win.h`. `since`: when its work began, or was over, in seconds since 1970. `site`: 0 for
+/// this PC, or one more than its place among the servers. `fresh`: it has ended and nobody has looked since.
+@repr(C) @derive(Copy, Eq)
+pub struct Agent { since: i64 = 0, site: u32 = 0, phase: u32 = 0, fresh: u32 = 0, helpers: u32 = 0, id: [u8; 96] = [0u8; 96], title: [u8; 120] = [0u8; 120], project: [u8; 48] = [0u8; 48] }
+/// Same layout as `BarSite`: a computer with T3 Code.
+@repr(C) @derive(Copy)
+pub struct Site { state: u32 = 0, n: u32 = 0, id: [u8; 64] = [0u8; 64], name: [u8; 48] = [0u8; 48] }
+/// `Site.state`. Same numbers as in `win/t3_win.c`.
+const T_TOLD: u32 = 1
+const T_MISSING: u32 = 2
+const T_NEW: u32 = 3
+const T_SILENT: u32 = 4
+const T_ENDED: u32 = 5
+
+/// `Agent.phase`, in the order of a list.
+const G_QUESTION: u32 = 1
+const G_APPROVAL: u32 = 2
+const G_WORKING: u32 = 3
+const G_FAILED: u32 = 4
+const G_DONE: u32 = 5
+const G_STOPPED: u32 = 6
+fn g_waits(p: u32) -> bool { p == G_QUESTION || p == G_APPROVAL }
+
+/// How long a thread that has ended stays in the list, and one that waits, in seconds.
+const G_KEPT: i64 = 172800
+const G_WAITED: i64 = 604800
+
+// ---- Threads ----
+
+/// What the database is asked: the same text a server gives, as far as it is of use here. Of a conversation only its title.
+const T3_ASK: str = "SELECT json_object('projects', json('[]'), 'threads', json_group_array(json(x))) FROM (SELECT json_object(
+ 'id', t.thread_id, 'title', t.title, 'project', (SELECT p.title FROM projection_projects p WHERE p.project_id = t.project_id),
+ 'updatedAt', t.updated_at, 'settledAt', json_extract(t.payload_json, '$.settledAt'), 'snoozedUntil', json_extract(t.payload_json, '$.snoozedUntil'),
+ 'lastResultAt', json_extract(t.payload_json, '$.lastResultAt'), 'lastVisitedAt', json_extract(t.payload_json, '$.lastVisitedAt'),
+ 'lineage', json_object('parentThreadId', json_extract(t.payload_json, '$.lineage.parentThreadId'), 'relationshipToParent', json_extract(t.payload_json, '$.lineage.relationshipToParent')),
+ 'status', r.status, 'latestRunRequestedAt', r.requested_at, 'latestRunCompletedAt', r.completed_at,
+ 'queued', json(CASE WHEN EXISTS (SELECT 1 FROM orchestration_v2_projection_runs q WHERE q.thread_id = t.thread_id AND q.status = 'queued') THEN 'true' ELSE 'false' END),
+ 'pendingRuntimeRequest', json_object('kind', (SELECT q.kind FROM orchestration_v2_projection_runtime_requests q WHERE q.thread_id = t.thread_id AND q.status = 'pending' ORDER BY q.created_at DESC LIMIT 1)),
+ 'pendingBackgroundTasks', (SELECT json_extract(p.payload_json, '$.pendingBackgroundTasks') FROM orchestration_v2_projection_provider_threads p WHERE p.provider_thread_id = t.active_provider_thread_id)
+) AS x FROM orchestration_v2_projection_threads t LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = (
+ SELECT l.run_id FROM orchestration_v2_projection_runs l WHERE l.thread_id = t.thread_id AND l.status <> 'queued' ORDER BY l.ordinal DESC LIMIT 1)
+WHERE t.updated_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-7 days') AND t.archived_at IS NULL AND t.deleted_at IS NULL ORDER BY t.updated_at DESC LIMIT 300)"
+
+/// A thread before helpers and their parents are put together.
+struct Thread { a: Agent, id: str, parent: str, settled: bool, snoozed: bool, moved: i64 }
+
+/// The same rules T3 Code itself goes by.
+fn g_phase(t: std.json.Cursor) -> u32 {
+    let ask = if part_of(t, "pendingRuntimeRequest") is .Some(q) { text_in(q, "kind") } else { "" }
+    if ask == "user_input" { return G_QUESTION }
+    if ask.len() > 0 && ask != "auth_refresh" { return G_APPROVAL }
+    // A command left running doesn't keep a thread from being done; a helper does.
+    let more = yes(t, "queued")
+    if part_of(t, "pendingBackgroundTasks") is .Some(found) {
+        let list = found
+        loop {
+            let e = (list.next_elem() catch { _ => .None }) ?? break
+            if yes(e, "needsUserAction") { return G_QUESTION }
+            let kind = text_in(e, "kind")
+            if yes(e, "awaited") || kind == "subagent" || kind == "background_task" { more = true }
+        }
+    }
+    let now = text_in(t, "activityRunStatus")
+    let st = if now.len() > 0 { now } else { text_in(t, "status") }
+    if st == "preparing" || st == "starting" || st == "running" || st == "waiting" || st == "queued" { G_WORKING } else if st == "completed" { if more { G_WORKING } else { G_DONE } } else if st == "failed" { G_FAILED } else if st == "" || st == "idle" { 0u32 } else { G_STOPPED }
+}
+
+fn one_line(t: str) -> str { t.replace("\r", " ").replace("\n", " ").trim().clone() }
+
+/// The threads the user has started, those that wait first. When a helper of one waits, the thread does. Nothing: this isn't a list of threads.
+fn threads_in(text: [u8], now: i64) -> Option<Vec<Agent>> {
+    let c = std.json.Cursor.new(text)
+    let names: Vec<(str, str)> = []
+    let ps = part_of(c, "projects") ?? return .None
+    loop {
+        let p = (ps.next_elem() catch { _ => .None }) ?? break
+        names.push((text_in(p, "id"), text_in(p, "title")))
+    }
+    let all: Vec<Thread> = []
+    let ts = part_of(c, "threads") ?? return .None
+    loop {
+        let t = (ts.next_elem() catch { _ => .None }) ?? break
+        if text_in(t, "archivedAt").len() > 0 || text_in(t, "deletedAt").len() > 0 { continue }
+        let id = text_in(t, "id")
+        if id.len() == 0 || id.len() > 90 { continue }
+        let phase = g_phase(t)
+        let moved = time_in(t, "updatedAt")
+        let began = std.num.max<i64>(time_in(t, "activityRunStartedAt"), time_in(t, "latestRunRequestedAt"))
+        let ended = std.num.max<i64>(time_in(t, "latestRunCompletedAt"), 0)
+        let over = phase > G_WORKING || phase == 0u32
+        let a = Agent { phase, since: if over && ended > 0 { ended } else if !over && began > 0 { began } else { moved } }
+        let result = time_in(t, "lastResultAt")
+        let seen = time_in(t, "lastVisitedAt")
+        if (phase == G_DONE || phase == G_FAILED) && seen > 0 && result > seen { a.fresh = 1u32 }
+        let project = text_in(t, "project")
+        let of = text_in(t, "projectId")
+        for n in names { if n.0 == of && of.len() > 0 { project = n.1.clone() } }
+        put(mut a.id, id)
+        let title = one_line(text_in(t, "title"))
+        put(mut a.title, if title.len() > 0 { title } else { "Untitled" })
+        put(mut a.project, one_line(project))
+        let parent = ""
+        if part_of(t, "lineage") is .Some(l) { if text_in(l, "relationshipToParent") == "subagent" { parent = text_in(l, "parentThreadId") } }
+        all.push(Thread { a, id: id.clone(), parent: move parent, settled: text_in(t, "settledAt").len() > 0, snoozed: time_in(t, "snoozedUntil") > now, moved })
+    }
+    for i in 0..all.len() {
+        if all[i].parent.len() == 0 || (!g_waits(all[i].a.phase) && all[i].a.phase != G_WORKING) { continue }
+        let top = i
+        // Helpers can have helpers. Not more often than there are threads, whatever is written there.
+        for _turn in 0..all.len() {
+            let up = all.len()
+            for j in 0..all.len() { if all[j].id == all[top].parent { up = j } }
+            if up == all.len() { break }
+            top = up
+        }
+        if top == i || all[top].parent.len() > 0 { continue }
+        if all[top].a.phase == G_WORKING {
+            if g_waits(all[i].a.phase) { all[top].a.phase = all[i].a.phase; all[top].a.since = all[i].a.since } else { all[top].a.helpers += 1u32 }
+        }
+    }
+    let out: Vec<Agent> = []
+    for t in all {
+        if t.parent.len() > 0 || t.a.phase == 0u32 { continue }
+        if g_waits(t.a.phase) { if now - t.moved > G_WAITED { continue } } else if now - t.moved > G_KEPT || t.snoozed || (t.settled && t.a.phase > G_WORKING) { continue }
+        out.push(t.a)
+    }
+    g_sort(mut out)
+    .Some(out)
+}
+
+fn g_rank(a: Agent) -> u32 { if g_waits(a.phase) { 0u32 } else if a.phase == G_WORKING { 1u32 } else if a.fresh != 0u32 { 2u32 } else { 3u32 } }
+/// Those that wait for the user, those at work, those that have ended since the user looked, and the rest; the latest first.
+fn g_sort(mut v: Vec<Agent>) {
+    for i in 1..v.len() {
+        let k = i
+        while k > 0 && (g_rank(v[k]) < g_rank(v[k - 1]) || (g_rank(v[k]) == g_rank(v[k - 1]) && v[k].since > v[k - 1].since)) { v.swap(k, k - 1); k -= 1 }
+    }
+}
+
+/// `t` for the inside of an address.
+fn escaped(t: str) -> str {
+    let out = ""
+    for b in std.bytes.of_str(t) {
+        if harmless(b) || b == '~' { out.push_byte(b) } else {
+            out.push("%")
+            out.push_byte(HEX_UP[(b / 16u8).to_u64()])
+            out.push_byte(HEX_UP[(b % 16u8).to_u64()])
+        }
+    }
+    out
+}
+const HEX_UP: [u8; 16] = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B', 'C', 'D', 'E', 'F']
+/// What opens a thread in T3 Code, whichever of the user's computers it is on.
+fn thread_link(env: str, id: str) -> str { if env.len() == 0 || id.len() == 0 { "" } else { "t3code://threads/${escaped(env)}/${escaped(id)}" } }
+
+@export("aorta_t3_ask")
+pub fn aorta_t3_ask(mut out: [u8]) -> u64 { hand(mut out, T3_ASK) }
+/// How many there are, or one more than fit when `text` isn't a list of threads.
+@export("aorta_t3_threads")
+pub fn aorta_t3_threads(text: [u8], now: i64, site: u32, mut rows: [Agent]) -> u64 {
+    let all = threads_in(text, now) ?? return rows.len() + 1
+    let n = std.num.min<u64>(all.len(), rows.len())
+    for i in 0..n { let a = all[i]; a.site = site; rows[i] = a }
+    n
+}
+@export("aorta_t3_link")
+pub fn aorta_t3_link(env: [u8], id: [u8], mut out: [u8]) -> u64 { hand(mut out, thread_link(std.text.from_utf8_lossy(env), std.text.from_utf8_lossy(id))) }
+
+// ---- Servers ----
+
+fn unescaped(s: str) -> str {
+    let b = std.bytes.of_str(std.text.ascii_lower_str(s))
+    let raw = std.bytes.of_str(s)
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < raw.len() {
+        if raw[i] == '%' && i + 2 < raw.len() {
+            if hex_digit(b[i + 1]) is .Some(h) { if hex_digit(b[i + 2]) is .Some(l) { out.push(h * 16u8 + l); i += 3; continue } }
+        }
+        out.push(if raw[i] == '+' { ' ' } else { raw[i] })
+        i += 1
+    }
+    std.text.from_utf8_lossy(out)
+}
+fn asked_for(query: str, name: str) -> str {
+    for p in query.split("&") {
+        let at = p.find("=") catch { _ => continue }
+        if p[0..at] == name { return unescaped(p[at + 1..p.len()]).trim().clone() }
+    }
+    ""
+}
+/// `t` up to the first `mark`, and what comes after it.
+fn cut(t: str, mark: str) -> (str, str) {
+    let at = t.find(mark) catch { _ => return (t.clone(), "") }
+    (t[0..at].clone(), t[at + mark.len()..t.len()].clone())
+}
+/// Whether it is in a home, an office or a Tailscale network, where servers often have no certificate.
+fn nearby(host: str) -> bool {
+    let n: Vec<i64> = []
+    for p in host.split(".") {
+        let b = std.bytes.of_str(p)
+        let (v, end) = digits(b, 0)
+        if end == 0 || end != b.len() || v > 255 { n = []; break }
+        n.push(v)
+    }
+    if n.len() == 4 { return n[0] == 10 || n[0] == 127 || (n[0] == 192 && n[1] == 168) || (n[0] == 172 && n[1] >= 16 && n[1] < 32) || (n[0] == 100 && n[1] >= 64 && n[1] < 128) }
+    host == "localhost" || host.ends_with(".local") || host.ends_with(".ts.net") || (host.len() > 0 && !host.contains("."))
+}
+/// The address of a server in its one true form, with a slash at the end. It is also what gets signed.
+fn server_address(s: str) -> str {
+    let (front, back) = cut(s, "://")
+    let scheme = if back.len() > 0 { std.text.ascii_lower_str(front) } else { "https" }
+    let rest = if back.len() > 0 { back } else { front }
+    let (a, _q) = cut(rest, "/")
+    let (b, _r) = cut(a, "?")
+    let host = std.text.ascii_lower_str(b)
+    let (name, port) = cut(host, ":")
+    if name.len() == 0 || host.len() > 200 { return "" }
+    for x in std.bytes.of_str(name) { if !harmless(x) { return "" } }
+    for x in std.bytes.of_str(port) { if x < '0' || x > '9' { return "" } }
+    if scheme != "https" && !(scheme == "http" && nearby(name)) { return "" }
+    let usual = if scheme == "https" { "443" } else { "80" }
+    if port.len() == 0 || port == usual { "${scheme}://${name}/" } else { "${scheme}://${name}:${port}/" }
+}
+/// The address and the code in what T3 Code shows as a link for pairing: `https://server/pair#token=…`, the same inside of
+/// `t3code://pair`, or one of its own site that names the server as `host`.
+fn pairing_in(link: str) -> Option<(str, str)> {
+    let link = link.trim()
+    if std.text.ascii_lower_str(link).starts_with("t3code") {
+        let (head, query) = cut(link, "?")
+        let inner = asked_for(query, "pairingUrl")
+        if !(head.ends_with("://pair") || head.ends_with("://pair/")) || std.text.ascii_lower_str(inner).starts_with("t3code") { return .None }
+        return pairing_in(inner)
+    }
+    let (front, hash) = cut(link, "#")
+    let (_page, query) = cut(front, "?")
+    let code = asked_for(hash, "token")
+    if code.len() == 0 { code = asked_for(query, "token") }
+    let host = asked_for(query, "host")
+    let address = server_address(if host.len() > 0 { host } else { front })
+    if code.len() == 0 || code.len() > 500 || address.len() == 0 { return .None }
+    .Some((address, code))
+}
+
+const LETTERS: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+fn base64url(b: [u8]) -> str {
+    let abc = std.bytes.of_str(LETTERS)
+    let out = ""
+    let i: u64 = 0
+    while i < b.len() {
+        let n = std.num.min<u64>(b.len() - i, 3)
+        let v: u32 = 0
+        for k in 0..3u64 { v = v * 256u32 + (if k < n { b[i + k].to_u32() } else { 0u32 }) }
+        let left: u32 = 262144
+        for _k in 0..n + 1 { out.push_byte(abc[(v / left % 64u32).to_u64()]); left = std.num.max<u32>(left / 64u32, 1u32) }
+        i += 3
+    }
+    out
+}
+/// What is signed for one request, to prove that it comes from here (RFC 9449). `pair`: both halves of the public key. `sum`: the hash of
+/// the token that goes along, or nothing.
+fn proof(method: str, url: str, pair: [u8], once: str, now: i64, sum: [u8]) -> str {
+    let head = "{\"typ\":\"dpop+jwt\",\"alg\":\"ES256\",\"jwk\":{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"${base64url(pair[0..32])}\",\"y\":\"${base64url(pair[32..64])}\"}}"
+    let more = if sum.len() > 0 { ",\"ath\":\"${base64url(sum)}\"" } else { "" }
+    let body = "{\"htm\":\"${method}\",\"htu\":\"${url}\",\"jti\":\"${once}\",\"iat\":${now}${more}}"
+    "${base64url(std.bytes.of_str(head))}.${base64url(std.bytes.of_str(body))}"
+}
+
+/// All that is asked for, whatever the link would allow.
+const T3_SCOPE: str = "orchestration:read"
+/// Trades the code of a link for a session, or a session for a newer one.
+fn trade_form(first: bool, token: str) -> str {
+    let grant = escaped("urn:ietf:params:oauth:grant-type:token-exchange")
+    let access = escaped("urn:ietf:params:oauth:token-type:access_token")
+    let kind = if first { escaped("urn:t3:params:oauth:token-type:environment-bootstrap") } else { access.clone() }
+    let more = if first { "&scope=${escaped(T3_SCOPE)}&client_label=Aorta&client_device_type=desktop&client_os=Windows" } else { "" }
+    "grant_type=${grant}&subject_token=${escaped(token)}&subject_token_type=${kind}&requested_token_type=${access}${more}"
+}
+/// The token of an answer, and when it runs out. A session that could do more than read isn't taken.
+fn token_in(text: [u8], now: i64) -> Option<(str, i64)> {
+    let c = std.json.Cursor.new(text)
+    let t = text_in(c, "access_token")
+    if t.len() == 0 || text_in(c, "token_type") != "DPoP" || text_in(c, "scope") != T3_SCOPE { return .None }
+    for b in std.bytes.of_str(t) { if b <= ' ' || b > '~' { return .None } }
+    .Some((t, now + (number_in(c, "expires_in") ?? 0.0).to_i64()))
+}
+
+@export("aorta_t3_pairing")
+pub fn aorta_t3_pairing(link: [u8], mut address: [u8], mut code: [u8]) -> u32 {
+    let (a, c) = pairing_in(std.text.from_utf8_lossy(link)) ?? return 0u32
+    put(mut address, a)
+    put(mut code, c)
+    1u32
+}
+/// Who a server is.
+@export("aorta_t3_about")
+pub fn aorta_t3_about(text: [u8], mut id: [u8], mut name: [u8]) -> u32 {
+    let c = std.json.Cursor.new(text)
+    let e = text_in(c, "environmentId")
+    let label = one_line(text_in(c, "label"))
+    if e.len() == 0 || e.len() >= id.len() { return 0u32 }
+    put(mut id, e)
+    put(mut name, if label.len() > 0 { label } else { "Server" })
+    1u32
+}
+@export("aorta_t3_proof")
+pub fn aorta_t3_proof(method: [u8], url: [u8], pair: [u8], once: [u8], now: i64, sum: [u8], mut out: [u8]) -> u64 {
+    if pair.len() != 64 { return 0 }
+    hand(mut out, proof(std.text.from_utf8_lossy(method), std.text.from_utf8_lossy(url), pair, std.text.from_utf8_lossy(once), now, sum))
+}
+@export("aorta_t3_letters")
+pub fn aorta_t3_letters(b: [u8], mut out: [u8]) -> u64 { hand(mut out, base64url(b)) }
+@export("aorta_t3_form")
+pub fn aorta_t3_form(first: u32, token: [u8], mut out: [u8]) -> u64 { hand(mut out, trade_form(first != 0u32, std.text.from_utf8_lossy(token))) }
+@export("aorta_t3_token")
+pub fn aorta_t3_token(text: [u8], now: i64, mut until: i64, mut out: [u8]) -> u64 {
+    let (t, end) = token_in(text, now) ?? return 0
+    until = end
+    hand(mut out, t)
+}
+
+// ---- In words ----
+
+/// "Working for 12 min"
+fn agent_text(a: Agent, now: i64) -> str {
+    let m = std.num.max<i64>((now - a.since) / 60, 0)
+    let long = if m < 60 { "${m} min" } else if m < 1440 { "${m / 60} h" } else { "${m / 1440} d" }
+    if a.phase == G_QUESTION { "Has a question" } else if a.phase == G_APPROVAL { "Asks to go on" } else if a.phase == G_WORKING { if m < 1 { "Just started" } else { "Working, ${long}" } } else {
+        let what = if a.phase == G_DONE { "Done" } else if a.phase == G_FAILED { "Failed" } else { "Stopped" }
+        if m < 1 { "${what} just now" } else { "${what} ${long} ago" }
+    }
+}
+/// "2 waiting, 3 working"
+fn agents_text(waits: u64, works: u64, fresh: u64) -> str {
+    let out = ""
+    for (n, what) in [(waits, "waiting for you"), (works, "working"), (fresh, "just finished")] { if n > 0 { out.push("${if out.len() > 0 { ", " } else { "" }}${n} ${what}") } }
+    if out.len() == 0 { "Nobody is at work" } else { out }
+}
+
+// ---- Tests ----
+
+const T_NOW: i64 = 1798286400
+fn a_thread(id: str, more: str) -> str { "{\"id\":\"${id}\",\"title\":\"${id}\",\"projectId\":\"p\",\"updatedAt\":\"2026-12-26T11:00:00.000Z\",\"archivedAt\":null${more}}" }
+fn some_threads(all: Vec<str>) -> Vec<Agent> {
+    let t = "{\"projects\":[{\"id\":\"p\",\"title\":\"Shop\"}],\"threads\":["
+    for i in 0..all.len() { if i > 0 { t.push(",") }; t.push(all[i]) }
+    t.push("]}")
+    threads_in(std.bytes.of_str(t), T_NOW) ?? []
+}
+fn only(more: str) -> u32 {
+    let v = some_threads([a_thread("a", more)])
+    if v.len() == 1 { v[0].phase } else { 0u32 }
+}
+fn ids(v: Vec<Agent>) -> str { let out = ""; for a in v { out.push(name_of(a.id)) }; out }
+test "what a thread is up to" {
+    assert only(",\"status\":\"running\"") == G_WORKING && only(",\"status\":\"queued\"") == G_WORKING && only(",\"status\":\"completed\"") == G_DONE && only(",\"status\":\"failed\"") == G_FAILED && only(",\"status\":\"interrupted\"") == G_STOPPED && only(",\"status\":\"idle\"") == 0u32 && only(",\"status\":null") == 0u32
+    assert only(",\"status\":\"completed\",\"activityRunStatus\":\"running\"") == G_WORKING && only(",\"status\":\"completed\",\"queued\":true") == G_WORKING
+    assert only(",\"status\":\"running\",\"pendingRuntimeRequest\":{\"kind\":\"user_input\"}") == G_QUESTION && only(",\"status\":\"running\",\"pendingRuntimeRequest\":{\"kind\":\"command\"}") == G_APPROVAL
+    assert only(",\"status\":\"running\",\"pendingRuntimeRequest\":{\"kind\":\"auth_refresh\"}") == G_WORKING && only(",\"status\":\"running\",\"pendingRuntimeRequest\":{\"kind\":null}") == G_WORKING
+}
+test "it isn't done while something goes on" {
+    assert only(",\"status\":\"completed\",\"pendingBackgroundTasks\":[{\"kind\":\"subagent\"}]") == G_WORKING && only(",\"status\":\"completed\",\"pendingBackgroundTasks\":[{\"kind\":\"command\",\"awaited\":true}]") == G_WORKING
+    assert only(",\"status\":\"completed\",\"pendingBackgroundTasks\":[{\"kind\":\"command\"}]") == G_DONE && only(",\"status\":\"completed\",\"pendingBackgroundTasks\":null") == G_DONE && only(",\"status\":\"completed\",\"pendingBackgroundTasks\":[{\"kind\":\"command\",\"needsUserAction\":true}]") == G_QUESTION
+}
+test "a helper speaks through its thread" {
+    let under = ",\"lineage\":{\"parentThreadId\":\"a\",\"relationshipToParent\":\"subagent\"}"
+    let deep = ",\"lineage\":{\"parentThreadId\":\"b\",\"relationshipToParent\":\"subagent\"},\"pendingRuntimeRequest\":{\"kind\":\"command\"}"
+    let v = some_threads([a_thread("a", ",\"status\":\"running\""), a_thread("b", ",\"status\":\"running\"${under}"), a_thread("c", ",\"status\":\"running\"${deep}")])
+    assert v.len() == 1 && v[0].phase == G_APPROVAL && name_of(v[0].project) == "Shop"
+    let w = some_threads([a_thread("a", ",\"status\":\"running\""), a_thread("b", ",\"status\":\"running\"${under}")])
+    assert w.len() == 1 && w[0].helpers == 1u32
+    // One that goes in circles, and a fork, which is a thread of its own.
+    assert some_threads([a_thread("a", ",\"status\":\"running\"${under}")]).len() == 0
+    assert some_threads([a_thread("a", ",\"status\":\"running\""), a_thread("f", ",\"status\":\"running\",\"lineage\":{\"parentThreadId\":\"a\",\"relationshipToParent\":\"fork\"}")]).len() == 2
+}
+test "who comes first, and who isn't there" {
+    let done = ",\"status\":\"completed\",\"latestRunCompletedAt\":\"2026-12-26T1"
+    let v = some_threads([a_thread("a", "${done}0:00:00Z\""), a_thread("b", "${done}0:30:00Z\""), a_thread("c", "${done}0:00:00Z\",\"lastVisitedAt\":\"2026-12-26T09:00:00Z\",\"lastResultAt\":\"2026-12-26T10:00:00Z\""), a_thread("d", ",\"status\":\"running\""), a_thread("e", ",\"status\":\"running\",\"pendingRuntimeRequest\":{\"kind\":\"user_input\"}"), a_thread("s", "${done}0:00:00Z\",\"settledAt\":\"2026-12-26T10:00:00Z\"")])
+    assert ids(v) == "edcba" && v[2].fresh == 1u32 && v[3].fresh == 0u32
+    assert threads_in(std.bytes.of_str("{\"resumable\":true}"), T_NOW).is_none() && threads_in(std.bytes.of_str("<html>"), T_NOW).is_none()
+    let old = "{\"projects\":[],\"threads\":[{\"id\":\"x\",\"status\":\"completed\",\"updatedAt\":\"2026-12-22T11:00:00Z\"},{\"id\":\"y\",\"status\":\"running\",\"pendingRuntimeRequest\":{\"kind\":\"user_input\"},\"updatedAt\":\"2026-12-22T11:00:00Z\"}]}"
+    assert ids(threads_in(std.bytes.of_str(old), T_NOW) ?? []) == "y"
+}
+test "links to threads" {
+    assert thread_link("e-1", "a1") == "t3code://threads/e-1/a1" && thread_link("e", "a/../b \"c") == "t3code://threads/e/a%2F..%2Fb%20%22c" && thread_link("", "a") == ""
+}
+fn pair_is(link: str, address: str, code: str) -> bool {
+    let (a, c) = pairing_in(link) ?? return address == ""
+    a == address && c == code
+}
+test "links for pairing" {
+    assert pair_is(" https://Box.example.com/pair#token=ABC234 ", "https://box.example.com/", "ABC234") && pair_is("https://box.example.com:443/pair?token=ABC", "https://box.example.com/", "ABC")
+    assert pair_is("http://100.90.1.2:3773/pair#token=A%2BB", "http://100.90.1.2:3773/", "A+B")
+    assert pair_is("https://app.t3.codes/pair?host=https%3A%2F%2Fbox.example.com%3A8443&label=Box#token=ABC", "https://box.example.com:8443/", "ABC")
+    assert pair_is("t3code://pair?pairingUrl=https%3A%2F%2Fbox.example.com%2Fpair%23token%3DABC", "https://box.example.com/", "ABC") && pair_is("t3code-dev://pair/?pairingUrl=http%3A%2F%2Fbox%3A3773%2F%23token%3DABC", "http://box:3773/", "ABC")
+    for bad in ["", "abc", "żółć", "https://box.example.com/pair", "https://box.example.com/pair#token=", "http://box.example.com/pair#token=ABC", "http://100.200.1.2/#token=ABC", "ftp://box/#token=ABC", "https://user@box.example.com/#token=ABC", "https:///pair#token=ABC", "t3code://threads/a/b", "t3code://pair?pairingUrl=t3code%3A%2F%2Fpair"] { assert pairing_in(bad).is_none() }
+}
+test "letters of a signature" {
+    assert base64url([]) == "" && base64url(std.bytes.of_str("f")) == "Zg" && base64url(std.bytes.of_str("fo")) == "Zm8" && base64url(std.bytes.of_str("foo")) == "Zm9v" && base64url(std.bytes.of_str("foob")) == "Zm9vYg" && base64url([251u8, 255u8]) == "-_8"
+}
+test "a session that only reads" {
+    let good = "{\"access_token\":\"a.b\",\"token_type\":\"DPoP\",\"expires_in\":3600,\"scope\":\"orchestration:read\"}"
+    let (t, until) = token_in(std.bytes.of_str(good), 100) ?? ("", 0)
+    assert t == "a.b" && until == 3700
+    assert token_in(std.bytes.of_str(good.replace("orchestration:read", "orchestration:read terminal:operate")), 0).is_none() && token_in(std.bytes.of_str(good.replace("DPoP", "Bearer")), 0).is_none()
+    assert trade_form(true, "A B").contains("subject_token=A%20B&") && trade_form(true, "x").contains("&scope=orchestration%3Aread&") && !trade_form(false, "x").contains("scope")
+}
+test "agents in words" {
+    assert agent_text(Agent { phase: G_WORKING, since: 50 }, 100) == "Just started" && agent_text(Agent { phase: G_WORKING, since: 0 }, 7300) == "Working, 2 h" && agent_text(Agent { phase: G_DONE, since: 0 }, 300) == "Done 5 min ago"
+    assert agents_text(1, 0, 2) == "1 waiting for you, 2 just finished" && agents_text(0, 0, 0) == "Nobody is at work"
+}

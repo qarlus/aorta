@@ -1,0 +1,174 @@
+/// The agents of T3 Code in the bar: how many wait, work or have just finished, the panel with all of them, and the page in the settings.
+namespace aorta
+
+pub extern service T3 {
+    /// 0 nobody looks, 1 only the bar, 2 the panel is open.
+    fn want(what: u32) = "bar_t3_want"
+    fn rev() -> u32 = "bar_t3_rev"
+    /// The computers, this PC first. 0 past the last one.
+    fn site(i: u32, mut out: Site) -> u32 = "bar_t3_site"
+    fn at(site: u32, i: u32, mut out: Agent) -> u32 = "bar_t3_at"
+    /// Opens a thread in T3 Code.
+    fn open(id: [u8], site: u32) = "bar_t3_open"
+    /// Connects a server with a link for pairing. 0: that isn't one. How it goes is in `paired`.
+    fn pair(link: [u8]) -> u32 = "bar_t3_pair"
+    fn paired() -> u32 = "bar_t3_paired"
+    fn drop(site: u32) = "bar_t3_drop"
+}
+/// `State.pairing`. Same numbers as in `win/t3_win.c`, but for the last one.
+const PAIR_BUSY: u32 = 1
+const PAIR_DONE: u32 = 2
+const PAIR_SILENT: u32 = 3
+const PAIR_REFUSED: u32 = 4
+const PAIR_OWN: u32 = 5
+const PAIR_FULL: u32 = 6
+const PAIR_NONSENSE: u32 = 7
+
+fn sync_t3(mut s: State) needs { T3 } {
+    s.t3_rev = T3.rev()
+    s.pairing = T3.paired()
+    let sites: Vec<Site> = []
+    let all: Vec<Agent> = []
+    let c = Site {}
+    let a = Agent {}
+    while T3.site(sites.len().to_u32(), mut c) != 0u32 {
+        let i: u32 = 0
+        while T3.at(sites.len().to_u32(), i, mut a) != 0u32 { all.push(a); i += 1u32 }
+        sites.push(c)
+    }
+    g_sort(mut all)
+    s.sites = move sites
+    s.agents = move all
+}
+
+/// How many wait for the user, work, and have ended since the user looked.
+fn t3_counts(s: State) -> [u64; 3] {
+    let n: [u64; 3] = [0; 3]
+    for a in s.agents { let k = g_rank(a).to_u64(); if k < 3 { n[k] += 1 } }
+    n
+}
+fn t3_color(s: State, k: u64) -> ui.Color { if k == 0 { orange() } else if k == 1 { accent(s) } else { green() } }
+fn t3_shown(s: State) -> bool { has(s, P_T3) && (s.open == .T3 || s.sites.len() > 1 || (s.sites.len() > 0 && s.sites[0].state != 0u32 && s.sites[0].state != T_MISSING)) }
+const T3_SIGN: str = "chevron.left.forwardslash.chevron.right"
+
+// ---- In the bar ----
+
+fn t3_width(mut v: ui.View<Msg>, s: State) -> f32 {
+    let w = wide(mut v, s, "T3", 40.0) + 2.0 * z(s, 13.0)
+    for n in t3_counts(s) { if n > 0 { w += z(s, 9.0) + even(s, 8.0) + z(s, 5.0) + wide(mut v, s, "${n}", 40.0) } }
+    w
+}
+fn t3_pill(mut v: ui.View<Msg>, s: State) {
+    let n = t3_counts(s)
+    let busy = n[0] + n[1] + n[2] > 0
+    v.row("t3", ui.Box { w: .Hug, h: .Fixed(pill_high(s)), gap: z(s, 9.0), align: .Center }) { mut v =>
+        v.row("i", ui.Box { w: .Fixed(wide(mut v, s, "T3", 40.0)) }) { mut v => line(mut v, "t", "T3", type_pt(s), ui.FACE_SEMIBOLD, white(if busy { 0.95 } else { 0.55 })) }
+        for k in 0..3u64 {
+            if n[k] == 0 { continue }
+            let w = wide(mut v, s, "${n[k]}", 40.0)
+            v.row_ix(k, ui.Box { w: .Hug, gap: z(s, 5.0), align: .Center }) { mut v =>
+                v.rect("d", ui.Box { w: .Fixed(even(s, 8.0)), h: .Fixed(even(s, 8.0)), style: v.style(ui.Style { corners: .Circle, bg: .Some(t3_color(s, k)) }) })
+                v.row("n", ui.Box { w: .Fixed(w) }) { mut v => line(mut v, "t", "${n[k]}", type_pt(s), ui.FACE_SEMIBOLD, if k == 0 { orange() } else { white(0.95) }) }
+            }
+        }
+    }
+}
+
+// ---- The panel ----
+
+const T3_W: f32 = 460.0
+const T3_IN: f32 = T3_W - 28.0
+const T3_ROW: f32 = 52.0
+const T3_NOTE: f32 = 32.0
+fn site_ill(c: Site) -> bool { c.state == T_NEW || c.state == T_SILENT || c.state == T_ENDED }
+/// What is the matter with a computer, and what helps.
+fn site_trouble(c: Site) -> str {
+    let name = site_name(c)
+    if c.state == T_SILENT { "${name} doesn't answer" } else if c.state == T_ENDED { "${name} has ended the session. Connect it again" } else if c.state == T_NEW { "${name} has a T3 Code that Aorta doesn't understand" } else { "" }
+}
+fn site_name(c: Site) -> str { let n = name_of(c.name); if n.len() > 0 { n } else { "This PC" } }
+fn t3_list_height(s: State) -> f32 {
+    let ills: f32 = 0.0
+    for c in s.sites { if site_ill(c) { ills += T3_NOTE + 6.0 } }
+    ills + (if s.agents.len() == 0 { 130.0 } else { s.agents.len().to_f32() * (T3_ROW + 6.0) - 6.0 })
+}
+fn t3_height(s: State) -> f32 { std.num.min<f32>(12.0 + 40.0 + 8.0 + t3_list_height(s) + 14.0, 640.0) }
+
+fn agent_row(mut v: ui.View<Msg>, s: State, i: u64, a: f32) {
+    let g = s.agents[i]
+    let k = g_rank(g).to_u64()
+    let color = if g.phase == G_FAILED { red() } else if k < 3 { t3_color(s, k) } else { white(0.3) }
+    let look = v.style(ui.Style { opacity: a, radius: 15.0, corners: .Squircle, bg: .Some(card_color()), hover_bg: .Some(grey(46u8)), pressed_bg: .Some(grey(54u8)) })
+    v.row_ix(i, ui.Box { w: .Fixed(T3_IN), h: .Fixed(T3_ROW), gap: 11.0, align: .Center, pad: ui.Insets.xy(13.0, 0.0), style: look }) { mut v =>
+        v.on_click(.Thread { ix: i })
+        v.describe_click_label("${name_of(g.title)}: ${agent_text(g, s.ai_now)}")
+        v.rect("d", ui.Box { w: .Fixed(9.0), h: .Fixed(9.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(color) }) })
+        let state = agent_text(g, s.ai_now)
+        let room = T3_IN - 26.0 - 20.0 - 11.0 - 112.0
+        v.col("t", ui.Box { w: .Fixed(room), gap: 1.0 }) { mut v =>
+            v.row("n", ui.Box { w: .Fixed(room) }) { mut v => line(mut v, "l", name_of(g.title), 13.5, ui.FACE_MEDIUM, white(if k < 3 { 0.97 } else { 0.75 })) }
+            v.row("p", ui.Box { w: .Fixed(room) }) { mut v => line(mut v, "l", agent_place(s, g), 11.5, 0u8, white(0.45)) }
+        }
+        v.row("s", ui.Box { w: .Fixed(112.0), justify: .End }) { mut v => line(mut v, "l", state, 12.0, if k == 0 { ui.FACE_SEMIBOLD } else { 0u8 }, if k == 0 { orange() } else if g.phase == G_FAILED { red() } else { white(if k < 3 { 0.7 } else { 0.45 }) }) }
+    }
+}
+/// "Shop on obiter-dev, 2 helpers"
+fn agent_place(s: State, g: Agent) -> str {
+    let i = g.site.to_u64()
+    let out = name_of(g.project)
+    if i > 0 && i < s.sites.len() { out = if out.len() > 0 { "${out} on ${site_name(s.sites[i])}" } else { site_name(s.sites[i]) } }
+    if g.helpers > 0u32 { out.push("${if out.len() > 0 { ", " } else { "" }}${g.helpers} helper${if g.helpers == 1u32 { "" } else { "s" }}") }
+    out
+}
+fn t3_panel(mut v: ui.View<Msg>, s: State, q: f32) {
+    let n = t3_counts(s)
+    let parts = std.num.min<u64>(s.agents.len(), 12) + 1
+    v.col("in", ui.Box { w: .Fixed(T3_W), gap: 8.0, pad: ui.Insets { left: 14.0, right: 14.0, top: 12.0, bottom: 14.0 } }) { mut v =>
+        v.row("head", ui.Box { w: .Fixed(T3_IN), h: .Fixed(40.0), gap: 4.0, align: .Center, pad: ui.Insets { left: 6.0, right: 0.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: part(s, q, 0, parts) }) }) { mut v =>
+            line(mut v, "t", "T3 Code", 19.0, ui.FACE_SEMIBOLD, white(1.0))
+            v.space()
+            if s.agents.len() > 0 { line(mut v, "w", agents_text(n[0], n[1], n[2]), 12.0, 0u8, white(0.5)) }
+            v.row("gap", ui.Box { w: .Fixed(2.0) }) { mut _v => }
+            glyph(mut v, "cog", "gear", "Servers, and what is here", 30.0, 14.0, 0.8, .SetUp { page: PAGE_T3 })
+        }
+        let h = t3_height(s) - 74.0
+        v.scroll("list", ui.Box { w: .Fixed(T3_IN), h: .Fixed(h), gap: 6.0 }) { mut v =>
+            for i in 0..s.sites.len() {
+                if !site_ill(s.sites[i]) { continue }
+                v.row_at("ill", i, ui.Box { w: .Fixed(T3_IN), h: .Fixed(T3_NOTE), gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { opacity: part(s, q, 0, parts) }) }) { mut v =>
+                    sign(mut v, "i", "exclamationmark.triangle", 12.0, orange())
+                    line(mut v, "t", site_trouble(s.sites[i]), 12.0, 0u8, white(0.7))
+                }
+            }
+            for i in 0..s.agents.len() { agent_row(mut v, s, i, part(s, q, std.num.min<u64>(i + 1, parts - 1), parts)) }
+            if s.agents.len() == 0 { nothing(mut v, T3_SIGN, "Nobody is at work", "Threads of the last two days show up here", T3_IN, 130.0) }
+        }
+    }
+}
+
+// ---- The settings ----
+
+const PAGE_T3: u64 = 3
+fn pairing_text(s: State) -> str {
+    let p = s.pairing
+    if p == PAIR_BUSY { "Connecting…" } else if p == PAIR_DONE { "Connected" } else if p == PAIR_SILENT { "It doesn't answer. Is it reachable from this PC?" } else if p == PAIR_REFUSED { "It turned the link down. Each works once, and not for long: make a new one" } else if p == PAIR_OWN { "That is this PC, which is here already" } else if p == PAIR_FULL { "There is room for eight. Forget one first" } else if p == PAIR_NONSENSE { "That isn't a link for pairing" } else { "Make one in T3 Code on the server: Settings, Sharing & access" }
+}
+fn t3_page(mut v: ui.View<Msg>, s: State) {
+    flip(mut v, s, "t3", "Agents of T3 Code in the bar", "Which wait for you, work or are done. Click one to open its thread", P_T3)
+    for i in 0..s.sites.len() {
+        let c = s.sites[i]
+        let does = if !has(s, P_T3) { "Not asked" } else if c.state == T_TOLD { if c.n == 0u32 { "Nobody is at work" } else { "${c.n} thread${if c.n == 1u32 { "" } else { "s" }} of the last days" } } else if c.state == T_MISSING { "T3 Code isn't on this PC" } else if c.state == T_SILENT { "Doesn't answer" } else if c.state == T_ENDED { "Has ended the session. Connect it again" } else if c.state == T_NEW { "Its version isn't understood here" } else { "Asking…" }
+        v.row_at("site", i, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(44.0), gap: 11.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            sign(mut v, "i", if i == 0 { "display" } else { "globe" }, 15.0, if site_ill(c) { orange() } else { white(0.7) })
+            about(mut v, site_name(c), does, 330.0)
+            v.space()
+            if i > 0 { words_button(mut v, "drop", "Forget it", false, .T3Drop { site: i.to_u32() }) }
+        }
+    }
+    v.row("pair", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(44.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        pass_field(mut v, s, "Link for pairing, to add a server", PAGE_W - 24.0 - 94.0)
+        v.space()
+        words_button(mut v, "go", "Connect", s.pass.trim().len() > 0 && s.pairing != PAIR_BUSY, .PassGo)
+    }
+    v.row("how", ui.Box { w: .Fixed(PAGE_W), pad: ui.Insets.xy(24.0, 0.0) }) { mut v => line(mut v, "t", pairing_text(s), 11.5, 0u8, if s.pairing > PAIR_DONE { orange() } else if s.pairing == PAIR_DONE { green() } else { white(0.45) }) }
+}
