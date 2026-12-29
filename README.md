@@ -62,7 +62,7 @@ Its **settings** are behind the cog in Home, or a right-click on the bar: top or
 | <kbd>Win</kbd>+<kbd>V</kbd> | what you copied; <kbd>Enter</kbd> pastes it |
 | arrows, <kbd>Enter</kbd> | move through the panels for servers, network, sound and all controls, and choose |
 | drag an app | moves it along the row |
-| drag a pill | moves it along the bar; Home keeps the middle of the screen, unless you put it at an end. The tray moves by its arrow, the row of apps in the settings |
+| drag a pill | moves it along the bar. The bar as a whole is in the middle of the screen; a setting keeps Home there instead. The tray moves by its arrow, the row of apps in the settings |
 | right-click an app | its windows, pin, close |
 
 The settings, pins, plans and the to-do list are text files in `%LOCALAPPDATA%\Aorta`. `AORTA_DATA` names another folder.

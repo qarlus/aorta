@@ -118,8 +118,8 @@ fn pills(mut v: ui.View<Msg>, s: State) {
         total += to[n] + GAP
         n += 1
     }
-    // Home keeps the middle of the screen, whatever comes and goes beside it. At an end of the row, or while it is
-    // being moved, the row as a whole is in the middle.
+    // The row as a whole is in the middle of the screen, so it grows as much to the left as to the right. Who wants Home
+    // there instead can say so, and it counts while Home isn't at an end of the row or being moved.
     if !has(s, P_CENTER) || mid == 0 || mid + 1 >= n || s.pull == B_HOME { mid = PILLS }
     let at = if mid < PILLS { s.wide / 2.0 - to[mid] / 2.0 - before } else { (s.wide - total) / 2.0 }
     // On a whole point: between two of them everything in the bar would blur.

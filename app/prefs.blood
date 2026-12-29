@@ -65,7 +65,7 @@ const PREF: [Pref; 36] = [
     Pref { name: "focus_minutes", first: 25u32, most: 180u32 },
     Pref { name: "clipboard_history", first: 1u32, most: 1u32 },
     Pref { name: "window_previews", first: 1u32, most: 1u32 },
-    Pref { name: "home_in_the_middle", first: 1u32, most: 1u32 },
+    Pref { name: "home_keeps_the_middle", first: 0u32, most: 1u32 },
     Pref { name: "show_servers", first: 1u32, most: 1u32 },
     Pref { name: "show_home", first: 1u32, most: 1u32 },
     Pref { name: "bar_size", first: 1u32, most: 2u32 },
