@@ -196,9 +196,9 @@ static DWORD WINAPI follow_on(void *arg) {
     (void)arg;
     if (WaitForMultipleObjects(2, any, FALSE, 8000) == WAIT_TIMEOUT) (void)TerminateProcess(g_old, 0); // It hangs, and two bars are one too many.
     bar_desk_begin();
-    // The guard of the old one ends a little later. Then its file can go.
+    // The guard of the old one stays for a minute, in case we don't last. Then its file can go.
     DWORD n = GetModuleFileNameW(NULL, old, MAX_PATH);
-    if (n && n < MAX_PATH && wcscat_s(old, ARRAYSIZE(old), L".old") == 0) for (int i = 0; i < 20 && !DeleteFileW(old) && GetLastError() != ERROR_FILE_NOT_FOUND; i++) Sleep(1500);
+    if (n && n < MAX_PATH && wcscat_s(old, ARRAYSIZE(old), L".old") == 0) for (int i = 0; i < 60 && !DeleteFileW(old) && GetLastError() != ERROR_FILE_NOT_FOUND; i++) Sleep(1500);
     return 0;
 }
 void bar_update_ready(uint64_t host) {

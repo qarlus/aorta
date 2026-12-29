@@ -149,14 +149,52 @@ static void again(const wchar_t *args) {
     (void)CloseHandle(pi.hThread);
     (void)CloseHandle(pi.hProcess);
 }
+// Why a bar has ended when it shouldn't have: a line for each time, so that it can be looked into. Small, and never sent anywhere.
+static void write_down(const char *what) {
+    wchar_t path[MAX_PATH + 40];
+    char line[300];
+    SYSTEMTIME t;
+    DWORD did;
+    if (!bar_data_path(L"ended.txt", path, true)) return;
+    HANDLE f = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return;
+    GetLocalTime(&t);
+    int n = _snprintf_s(line, sizeof line, _TRUNCATE, "%04d-%02d-%02d %02d:%02d:%02d %s\r\n", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, what);
+    if (n > 0 && GetFileSize(f, NULL) < 65536) (void)WriteFile(f, line, (DWORD)n, &did, NULL);
+    (void)CloseHandle(f);
+}
+static LONG WINAPI crashed(EXCEPTION_POINTERS *e) {
+    static volatile LONG once;
+    char what[200], file[MAX_PATH] = "?";
+    HMODULE m = NULL;
+    const void *at = e->ExceptionRecord->ExceptionAddress;
+    if (InterlockedExchange(&once, 1)) return EXCEPTION_CONTINUE_SEARCH;
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (const wchar_t *)at, &m)) (void)GetModuleFileNameA(m, file, MAX_PATH);
+    const char *name = strrchr(file, '\\');
+    (void)_snprintf_s(what, sizeof what, _TRUNCATE, "crash %08lx in %s+%llx", e->ExceptionRecord->ExceptionCode, name ? name + 1 : file, (unsigned long long)((uintptr_t)at - (uintptr_t)m));
+    write_down(what);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+// While this file is there a newer copy has just taken over, and whoever sees it gone brings it back. See `bar_leave`.
+static bool taken_over(bool still) {
+    wchar_t path[MAX_PATH + 40];
+    if (!bar_data_path(L"handed-over.txt", path, still)) return false;
+    if (still) bar_write(path, "1", 1); else return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+    return true;
+}
+static void settled_in(void) {
+    wchar_t path[MAX_PATH + 40];
+    if (bar_data_path(L"handed-over.txt", path, false)) (void)DeleteFileW(path);
+}
 static void start_guard(void) {
     static bool there;
     wchar_t a[64];
     if (there) return;
     there = true;
-    if (swprintf_s(a, 64, L"--watch %lu", GetCurrentProcessId()) > 0) again(a);
+    // One that was brought back says so: see the end of `guard`.
+    if (swprintf_s(a, 64, L"--watch %lu%s", GetCurrentProcessId(), wcsstr(GetCommandLineW(), L"--again") ? L" --again" : L"") > 0) again(a);
 }
-static void guard(DWORD pid) {
+static void guard(DWORD pid, bool twice) {
     DWORD code = 0;
     ULONGLONG from = GetTickCount64();
     HANDLE p = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
@@ -166,12 +204,31 @@ static void guard(DWORD pid) {
         (void)GetExitCodeProcess(p, &code);
         (void)CloseHandle(p);
     }
+    if (code != 0) {
+        char what[100];
+        (void)_snprintf_s(what, sizeof what, _TRUNCATE, "ended with %lx after %llu s", code, (GetTickCount64() - from) / 1000);
+        write_down(what);
+    }
+    // A newer copy has taken over. If it doesn't last, for whatever reason, it gets another chance.
+    for (int i = 0; i < 240 && taken_over(false); i++) {
+        if (!running()) {
+            settled_in();
+            write_down("the newer copy was gone, starting it again");
+            again(L"--again");
+            return;
+        }
+        Sleep(250);
+    }
+    settled_in();
     // The next copy may be there already. It looks after the taskbar itself.
     if (!running()) restore();
     Sleep(2000);
     settle();
-    // Back after a crash, but not in circles, and not when somebody ended it on purpose.
-    if ((code == 0x65 || code >= 0xC0000000u) && GetTickCount64() - from > 60000 && !running()) { again(L""); return; }
+    // Back after a crash, also right after it has started, but not in circles, and not when somebody ended it on purpose.
+    if ((code == 0x65 || code >= 0xC0000000u) && !running()) {
+        bool lasted = GetTickCount64() - from > 60000;
+        if (lasted || !twice) { again(lasted ? L"" : L"--again"); return; }
+    }
     // Explorer may be down itself, or just starting.
     for (int i = 0; i < 600 && noted() >= 0 && !running(); i++) {
         Sleep(1000);
@@ -186,10 +243,11 @@ uint32_t bar_helper(void) {
     bar_update_line(line);
     // The guard is started by a copy that ends at once. So it belongs to nobody, and "End process tree" doesn't reach it.
     if ((a = wcsstr(line, L"--watch ")) != NULL) {
-        if (swprintf_s(next, 64, L"--guard %lu", wcstoul(a + 8, NULL, 10)) > 0) again(next);
+        if (swprintf_s(next, 64, L"--guard %lu%s", wcstoul(a + 8, NULL, 10), wcsstr(line, L"--again") ? L" --again" : L"") > 0) again(next);
         return 1;
     }
-    if ((a = wcsstr(line, L"--guard ")) != NULL) { guard(wcstoul(a + 8, NULL, 10)); return 1; }
+    if ((a = wcsstr(line, L"--guard ")) != NULL) { guard(wcstoul(a + 8, NULL, 10), wcsstr(line, L"--again") != NULL); return 1; }
+    (void)SetUnhandledExceptionFilter(crashed);
     // Windows starts us before Explorer is ready. With a taskbar of ours there first, Explorer would take us for the desktop
     // and stay away, so wait until it has its own.
     if (wcsstr(line, L"--logon")) {
@@ -410,7 +468,7 @@ void bar_leave(void) {
     DWORD_PTR r;
     if (bar_update_leaving()) (void)ShowWindow(bar_window(), SW_HIDE);
     if (g_edge) (void)SendMessageTimeoutW(g_edge, WM_LEAVE, 0, 0, SMTO_ABORTIFHUNG, 1500, &r);
-    if (bar_update_leaving()) bar_update_left();
+    if (bar_update_leaving()) { (void)taken_over(true); bar_update_left(); } else settled_in();
 }
 
 // ---- The settings. Blood reads and writes the file; this copy is for the threads here. ----
