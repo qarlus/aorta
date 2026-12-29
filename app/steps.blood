@@ -1,0 +1,109 @@
+/// The keyboard in the controls: arrows go from one thing to the next, Enter presses it.
+namespace aorta
+
+/// Something the arrows can stand on. `row`: those in one are beside each other. `key` is what it is drawn with.
+pub struct Stop { row: u64, key: u64, press: Msg }
+
+/// Keys of what isn't a row of a list.
+const K_WIFI: u64 = 1
+const K_BLUE: u64 = 2
+const K_TILE: u64 = 10
+const K_FOOT: u64 = 20
+/// The rows of lists have numbers of their own, from here on.
+const K_ROW: u64 = 4294967296
+/// Apps that play something are numbered apart from the devices they play on.
+const K_APP: u64 = 8589934592
+
+fn list_stop(mut out: Vec<Stop>, id: u32, press: Msg) { out.push(Stop { row: 100 + out.len(), key: K_ROW + id.to_u64(), press: press.clone() }) }
+
+/// What the arrows can reach in the panel that is open, from top to bottom.
+fn stops(s: State) -> Vec<Stop> {
+    let out: Vec<Stop> = []
+    if s.open != .Controls || s.ask != 0u32 { return out }
+    if s.sub == .All {
+        out.push(Stop { row: 0, key: K_WIFI, press: if s.net.wifi == 0u32 { .Act { what: 0u32 } } else { .Sub { to: .Wifi } } })
+        out.push(Stop { row: 0, key: K_BLUE, press: if s.net.blue == 0u32 { .Act { what: 2u32 } } else { .Sub { to: .Blue } } })
+        for i in 0..TILES.len() { out.push(Stop { row: 1 + i / 4, key: K_TILE + i, press: tile_press(i) }) }
+    } else if s.sub == .Wifi && s.net.wifi == 2u32 {
+        for n in s.nets {
+            let on = n.info.connected != 0u32
+            if n.info.state != 1u32 { list_stop(mut out, n.info.id, if on { .Leave } else { .Join { id: n.info.id } }) }
+        }
+    } else if s.sub == .Blue && s.net.blue == 2u32 {
+        for b in s.blues { if b.info.sound != 0u32 && b.info.state != 1u32 { list_stop(mut out, b.info.id, .Link { id: b.info.id, on: b.info.connected == 0u32 }) } }
+    } else if s.sub == .Sound {
+        list_stop(mut out, 0u32, .Mute)
+        for o in s.outs { list_stop(mut out, o.id, .PlayOn { id: o.id }) }
+        for p in s.players { out.push(Stop { row: 100 + out.len(), key: K_APP + p.id.to_u64(), press: .AppVolume { id: p.id, to: -1.0 } }) }
+    } else if s.sub == .Far {
+        if visited(s) is .Some(who) {
+            if who.1.info.online != 0u32 || who.0 { out.push(Stop { row: 0, key: K_FOOT, press: .Far { what: if !who.0 && vital_state(s) == V_LOCKED && who.1.info.ready != 0u32 { FAR_UNLOCK } else { FAR_GO }, id: who.1.info.id } }) }
+            return out
+        }
+        for a in s.servers { list_stop(mut out, a.info.id, .Visit { id: a.info.id }) }
+        for a in others(s) { list_stop(mut out, a.info.id, .Far { what: FAR_COPY, id: a.info.id }) }
+        for a in s.clouds { list_stop(mut out, a.info.id, .Visit { id: a.info.id }) }
+    }
+    out
+}
+
+/// Is this what the arrows stand on?
+fn stands(s: State, key: u64) -> bool { s.at_key == key && s.open == .Controls }
+/// Where that is among all of them, or their number.
+fn stand_in(all: Vec<Stop>, key: u64) -> u64 {
+    for i in 0..all.len() { if all[i].key == key { return i } }
+    all.len()
+}
+
+/// An arrow: 0 up, 1 down, 2 left, 3 right. Left and right change the volume where there is one, and left also goes back.
+fn step(mut s: State, way: u64) -> Msg {
+    let all = stops(s)
+    let at = stand_in(all, s.at_key)
+    if way >= 2 {
+        let to = if way == 3 { at + 1 } else if at > 0 { at - 1 } else { all.len() }
+        if at < all.len() && to < all.len() && all[to].row == all[at].row { s.at_key = all[to].key; return .None }
+        let by: f32 = if way == 3 { 0.05 } else { -0.05 }
+        if s.sub == .Sound {
+            for p in s.players { if s.at_key == K_APP + p.id.to_u64() { return .AppVolume { id: p.id, to: ui.clamp01(p.volume + by) } } }
+            if s.sys.fixed == 0u32 { return .Volume { to: ui.clamp01(s.sys.volume + by) } }
+            return .None
+        }
+        if way == 2 && s.sub == .Far && s.who != 0u32 { return .Visit { id: 0u32 } }
+        if way == 2 && s.sub != .All && !s.direct { return .Sub { to: .All } }
+        return .None
+    }
+    if all.len() == 0 { return .None }
+    if at == all.len() { s.at_key = all[if way == 1 { 0 } else { all.len() - 1 }].key; return .None }
+    // The row above or below, and there the one in the same place.
+    let across: u64 = 0
+    while at > across && all[at - across - 1].row == all[at].row { across += 1 }
+    let first = at - across
+    if way == 1 {
+        let to = at
+        while to < all.len() && all[to].row == all[at].row { to += 1 }
+        if to == all.len() { return .None }
+        first = to
+    } else {
+        if first == 0 { return .None }
+        first -= 1
+        while first > 0 && all[first - 1].row == all[first].row { first -= 1 }
+    }
+    let to = first
+    while to < first + across && to + 1 < all.len() && all[to + 1].row == all[first].row { to += 1 }
+    s.at_key = all[to].key
+    .None
+}
+fn press(s: State) -> Msg {
+    let all = stops(s)
+    let at = stand_in(all, s.at_key)
+    if at < all.len() { all[at].press.clone() } else { .None }
+}
+fn step_keys(mut v: ui.View<Msg>, s: State) {
+    if s.open != .Controls || s.ask != 0u32 { return }
+    v.key(.Up, ui.Mods {}, .Step { way: 0 })
+    v.key(.Down, ui.Mods {}, .Step { way: 1 })
+    v.key(.Left, ui.Mods {}, .Step { way: 2 })
+    v.key(.Right, ui.Mods {}, .Step { way: 3 })
+    // Otherwise it belongs to what Tab has reached.
+    if s.at_key != 0 { v.key(.Enter, ui.Mods {}, .Press) }
+}

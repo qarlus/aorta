@@ -26,7 +26,7 @@ pub extern service Net {
 }
 
 /// What the controls show: all of them, or one thing.
-@derive(Copy, Eq) pub enum Sub { All, Wifi, Blue, Sound, Tail, Far }
+@derive(Copy, Eq) pub enum Sub { All, Wifi, Blue, Sound, Far }
 
 const SUB_W: f32 = 332.0
 const NET_ROW: f32 = 46.0
@@ -69,7 +69,7 @@ fn drop_ask(mut s: State) {
 fn by_cable(s: State) -> bool { s.sys.wireless == 0u32 && s.network.len() > 0 }
 
 fn list_height(s: State) -> f32 {
-    if s.sub_is == .Tail || s.sub_is == .Far { return far_height(s) }
+    if s.sub_is == .Far { return far_height(s) }
     let near = if s.net.wifi == 2u32 { s.nets.len() } else { 0 }
     // The cable has a row of its own, above the networks or the reason why there are none.
     let rows = if s.sub_is == .Blue { if s.net.blue == 2u32 { s.blues.len() } else { 0 } } else if by_cable(s) { 1 + (if near == 0 { 3 } else { near }) } else { near }
@@ -93,8 +93,10 @@ fn waves(mut v: ui.View<Msg>, key: str, bars: u32, color: ui.Color) {
     }
 }
 
-fn words_button(mut v: ui.View<Msg>, key: str, text: str, lit: bool, move msg: Msg) {
-    let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(if lit { white(0.94) } else { grey(44u8) }), hover_bg: .Some(if lit { white(1.0) } else { grey(58u8) }), pressed_bg: .Some(if lit { white(0.8) } else { grey(70u8) }) })
+fn words_button(mut v: ui.View<Msg>, key: str, text: str, lit: bool, move msg: Msg) { ringed_button(mut v, key, text, lit, ui.Color.clear(), msg.clone()) }
+/// `ring`: its edge, for where the arrows stand.
+fn ringed_button(mut v: ui.View<Msg>, key: str, text: str, lit: bool, ring: ui.Color, move msg: Msg) {
+    let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, border_w: 2.0, border: .Some(ring), bg: .Some(if lit { white(0.94) } else { grey(44u8) }), hover_bg: .Some(if lit { white(1.0) } else { grey(58u8) }), pressed_bg: .Some(if lit { white(0.8) } else { grey(70u8) }) })
     v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(11.0, 0.0), style: look }) { mut v =>
         v.on_click(msg.clone())
         v.describe_click_label(text)
@@ -102,9 +104,13 @@ fn words_button(mut v: ui.View<Msg>, key: str, text: str, lit: bool, move msg: M
     }
 }
 
+/// What the arrows stand on.
+fn at_look(mut v: ui.View<Msg>, s: State, radius: f32) -> ui.StyleId { v.style(ui.Style { radius, corners: .Squircle, bg: .Some(lifted()), border_w: 1.5, border: .Some(accent(s)) }) }
+
 /// A row of either list: a sign, a name, a line below it, and room for a button.
 fn net_row(mut v: ui.View<Msg>, s: State, id: u32, lit: bool, name: str, under: str, w: f32, bad: bool, icon: |mut ui.View<Msg>, ui.Color| -> (), end: |mut ui.View<Msg>| -> (), click: Option<Msg>) {
-    let look = if click.is_some() { v.style(ui.Style { radius: 12.0, corners: .Squircle, hover_bg: .Some(white(0.07)), pressed_bg: .Some(white(0.12)) }) } else { v.style(ui.Style { radius: 12.0 }) }
+    let at = stands(s, K_ROW + id.to_u64()) && !(s.sub == .Sound && id == 0u32)
+    let look = if at { at_look(mut v, s, 12.0) } else if click.is_some() { v.style(ui.Style { radius: 12.0, corners: .Squircle, hover_bg: .Some(white(0.07)), pressed_bg: .Some(white(0.12)) }) } else { v.style(ui.Style { radius: 12.0 }) }
     v.row_at("row", id.to_u64(), ui.Box { w: .Fixed(SUB_W - 16.0), h: .Fixed(NET_ROW), gap: 10.0, align: .Center, pad: ui.Insets { left: 7.0, right: 8.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
         if click is .Some(m) {
             v.on_click(m.clone())
@@ -183,7 +189,7 @@ fn sub_head(mut v: ui.View<Msg>, s: State, name: str, end: |mut ui.View<Msg>| ->
     }
 }
 fn sub_panel(mut v: ui.View<Msg>, s: State, a: f32) {
-    if s.sub_is == .Sound { sound_panel(mut v, s, a) } else if s.sub_is == .Tail || s.sub_is == .Far { far_panel(mut v, s, a) } else { net_panel(mut v, s, a) }
+    if s.sub_is == .Sound { sound_panel(mut v, s, a) } else if s.sub_is == .Far { far_panel(mut v, s, a) } else { net_panel(mut v, s, a) }
 }
 fn sub_box(mut v: ui.View<Msg>, key: str, a: f32, body: |mut ui.View<Msg>| -> ()) {
     v.col(key, ui.Box { w: .Fixed(SUB_W + 28.0), gap: 8.0, pad: ui.Insets { left: 14.0, right: 14.0, top: 12.0, bottom: 12.0 }, style: v.style(ui.Style { opacity: std.num.max<f32>(a, 0.02) }) }) { mut v => body(mut v) }
@@ -249,7 +255,7 @@ fn net_panel(mut v: ui.View<Msg>, s: State, a: f32) {
 
 /// A card of the controls for a radio: the round sign switches it, the rest opens the list.
 fn radio_card(mut v: ui.View<Msg>, s: State, key: str, a: f32, icon: str, title: str, under: str, lit: bool, flip: Option<Msg>, move open: Msg) {
-    card(mut v, key, a, .Fixed(162.0), 62.0, 11.0, card_color()) { mut v =>
+    card_at(mut v, s, key, a, .Fixed(162.0), 62.0, 11.0, stands(s, if key == "blue" { K_BLUE } else { K_WIFI })) { mut v =>
         v.on_click(open.clone())
         v.describe_click_label("${title}, ${under}")
         v.row("in", ui.Box { h: .Fill, gap: 10.0, align: .Center }) { mut v =>

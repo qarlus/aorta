@@ -113,6 +113,25 @@ fn up_for(secs: u64) -> str {
     let (d, h, m) = (secs / 86400, secs / 3600 % 24, secs / 60 % 60)
     if d > 0 { if h > 0 && d < 100 { "${some(d, "day")}, ${some(h, "hour")}" } else { some(d, "day") } } else if h > 0 { if m > 0 { "${some(h, "hour")}, ${some(m, "minute")}" } else { some(h, "hour") } } else { some(m, "minute") }
 }
+/// What somebody should know about this server without opening its page, or nothing.
+fn trouble(v: Vitals) -> str {
+    if v.state == V_LIVE {
+        let mem = filled(v.mem, v.mem_all) >= 0.9
+        let disk = filled(v.disk, v.disk_all) >= 0.9
+        return if mem && disk { "Memory and disk almost full" } else if mem { "Memory almost full" } else if disk { "Disk almost full" } else { "" }
+    }
+    if v.state == V_LOCKED { "Your key is locked" } else if v.state == V_REFUSED { "Didn't let you in" } else if v.state == V_CHANGED { "Its identity has changed" } else if v.state == V_SILENT { "Didn't answer" } else { "" }
+}
+test "what is wrong with a server" {
+    let v = Vitals { state: V_LIVE, mem: 50, mem_all: 100, disk: 89, disk_all: 100 }
+    assert trouble(v) == ""
+    v.disk = 90
+    assert trouble(v) == "Disk almost full"
+    v.mem = 95
+    assert trouble(v) == "Memory and disk almost full"
+    v.state = V_REFUSED
+    assert trouble(v) == "Didn't let you in" && trouble(Vitals {}) == "" && trouble(Vitals { state: V_LIVE }) == ""
+}
 /// Without what a terminal would obey.
 fn clean(s: str) -> str {
     let out = std.bytes.Bytes.with_capacity(64)

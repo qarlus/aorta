@@ -27,12 +27,18 @@ const P_CENTER: u32 = 21
 const P_FAR: u32 = 22
 const P_HOME: u32 = 23
 const P_SIZE: u32 = 24
-const PREFS: u64 = 25
+/// New notifications show up in the pill of Home.
+const P_NEWS: u32 = 25
+/// Start finds files on every drive.
+const P_DRIVES: u32 = 26
+/// Looks for a newer Aorta once a day.
+const P_UPDATES: u32 = 27
+const PREFS: u64 = 28
 
 /// A setting: its name in the file, what it is at first, and the most it can be.
 struct Pref { name: str, first: u32, most: u32 }
 /// In the order of the constants above.
-const PREF: [Pref; 25] = [
+const PREF: [Pref; 28] = [
     Pref { name: "bar_at_bottom", first: 0u32, most: 1u32 },
     Pref { name: "hide_windows_taskbar", first: 1u32, most: 1u32 },
     Pref { name: "keep_windows_clear", first: 1u32, most: 1u32 },
@@ -58,11 +64,14 @@ const PREF: [Pref; 25] = [
     Pref { name: "show_servers", first: 1u32, most: 1u32 },
     Pref { name: "show_home", first: 1u32, most: 1u32 },
     Pref { name: "bar_size", first: 1u32, most: 2u32 },
+    Pref { name: "show_new_notifications", first: 1u32, most: 1u32 },
+    Pref { name: "search_all_drives", first: 1u32, most: 1u32 },
+    Pref { name: "look_for_updates", first: 1u32, most: 1u32 },
 ]
 
 /// The settings in `text`: a line each, `name = number`. What isn't there, or makes no sense, is as it was at first.
-fn prefs_in(text: str) -> [u32; 25] {
-    let out: [u32; 25] = [0u32; 25]
+fn prefs_in(text: str) -> [u32; 28] {
+    let out: [u32; 28] = [0u32; 28]
     for i in 0..PREFS { out[i] = PREF[i].first }
     for l in text.lines() {
         let at = l.find("=") catch { _ => continue }

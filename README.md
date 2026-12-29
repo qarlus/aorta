@@ -6,25 +6,30 @@ A bar for the top or bottom of your Windows 11 screen, written in [Blood](https:
 
 Each pill grows into a panel when you click it:
 
-- **Start:** your apps, and a search that finds them, your files, the pages of Windows' settings, and the answer to a sum. Files come from Windows' own search index, so only from the folders it covers; the small folder beside one shows it where it is.
+- **Start:** your apps, and a search that finds them, your files, the pages of Windows' settings, and the answer to a sum. Files come from Windows' own search index and, for what that leaves out, from a list of names Aorta makes of every drive. The small folder beside a file shows it where it is.
 - **Apps:** what is pinned and what is open. Point at one to see its windows, click it to bring it to the front or, if it is there, to put it away, right-click it for its menu.
 - **Music:** what is playing, with its cover, a seek bar and the buttons.
 - **Tray:** the icons of programs that run in the background. Clicks go on to the program.
 - **Clock:** the calendar with your plans (`lunch 13:00`, `gym tomorrow 7am`). For a moment after you turn the volume it shows how loud it is. Beside it are small signs; each opens a panel of its own, the arrow opens all controls.
-  - *Tailscale:* switch it on and off, see who is online, copy an address.
-  - *Servers:* those of your Tailscale network and `.ssh/config`, and your [boxd](https://boxd.sh) machines. Click one to see its CPU, memory, disk and network live, or the button beside it for a terminal.
+  - *Servers:* those of your Tailscale network and `.ssh/config`, and your [boxd](https://boxd.sh) machines, with the switch of Tailscale and your other devices. Click one to see its CPU, memory, disk and network live, or the button beside it for a terminal. The list says so if the last look found it nearly full, or it didn't let you in.
   - *Network:* the cable, and Wi-Fi networks to join. With location switched off, Windows only tells of the saved ones; "All networks" opens its own list.
   - *Sound:* where it plays, with the other devices a click away, and how loud, also of each app. A click on an app's icon mutes it. An Arctis Nova Pro Wireless, whose volume Windows can't change, is turned at its base station over USB, by the slider and by the volume keys; it needs no SteelSeries program.
   - Bluetooth devices with their battery are behind the arrow; headphones and speakers connect from there.
-- **Home:** behind the greeting: what you copied, a to-do list, a focus timer, memory and free space. The notifications Windows keeps are its second tab; a bell in the pill counts them and opens it. The cog beside the tabs leads to the bar's settings.
+- **Home:** behind the greeting: what you copied, a to-do list, a focus timer, memory and free space. The notifications Windows keeps are its second tab; a bell in the pill counts them and opens it, and a new one stands in the pill for a few seconds: click it to open what sent it. That needs notifications to be on in Windows, and keeps quiet while "do not disturb" is on. The cog beside the tabs leads to the bar's settings.
 
 While it runs, the Windows taskbar is out of the way. It comes back as soon as the bar ends, also after a crash: a second, tiny process sees to that.
 
-It is small and quick: a program of 1.9 MB that uses about 11 MB of memory of its own at rest, and draws on the processor instead of the graphics card.
+It is small and quick: a program of 2.4 MB that uses about 11 MB of memory of its own at rest, and draws on the processor instead of the graphics card.
 
 ## State
 
-Early. So far it has only run on one PC, with one screen. There is no download yet, so you build it yourself.
+Early. So far it has only run on one PC, with one screen.
+
+## Get it
+
+Download `Aorta.exe` from the [latest release](https://github.com/qarlus/aorta/releases/latest), put it in a folder you can write to, and start it. There is nothing to install. It isn't signed, so Windows may warn the first time. It needs Windows 11 (x64).
+
+A newer version shows as an orange cog in Home. *Update*, under *About*, fetches it, checks it against the checksum of the release, and swaps it in while the bar stays on screen. If the new one doesn't start, the old one stays. What you copied and didn't pin is forgotten.
 
 ## Build
 
@@ -51,6 +56,7 @@ Its **settings** are behind the cog in Home, or a right-click on the bar: top or
 | <kbd>Win</kbd>+<kbd>1</kbd> to <kbd>9</kbd> | that app in the bar; with <kbd>Shift</kbd> a new window |
 | <kbd>Win</kbd>+<kbd>A</kbd>, <kbd>N</kbd>, <kbd>B</kbd> | controls, notifications, icons of background programs |
 | <kbd>Win</kbd>+<kbd>V</kbd> | what you copied; <kbd>Enter</kbd> pastes it |
+| arrows, <kbd>Enter</kbd> | move through the panels for servers, network, sound and all controls, and choose |
 | drag an app | moves it along the row |
 | drag a pill | moves it along the bar; Home keeps the middle of the screen, unless you put it at an end. The tray moves by its arrow, the row of apps in the settings |
 | right-click an app | its windows, pin, close |
@@ -63,16 +69,17 @@ The page of a server signs in with `ssh` and your key, runs a few commands that 
 
 *Start with Windows*, under *About*, makes a task in the Windows Task Scheduler that runs when you sign in. Programs that start the usual way wait for each other, and a bar can't be the last of twenty.
 
-Aorta itself sends nothing anywhere. Tailscale is asked on this PC; the list of boxd machines comes from the `boxd` program, which asks its service, and only while the servers are on screen. A Wi-Fi password goes to Windows, which keeps it; Aorta forgets it at once. Notifications are read from Windows to show them, and never stored. What you copy is kept in memory until Aorta ends, 60 things at most; only what you pin is saved, encrypted for your Windows account. What a password manager marks as secret is left out, and a switch under *Keys and mouse* turns the history off. To answer the Windows key it sees which keys are pressed; it keeps none of them, and the two keyboard switches on the same page turn that off.
+Once a day Aorta asks GitHub for the version of the latest release, and tells it nothing but that; a switch under *About* turns it off. Otherwise it sends nothing anywhere. The list of file names is `files.idx` in the folder above, made again when you open Start and it is over ten minutes old; it leaves out hidden folders and those of Windows and programs, and a switch under *Keys and mouse* deletes it. Tailscale is asked on this PC; the list of boxd machines comes from the `boxd` program, which asks its service, and only while the servers are on screen. A Wi-Fi password goes to Windows, which keeps it; Aorta forgets it at once. Notifications are read from Windows to show them, and never stored. What you copy is kept in memory until Aorta ends, 60 things at most; only what you pin is saved, encrypted for your Windows account. What a password manager marks as secret is left out, and a switch under *Keys and mouse* turns the history off. To answer the Windows key it sees which keys are pressed; it keeps none of them, and the two keyboard switches on the same page turn that off.
 
 ## How it is made
 
 | Folder | What is in it |
 |---|---|
 | `app/*.blood` | what you see, and what it does |
-| `app/servers.blood`, `vitals.blood`, `find.blood`, `prefs.blood`, `sums.blood`, `dial.blood` | what the bar works out by itself; `tools\test.ps1` tests these in seconds |
+| `app/servers.blood`, `vitals.blood`, `find.blood`, `prefs.blood`, `sums.blood`, `dial.blood`, `drives.blood`, `update.blood` | what the bar works out by itself; `tools\test.ps1` tests these in seconds |
 | `app/win/*.c` | the parts that talk to Windows: one thread each, asleep until Windows reports something. They fetch, Blood decides what it means |
 | `patches` | our changes to Blood 0.0.25 |
+| `tools` | building, testing, and `release.ps1`, which publishes a version |
 
 ## Licence
 

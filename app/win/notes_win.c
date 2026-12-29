@@ -9,7 +9,7 @@
 #include <ctype.h>
 #include <stdio.h>
 
-enum { MAX_NOTES = 40, MAX_GONE = 256, LOOK_MS = 2000, WM_REMOVE = WM_APP + 1, WM_REMOVE_ALL };
+enum { MAX_NOTES = 40, MAX_GONE = 256, LOOK_MS = 1000, WM_REMOVE = WM_APP + 1, WM_REMOVE_ALL };
 
 // ---- The listener, as far as it is needed ----
 
@@ -204,7 +204,7 @@ static uint64_t stamp(void) {
     static HANDLE file[2];
     static uint32_t turn;
     uint64_t x = 1;
-    bool fresh = turn++ % 30 == 0;
+    bool fresh = turn++ % 60 == 0;
     for (int i = 0; i < 2; i++) {
         wchar_t path[MAX_PATH];
         FILETIME t = { 0 };
@@ -443,4 +443,18 @@ void bar_note_do(uint32_t id, uint32_t what) {
         if (to[0]) bar_open(to, wcschr(to, L':') != NULL);
     }
     (void)PostThreadMessageW(g_thread, what == 2 ? WM_REMOVE_ALL : WM_REMOVE, id, 0);
+}
+
+// 0: a new one may be shown. 1: do not disturb is on. 2: Windows' notifications are switched off, so there never is one.
+// Windows has no official way to ask; this is the note its own parts leave for each other.
+uint32_t bar_quiet(void) {
+    typedef LONG (NTAPI *Query)(const uint64_t *, const void *, const void *, ULONG *, void *, ULONG *);
+    static const uint64_t k_profile = 0x0D83063EA3BF1C75uLL;
+    HMODULE m = GetModuleHandleW(L"ntdll.dll");
+    Query q_state = m ? (Query)(void *)GetProcAddress(m, "NtQueryWnfStateData") : NULL;
+    ULONG turn = 0, n = sizeof(uint32_t);
+    uint32_t v = 0;
+    DWORD on = 1, len = sizeof on;
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications", L"ToastEnabled", RRF_RT_REG_DWORD, NULL, &on, &len) == ERROR_SUCCESS && on == 0) return 2;
+    return q_state && q_state(&k_profile, NULL, NULL, &turn, &v, &n) >= 0 && n == sizeof v && v != 0;
 }

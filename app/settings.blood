@@ -164,11 +164,12 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
         flip(mut v, s, "center", "Home in the middle of the screen", if home_at_end(s) { "While it has pills on both sides" } else { "Drag a pill in the bar to move it, or use the arrows" }, P_CENTER)
         for i in 0..s.order.len() { pill_row(mut v, s, i) }
         flip(mut v, s, "bell", "Notifications in Home", "A tab of its own, and a bell in the pill while some wait", P_BELL)
+        if has(s, P_BELL) { flip(mut v, s, "news", "Show new ones in the bar", "For a moment. Not while Windows' do not disturb is on", P_NEWS) }
     } else if s.page == 2 {
         colours(mut v, s, "shade", "Background", "Charcoal, black, midnight or see-through", P_SHADE, 4)
         colours(mut v, s, "accent", "Colour", "For switches and what is on", P_ACCENT, 6)
         flip(mut v, s, "signs", "Sound and network", "Small signs beside the clock", P_CONTROLS)
-        flip(mut v, s, "far", "Tailscale and servers", "Two more signs there", P_FAR)
+        flip(mut v, s, "far", "Tailscale and servers", "One more sign there", P_FAR)
         if has(s, P_TRAY) { count(mut v, s, "icons", "Icons in the bar", "Of background programs. The rest are behind the arrow", P_ICONS, 0u32, 8u32, 1u32, "") }
     } else if s.page == 3 {
         choice(mut v, s, "h12", "Clock", "", P_H12, ["24 hours", "12 hours"], 84.0)
@@ -180,19 +181,64 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
         flip(mut v, s, "win", "The Windows key opens Start here", "Ctrl+Esc too", P_WIN)
         flip(mut v, s, "keys", "Shortcuts", "Win+1 to 9: apps. Win+A, N, B, S: sound, notifications, icons, search", P_KEYS)
         flip(mut v, s, "clips", "Clipboard history", "Win+V. Forgotten when Aorta ends, except what you pin", P_CLIPS)
+        flip(mut v, s, "drives", "Find files on every drive", "Aorta keeps a list of their names on this PC", P_DRIVES)
         flip(mut v, s, "peek", "Window previews", "While the pointer rests on an app", P_PEEK)
         choice(mut v, s, "middle", "Middle click on an app", "", P_MIDDLE, ["New window", "Close it"], 92.0)
     } else {
         v.row("name", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), gap: 4.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-            about(mut v, "Aorta ${VERSION}", "A bar for Windows 11, written in Blood.", 340.0)
+            about(mut v, "Aorta ${VERSION}", update_words(s), 270.0)
             v.space()
+            update_button(mut v, s)
             button(mut v, "code", "The code on GitHub", { mut v => if !s.mark.is_none() { v.image("i", ui.Size { w: 16.0, h: 16.0 }, s.mark) } }, .Act { what: 10u32 })
             button(mut v, "files", "The folder with the settings", { mut v => sign(mut v, "i", "folder", 15.0, white(1.0)) }, .Act { what: 105u32 })
             button(mut v, "win", "The settings of Windows", { mut v => squares(mut v, 7.0) }, .Act { what: 6u32 })
             button(mut v, "quit", "Quit Aorta", { mut v => sign(mut v, "i", "xmark", 13.0, white(1.0)) }, .Quit)
         }
         toggle(mut v, s, "starts", "Start with Windows", "From where the program is now", s.starts, .Starts)
+        flip(mut v, s, "updates", "Look for updates", "Once a day, on GitHub. Nothing is installed until you say so", P_UPDATES)
     }
+}
+
+/// Same layout as `BarUpdate` in `win/bar_win.h`.
+@repr(C) @derive(Copy)
+pub struct UpdateInfo { state: u32 = 0, done: u32 = 0, rev: u32 = 0, version: [u8; 20] = [0u8; 20] }
+/// `UpdateInfo.state`. Same numbers as in `win/update_win.c`.
+const U_LOOKING: u32 = 1
+const U_NEWEST: u32 = 2
+const U_THERE: u32 = 3
+const U_FETCHING: u32 = 4
+const U_STARTING: u32 = 5
+const U_NO_ANSWER: u32 = 6
+const U_BROKEN: u32 = 7
+const U_NO_ROOM: u32 = 8
+const U_FAILED: u32 = 9
+pub extern service Update {
+    /// Asks what the newest one is: `now`, or if it has been a day.
+    fn look(mine: [u8], now: u32) = "bar_update_look"
+    fn rev() -> u32 = "bar_update_rev"
+    fn read(mut out: UpdateInfo) = "bar_update_read"
+    /// Fetches it, and lets it take over.
+    fn go() = "bar_update_go"
+    /// 1: a newer copy of this program is ready, and this one should go.
+    fn gone() -> u32 = "bar_update_gone"
+    /// 1: this is the newer copy, and still out of sight.
+    fn waiting() -> u32 = "bar_update_waiting"
+    /// It has everything it shows.
+    fn ready(host: u64) = "bar_update_ready"
+    /// The focus timer goes along: when it ends, what is left and the whole of it.
+    fn keep(ends: u64, left: u64, whole: u64) = "bar_update_keep"
+    fn kept(which: u32) -> u64 = "bar_update_kept"
+}
+fn has_update(s: State) -> bool { s.update.state >= U_THERE && s.update.state != U_NO_ANSWER }
+fn update_words(s: State) -> str {
+    let u = s.update.state
+    let v = name_of(s.update.version)
+    if u == U_LOOKING { "Looking for a newer one…" } else if u == U_NEWEST { "This is the newest" } else if u == U_THERE { "${v} is there" } else if u == U_FETCHING { "Fetching ${v}, ${s.update.done}%" } else if u == U_STARTING { "Starting ${v}…" } else if u == U_NO_ANSWER { "GitHub doesn't answer" } else if u == U_BROKEN { "What came wasn't ${v}. Nothing has changed" } else if u == U_NO_ROOM { "Can't write to the folder Aorta is in" } else if u == U_FAILED { "${v} didn't start. Nothing has changed" } else { "A bar for Windows 11, written in Blood" }
+}
+fn update_button(mut v: ui.View<Msg>, s: State) {
+    let u = s.update.state
+    if u == U_LOOKING || u == U_FETCHING || u == U_STARTING { return }
+    if has_update(s) { words_button(mut v, "update", if u == U_THERE { "Update" } else { "Try again" }, true, .Update { go: true }) } else { words_button(mut v, "update", "Check now", false, .Update { go: false }) }
 }
 
 fn settings_body(mut v: ui.View<Msg>, s: State, w: f32, h: f32, a: f32) {

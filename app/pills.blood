@@ -21,7 +21,7 @@ fn panel_of(s: State, k: u64) -> Panel {
 }
 
 fn shown(s: State, k: u64) -> bool {
-    if k == B_START { s.rev > 0u32 } else if k == B_APPS { s.tasks.len() > 0 } else if k == B_MUSIC { s.sys.has_media != 0u32 && has(s, P_MUSIC) } else if k == B_TRAY { s.tray.len() > 0 && has(s, P_TRAY) } else if k == B_HOME { has(s, P_HOME) || s.open == .Home } else { true }
+    if k == B_START { s.rev > 0u32 } else if k == B_APPS { s.tasks.len() > 0 } else if k == B_MUSIC { s.sys.has_media != 0u32 && has(s, P_MUSIC) } else if k == B_TRAY { s.tray.len() > 0 && has(s, P_TRAY) } else if k == B_HOME { has(s, P_HOME) || s.open == .Home || s.news != 0u32 } else { true }
 }
 
 /// How wide a pill wants to be, closed.
@@ -32,6 +32,10 @@ fn rest_of(mut v: ui.View<Msg>, s: State, k: u64) -> f32 {
         let n = signs(s)
         let words = clock + date + z(s, 8.0)
         return if n > 0 { n.to_f32() * (even(s, 26.0) + 1.0) - 1.0 + z(s, 8.0) + words + z(s, 5.0) + 2.0 * z(s, 9.0) } else { words + 2.0 * z(s, 15.0) }
+    }
+    if k == B_HOME && s.news != 0u32 {
+        let (title, body) = news_widths(mut v, s)
+        return even(s, 18.0) + z(s, 8.0) + title + body + 2.0 * z(s, 14.0)
     }
     if k == B_HOME {
         let (left, words) = home_widths(mut v, s)
@@ -173,8 +177,7 @@ fn pill(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape) {
         island(mut v, s, p, sh, base(s), { mut v =>
             if signs(s) > 0 {
                 v.row("signs", ui.Box { w: .Hug, h: .Fixed(pill_high(s)), gap: 1.0, align: .Center }) { mut v =>
-                    if tail_sign(s) { door(mut v, s, p, "tail", "Tailscale", .Open { to: .Tail }) { mut v => dots(mut v, s) } }
-                    if far_sign(s) { door(mut v, s, p, "far", "Servers", .Open { to: .Far }) { mut v => rack(mut v, even(s, 16.0), white(if s.info.there > 0u32 { 0.95 } else { 0.5 })) } }
+                    if far_sign(s) { door(mut v, s, p, "far", "Servers", .Open { to: .Far }) { mut v => rack(mut v, even(s, 16.0), far_color(s)) } }
                     door(mut v, s, p, "net", "Network", .Open { to: .Wifi }) { mut v => sign(mut v, "i", net_icon(s), even(s, 16.0), white(0.95)) }
                     if s.sys.has_sound != 0u32 { door(mut v, s, p, "vol", "Sound", .Open { to: .Sound }) { mut v => sign(mut v, "i", speaker(s.sys), even(s, 16.0), white(0.95)) } }
                     door(mut v, s, p, "more", "All controls", .Show { panel: .Controls }) { mut v => sign(mut v, "i", if s.bottom { "chevron.up" } else { "chevron.down" }, even(s, 10.0), white(0.8)) }
@@ -185,6 +188,7 @@ fn pill(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape) {
     } else {
         let (left, words) = home_widths(mut v, s)
         island(mut v, s, p, sh, base(s), { mut v =>
+            if s.news != 0u32 { news(mut v, s, p); return }
             // The bell has room of its own around it; this is as much on the other side.
             let lead = ui.Insets { left: if has_bell(s) { z(s, 4.0) } else { 0.0 }, right: 0.0, top: 0.0, bottom: 0.0 }
             v.row("first", ui.Box { w: .Hug, gap: z(s, 8.0), align: .Center, pad: lead }) { mut v =>
@@ -232,7 +236,7 @@ fn home_widths(mut v: ui.View<Msg>, s: State) -> (f32, f32) {
 /// How many signs the controls have in the bar, the arrow to all of them included.
 fn signs(s: State) -> u64 {
     if s.rev == 0u32 || !has(s, P_CONTROLS) { return 0 }
-    2 + (if s.sys.has_sound != 0u32 { 1 } else { 0 }) + (if tail_sign(s) { 1 } else { 0 }) + (if far_sign(s) { 1 } else { 0 })
+    2 + (if s.sys.has_sound != 0u32 { 1 } else { 0 }) + (if far_sign(s) { 1 } else { 0 })
 }
 /// A sign in the bar that opens a panel of its own.
 fn door(mut v: ui.View<Msg>, s: State, p: Place, key: str, label: str, move msg: Msg, body: |mut ui.View<Msg>| -> ()) {

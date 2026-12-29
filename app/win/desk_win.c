@@ -183,6 +183,7 @@ static void guard(DWORD pid) {
 uint32_t bar_helper(void) {
     const wchar_t *line = GetCommandLineW(), *a;
     wchar_t next[64], name[64];
+    bar_update_line(line);
     // The guard is started by a copy that ends at once. So it belongs to nobody, and "End process tree" doesn't reach it.
     if ((a = wcsstr(line, L"--watch ")) != NULL) {
         if (swprintf_s(next, 64, L"--guard %lu", wcstoul(a + 8, NULL, 10)) > 0) again(next);
@@ -197,7 +198,8 @@ uint32_t bar_helper(void) {
     }
     if (!only_name(name)) return 0;
     g_only = CreateMutexW(NULL, FALSE, name);
-    return g_only && GetLastError() == ERROR_ALREADY_EXISTS;
+    // A newer copy that takes over is there beside the older one for a moment.
+    return g_only && GetLastError() == ERROR_ALREADY_EXISTS && !bar_update_after();
 }
 
 // ---- The room at the edge ----
@@ -352,7 +354,8 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return DefWindowProcW(h, m, w, l);
     }
     if (m == WM_PREFS) { follow(); return 0; }
-    if (m == WM_LEAVE) { bar_keys(false); if (g_on) replace(false); take_room(false); return 0; }
+    // A newer copy goes on from here: then the taskbar stays as it is.
+    if (m == WM_LEAVE) { bar_keys(false); if (g_on && !bar_update_leaving()) replace(false); take_room(false); return 0; }
     if (m == WM_COME) { slide(false); return 0; }
     if (m == WM_TIMER && w == T_LOOK) { look(); return 0; }
     if (m == WM_EDGE && w == ABN_POSCHANGED) { set_room(); return 0; }
@@ -390,6 +393,9 @@ static DWORD WINAPI run(void *arg) {
 }
 void bar_desk_start(void) {
     bar_starts_look();
+    if (!bar_update_after()) bar_desk_begin();
+}
+void bar_desk_begin(void) {
     HANDLE t = CreateThread(NULL, 256 * 1024, run, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
     if (t) (void)CloseHandle(t);
 }
@@ -402,7 +408,9 @@ void bar_desk_prefs(void) { if (g_edge) (void)PostMessageW(g_edge, WM_PREFS, 0, 
 // The bar is about to end. Gives everything back, but doesn't wait long for it: the guard does the rest.
 void bar_leave(void) {
     DWORD_PTR r;
+    if (bar_update_leaving()) (void)ShowWindow(bar_window(), SW_HIDE);
     if (g_edge) (void)SendMessageTimeoutW(g_edge, WM_LEAVE, 0, 0, SMTO_ABORTIFHUNG, 1500, &r);
+    if (bar_update_leaving()) bar_update_left();
 }
 
 // ---- The settings. Blood reads and writes the file; this copy is for the threads here. ----

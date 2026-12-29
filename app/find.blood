@@ -168,13 +168,16 @@ fn file_question(query: str) -> str {
     if letters < 2 { return "" }
     "SELECT TOP 200 System.ItemPathDisplay, System.ItemType FROM SystemIndex WHERE SCOPE='file:' AND CONTAINS(System.FileName, '${all}') ORDER BY System.DateModified DESC"
 }
-/// Most files that are shown for one search.
+/// Most files that are shown for one search, of Windows' index and of the other drives each.
 const FILES: u64 = 24
-/// The files in Windows' answer, one per line: the path, and its kind after a tab. Leaves out what programs keep for themselves.
+/// The files in an answer, one per line: the path, and its kind after a tab. Leaves out what programs keep for themselves.
+/// Those of other drives come after a line with only a 1 byte.
 fn files_in(text: str) -> Vec<Entry> {
     let out: Vec<Entry> = []
+    let most = FILES
     for l in text.split("\n") {
-        if out.len() == FILES { break }
+        if l == "\u{1}" { most = out.len() + FILES }
+        if out.len() == most { continue }
         let f: Vec<str> = l.split("\t")
         if f.len() != 2 { continue }
         let parts: Vec<str> = f[0].split("\\")
@@ -182,7 +185,8 @@ fn files_in(text: str) -> Vec<Entry> {
         if n < 2 || parts[n - 1].len() == 0 || f[1] == ".lnk" || f[1] == ".tmp" { continue }
         let own = false
         for p in parts { if p.starts_with(".") || p == "node_modules" || p == "AppData" || p == "__pycache__" || p == "site-packages" || p.contains("@v") { own = true } }
-        if own { continue }
+        // Windows' index may cover another drive too.
+        if own || out.any({ e => e.id == f[0] }) { continue }
         out.push(Entry { id: f[0].clone(), name: parts[n - 1].clone(), low: std.text.lower(parts[n - 1]), page: false, place: parts[n - 2].clone() })
     }
     out
@@ -278,6 +282,12 @@ test "files" {
     assert matches(all, "ax").len() == 0
     all.push(Entry { id: "x", name: "Syntax", low: "syntax", page: false })
     assert matches(all, "tax") == [2, 0, 1]
+}
+test "files of two answers" {
+    let many = ""
+    for i in 0..40u64 { many.push("C:\\d\\tax ${i}.txt\t.txt\n") }
+    let all = files_in("${many}\u{1}\nC:\\d\\tax 3.txt\t.txt\nF:\\e\\tax.txt\t.txt\n")
+    assert all.len() == FILES + 1 && all[FILES].id == "F:\\e\\tax.txt"
 }
 test "web addresses" { assert web_address("a b&c\"ü") == "https://www.google.com/search?q=a%20b%26c%22%C3%BC" }
 test "pins of Smooth" {

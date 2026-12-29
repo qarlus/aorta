@@ -55,7 +55,7 @@ fn percent(value: f32) -> str { "${std.f32.round(value * 100.0).to_u32()}%" }
 fn output(mut v: ui.View<Msg>, s: State) {
     let muted = s.sys.muted != 0u32
     let fixed = s.sys.fixed != 0u32
-    card(mut v, "device", 1.0, .Fixed(SUB_W), if fixed { 62.0 } else { 104.0 }, 12.0, card_color()) { mut v =>
+    card_at(mut v, s, "device", 1.0, .Fixed(SUB_W), if fixed { 62.0 } else { 104.0 }, 12.0, stands(s, K_ROW)) { mut v =>
         v.row("top", ui.Box { w: .Fixed(SUB_W - 24.0), h: .Fixed(38.0), gap: 11.0, align: .Center }) { mut v =>
             let dot = v.style(ui.Style { corners: .Circle, bg: .Some(if muted { white(0.14) } else { accent(s) }), hover_opacity: .Some(0.8), pressed_opacity: .Some(0.65) })
             v.row("mute", ui.Box { w: .Fixed(38.0), h: .Fixed(38.0), align: .Center, justify: .Center, style: dot }) { mut v =>
@@ -83,7 +83,7 @@ fn app_row(mut v: ui.View<Msg>, s: State, i: u64) {
     let w = SUB_W - 24.0
     let quiet = p.muted || !p.active
     v.row_at("app", id.to_u64(), ui.Box { w: .Fixed(w), h: .Fixed(APP_ROW), gap: 11.0, align: .Center }) { mut v =>
-        let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(if p.muted { white(0.14) } else { ui.Color.clear() }), hover_bg: .Some(white(0.12)), pressed_bg: .Some(white(0.2)) })
+        let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(if p.muted { white(0.14) } else { ui.Color.clear() }), border_w: if stands(s, K_APP + id.to_u64()) { 1.5 } else { 0.0 }, border: .Some(accent(s)), hover_bg: .Some(white(0.12)), pressed_bg: .Some(white(0.2)) })
         v.row("face", ui.Box { w: .Fixed(38.0), h: .Fixed(38.0), align: .Center, justify: .Center, style: look }) { mut v =>
             v.on_click(.AppVolume { id, to: -1.0 })
             v.describe_click_label("${p.name}: ${if p.muted { "muted" } else { "on" }}")

@@ -30,7 +30,12 @@ fn note_row(mut v: ui.View<Msg>, n: Note, w: f32) {
 
 fn notes_list(mut v: ui.View<Msg>, s: State, w: f32, h: f32, a: f32) {
     v.col("notes", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { opacity: a }) }) { mut v =>
-        if s.notes.len() == 0 { nothing(mut v, "bell", "Nothing new", "What your programs tell you waits here", w, h) } else {
+        if s.notes.len() == 0 && s.quiet == 2u32 {
+            v.col("off", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 14.0, align: .Center, justify: .Center }) { mut v =>
+                nothing(mut v, "bell", "Notifications are off", "They are switched off in Windows, so none arrive", w, 70.0)
+                words_button(mut v, "on", "Windows settings", false, .Act { what: 13u32 })
+            }
+        } else if s.notes.len() == 0 { nothing(mut v, "bell", "Nothing new", "What your programs tell you waits here", w, h) } else {
             v.scroll("list", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 6.0 }) { mut v => for n in s.notes { note_row(mut v, n, w) } }
         }
     }
@@ -50,5 +55,35 @@ fn bell(mut v: ui.View<Msg>, s: State, p: Place) {
         v.describe_click_label("Notifications")
         sign(mut v, "i", "bell", even(s, 14.0), color)
         line(mut v, "n", note_count(s), type_pt(s), ui.FACE_SEMIBOLD, color)
+    }
+}
+
+/// How long a new one stands in the pill of Home, in milliseconds.
+const NEWS_MS: u64 = 7000
+fn news_note(s: State) -> Option<Note> {
+    for n in s.notes { if n.info.id == s.news { return .Some(n.clone()) } }
+    .None
+}
+/// What it says, and more of it if there is.
+fn news_words(s: State) -> (str, str) {
+    if news_note(s) is .Some(n) { if n.title.len() > 0 { (n.title.clone(), n.body.clone()) } else { (n.app.clone(), n.body.clone()) } } else { ("", "") }
+}
+fn news_widths(mut v: ui.View<Msg>, s: State) -> (f32, f32) {
+    let (title, body) = news_words(s)
+    (wide(mut v, s, title, 220.0), if body.len() > 0 { z(s, 8.0) + wide(mut v, s, body, 280.0) } else { 0.0 })
+}
+/// A notification that has just come: a click opens what sent it.
+fn news(mut v: ui.View<Msg>, s: State, p: Place) {
+    let (title, body) = news_words(s)
+    let (w, more) = news_widths(mut v, s)
+    let image = if news_note(s) is .Some(n) { n.image } else { ui.ImageId.none() }
+    let all = even(s, 18.0) + z(s, 8.0) + w + more
+    v.row("news", ui.Box { w: .Fixed(all), h: .Fixed(pill_high(s)), align: .Center, gap: z(s, 8.0) }) { mut v =>
+        v.on_click(.Note { id: s.news, what: 0u32 })
+        grab(mut v, s, p, .Note { id: s.news, what: 0u32 })
+        v.describe_click_label("${title}. ${body}")
+        if !image.is_none() { v.image("i", ui.Size { w: even(s, 18.0), h: even(s, 18.0) }, image) } else { sign(mut v, "s", "bell", even(s, 14.0), orange()) }
+        v.row("t", ui.Box { w: .Fixed(w) }) { mut v => line(mut v, "t", title, type_pt(s), ui.FACE_SEMIBOLD, white(0.96)) }
+        if body.len() > 0 { v.row("b", ui.Box { w: .Fixed(more - z(s, 8.0)) }) { mut v => line(mut v, "t", body, type_pt(s), 0u8, white(0.6)) } }
     }
 }

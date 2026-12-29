@@ -1,4 +1,4 @@
-// Files for Start, from the index Windows keeps for its own search. Blood writes the question and sorts out the answer.
+// Files for Start, from the index Windows keeps for its own search, and from our own list of the other drives. Blood writes the question and sorts out the answer.
 #include "bar_win.h"
 #include <oledb.h>
 #include <oledberr.h>
@@ -16,6 +16,7 @@ static const GUID k_sql = { 0xc8b521fb, 0x5cf3, 0x11ce, { 0xad, 0xe5, 0x00, 0xaa
 
 static SRWLOCK g_mu = SRWLOCK_INIT;
 static wchar_t g_ask[ASK];                        // The latest question; an older one is never answered.
+static char g_words[300];                         // The same as it was typed, for our own list
 static uint32_t g_asked;
 static char *g_told;
 static size_t g_len;
@@ -77,9 +78,11 @@ static DWORD WINAPI run(void *arg) {
     IDBCreateCommand *index = NULL;
     for (uint32_t done = 0;;) {
         static wchar_t sql[ASK];
+        static char words[sizeof g_words];
         AcquireSRWLockShared(&g_mu);
         uint32_t turn = g_asked;
         memcpy(sql, g_ask, sizeof sql);
+        memcpy(words, g_words, sizeof words);
         ReleaseSRWLockShared(&g_mu);
         if (turn == done) { (void)WaitForSingleObject(g_wake, INFINITE); continue; }
         done = turn;
@@ -88,6 +91,7 @@ static DWORD WINAPI run(void *arg) {
         if (out) {
             if (!index) index = connect_index();
             if (index) n = query(index, sql, turn, out);
+            if (!newer(turn) && ROOM - n > 64 * 1024 / 2) { out[n++] = 1; out[n++] = '\n'; n += bar_drives_find(words, out + n, ROOM - n); }
         } else if (index) {                       // Start has closed: what this needed goes.
             drop(index);
             index = NULL;
@@ -101,8 +105,15 @@ static DWORD WINAPI run(void *arg) {
     }
 }
 
-// Asks for the rows of `sql`; nothing: Start has no use for files now.
-void bar_file_ask(const uint8_t *sql, size_t len) {
+// Our list is new: whoever is looking for something gets an answer from this one.
+void bar_files_again(void) {
+    AcquireSRWLockExclusive(&g_mu);
+    if (g_ask[0]) g_asked++;
+    ReleaseSRWLockExclusive(&g_mu);
+    if (g_wake) (void)SetEvent(g_wake);
+}
+// Asks for the rows of `sql`, and for `words` in our own list; nothing: Start has no use for files now.
+void bar_file_ask(const uint8_t *sql, size_t len, const uint8_t *words, size_t words_n) {
     wchar_t w[ASK] = L"";
     if (len) { int n = MultiByteToWideChar(CP_UTF8, 0, (const char *)sql, (int)len, w, ASK - 1); w[n > 0 ? n : 0] = 0; }
     if (!g_wake) {
@@ -112,7 +123,13 @@ void bar_file_ask(const uint8_t *sql, size_t len) {
         if (h) (void)CloseHandle(h);
     }
     AcquireSRWLockExclusive(&g_mu);
-    if (wcscmp(w, g_ask) != 0) { memcpy(g_ask, w, sizeof w); g_asked++; }
+    if (wcscmp(w, g_ask) != 0) {
+        memcpy(g_ask, w, sizeof w);
+        size_t k = words_n < sizeof g_words ? words_n : 0;
+        memcpy(g_words, words, k);
+        g_words[k] = 0;
+        g_asked++;
+    }
     ReleaseSRWLockExclusive(&g_mu);
     if (g_wake) (void)SetEvent(g_wake);
 }

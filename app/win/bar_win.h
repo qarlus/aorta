@@ -54,7 +54,7 @@ void bar_starts_look(void);
 uint32_t bar_bottom(void);
 
 // The settings, see settings.blood. Same order as the P_ constants in settings.blood.
-enum { P_BOTTOM, P_REPLACE, P_ROOM, P_HIDE, P_WIN, P_KEYS, P_MIDDLE, P_MUSIC, P_TRAY, P_CONTROLS, P_BELL, P_ICONS, P_H12, P_SECONDS, P_DATE, P_SUNDAY, P_ACCENT, P_SHADE, P_FOCUS, P_CLIPS, P_PEEK, P_CENTER, P_FAR, P_HOME, P_SIZE, P_N };
+enum { P_BOTTOM, P_REPLACE, P_ROOM, P_HIDE, P_WIN, P_KEYS, P_MIDDLE, P_MUSIC, P_TRAY, P_CONTROLS, P_BELL, P_ICONS, P_H12, P_SECONDS, P_DATE, P_SUNDAY, P_ACCENT, P_SHADE, P_FOCUS, P_CLIPS, P_PEEK, P_CENTER, P_FAR, P_HOME, P_SIZE, P_NEWS, P_DRIVES, P_UPDATES, P_N };
 uint32_t bar_pref(uint32_t i);
 int bar_room(void);                               // Points from the edge that belong to the bar.
 void bar_desk_prefs(void);                        // Settings have changed: put the bar and the taskbar where they say.
@@ -95,6 +95,17 @@ typedef struct BarFar { uint32_t tail, busy, there, rents, boxd, rev; } BarFar;
 typedef struct BarFarRow { uint32_t id, online, ago, slow, kind, ready, site; char name[72], more[72], user[40]; } BarFarRow;
 void bar_far_news(void);
 void bar_copy(const uint8_t *text, size_t len);
+// Files on other drives, see drives_win.c.
+void bar_files_again(void);
+size_t bar_drives_find(const char *words, char *out, size_t cap);
+// A newer copy of the bar takes over from an older one, see update_win.c.
+bool bar_update_after(void);                      // We are the newer one, and the older one is still there.
+bool bar_update_leaving(void);                    // We are the older one, and the newer one is ready.
+void bar_update_left(void);                       // The edge of the screen and the keys are free.
+void bar_update_line(const wchar_t *line);
+void bar_desk_begin(void);
+// Same layout as `aorta.UpdateInfo`. done: percent.
+typedef struct BarUpdate { uint32_t state, done, rev; char version[20]; } BarUpdate;
 // A headset that keeps its volume to itself, see dial_win.c.
 void bar_dial_use(const GUID *box);
 bool bar_dial_volume(float *out);
@@ -127,6 +138,10 @@ uint32_t aorta_vitals(const uint8_t *block, size_t block_n, BarVitals *v);
 size_t aorta_vitals_ask(uint8_t *out, size_t cap);
 uint32_t aorta_vitals_why(const uint8_t *said, size_t said_n, int32_t code);
 size_t aorta_vitals_line(const uint8_t *ssh, size_t ssh_n, const uint8_t *target, size_t target_n, const uint8_t *key, size_t key_n, uint32_t port, uint8_t *out, size_t cap);
+// Same layout as `aorta.Release`, see update.blood.
+typedef struct Release { uint64_t size; uint32_t newer; uint8_t sum[32]; char version[20]; } Release;
+uint32_t aorta_release(const uint8_t *text, size_t text_n, const uint8_t *mine, size_t mine_n, Release *out);
+size_t aorta_drives(const uint8_t *list, size_t list_n, const uint8_t *query, size_t query_n, uint8_t *out, size_t cap);
 int32_t aorta_dial_heard(const uint8_t *said, size_t said_n);
 size_t aorta_dial_say(int32_t to, uint8_t *out, size_t cap);
 int32_t aorta_dial_at(float volume);

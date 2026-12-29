@@ -142,10 +142,10 @@ fn server_page(mut v: ui.View<Msg>, s: State, a: Away, alpha: f32) {
             if has_numbers(s, a) { line(mut v, "say", if live { if a.user.len() > 0 { "Signed in as ${a.user}" } else { "Signed in" } } else { "Signing in…" }, 12.0, 0u8, white(0.45)) }
             v.space()
             if a.info.online != 0u32 {
-                if a.info.ready == 0u32 { words_button(mut v, "who", "Add a user name", true, .Far { what: FAR_GO, id: a.info.id }) } else {
+                if a.info.ready == 0u32 { ringed_button(mut v, "who", "Add a user name", true, foot_ring(s), .Far { what: FAR_GO, id: a.info.id }) } else {
                     let locked = st == V_LOCKED
-                    words_button(mut v, "go", "Open a terminal", !locked, .Far { what: FAR_GO, id: a.info.id })
-                    if locked { words_button(mut v, "unlock", "Unlock", true, .Far { what: FAR_UNLOCK, id: a.info.id }) }
+                    ringed_button(mut v, "go", "Open a terminal", !locked, if locked { ui.Color.clear() } else { foot_ring(s) }, .Far { what: FAR_GO, id: a.info.id })
+                    if locked { ringed_button(mut v, "unlock", "Unlock", true, foot_ring(s), .Far { what: FAR_UNLOCK, id: a.info.id }) }
                 }
             }
         }
@@ -172,7 +172,9 @@ fn cloud_page(mut v: ui.View<Msg>, s: State, a: Away, alpha: f32) {
         v.row("foot", ui.Box { w: .Fixed(SUB_W), h: .Fixed(34.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
             v.space()
             if a.info.site != 0u32 { words_button(mut v, "site", "Website", false, .Far { what: FAR_SITE, id: a.info.id }) }
-            if a.info.ready != 0u32 { words_button(mut v, "go", "Open a terminal", true, .Far { what: FAR_GO, id: a.info.id }) }
+            if a.info.ready != 0u32 { ringed_button(mut v, "go", "Open a terminal", true, foot_ring(s), .Far { what: FAR_GO, id: a.info.id }) }
         }
     }
 }
+
+fn foot_ring(s: State) -> ui.Color { if stands(s, K_FOOT) { accent(s) } else { ui.Color.clear() } }

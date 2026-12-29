@@ -99,6 +99,15 @@ fn card(mut v: ui.View<Msg>, key: str, a: f32, w: ui.Sizing, h: f32, pad: f32, b
     }
 }
 
+/// A card, or with `at` the one the arrows stand on.
+fn card_at(mut v: ui.View<Msg>, s: State, key: str, a: f32, w: ui.Sizing, h: f32, pad: f32, at: bool, body: |mut ui.View<Msg>| -> ()) {
+    let slip = v.style(ui.Style { opacity: a, pad: ui.Insets { left: 0.0, right: 0.0, top: std.f32.round((1.0 - a) * 14.0), bottom: 0.0 } })
+    let look = v.style(ui.Style { radius: 18.0, corners: .Squircle, bg: .Some(if at { lifted() } else { card_color() }), color: .Some(white(1.0)), pad: ui.Insets.all(pad), border_w: if at { 1.5 } else { 0.0 }, border: if at { .Some(accent(s)) } else { .None } })
+    v.col(key, ui.Box { w, h: .Hug, style: slip }) { mut v =>
+        v.col("c", ui.Box { w: .Fill, h: .Fixed(h), style: look }) { mut v => body(mut v) }
+    }
+}
+
 /// A slider as tall as a button: the filled part carries the sign, the value stands at the end.
 fn slider(mut v: ui.View<Msg>, key: str, icon: str, label: str, value: f32, w: f32, h: f32, alpha: f32, send: |f32| -> Msg) {
     let look = v.style(ui.Style { radius: h * 0.36, corners: .Squircle, bg: .Some(lifted()), clip_children: true })

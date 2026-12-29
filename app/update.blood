@@ -1,0 +1,75 @@
+/// Newer versions: what the small file beside each release says. `win/update_win.c` fetches it, and the program when the
+/// user asks for that, and calls the export here on a thread of its own.
+namespace aorta
+
+/// Same layout as `Release` in `win/bar_win.h`. `sum` is the SHA-256 the program must have, `size` its bytes.
+@repr(C) @derive(Copy)
+pub struct Release { size: u64 = 0, newer: u32 = 0, sum: [u8; 32] = [0u8; 32], version: [u8; 20] = [0u8; 20] }
+
+/// More than a bar will ever be.
+const MOST_BYTES: u64 = 200000000
+
+/// "1.20.3" as three numbers. Nothing for anything else: it ends up in an address.
+fn version_in(t: str) -> Option<[i64; 3]> {
+    let out: [i64; 3] = [0; 3]
+    let b = std.bytes.of_str(t)
+    let at: u64 = 0
+    for i in 0..3u64 {
+        if i > 0 {
+            if at >= b.len() || b[at] != '.' { return .None }
+            at += 1
+        }
+        let (n, end) = digits(b, at)
+        if end == at || end - at > 5 { return .None }
+        out[i] = n
+        at = end
+    }
+    if at == b.len() { .Some(out) } else { .None }
+}
+fn is_newer(than: [i64; 3], v: [i64; 3]) -> bool {
+    for i in 0..3u64 { if v[i] != than[i] { return v[i] > than[i] } }
+    false
+}
+fn hex_digit(b: u8) -> Option<u8> { if b >= '0' && b <= '9' { .Some(b - '0') } else if b >= 'a' && b <= 'f' { .Some(b - 'a' + 10u8) } else { .None } }
+
+/// "0.6.12 <64 hexadecimal digits> <bytes>", and nothing that isn't exactly that.
+fn release_in(text: str, mine: str) -> Option<Release> {
+    let words = words_in(text)
+    if words.len() != 3 { return .None }
+    let v = version_in(words[0]) ?? return .None
+    let own = version_in(mine) ?? return .None
+    let hex = std.bytes.of_str(words[1])
+    let size = count_of(words, 2)
+    if hex.len() != 64 || size < 100000 || size > MOST_BYTES { return .None }
+    let out = Release { size, newer: if is_newer(own, v) { 1u32 } else { 0u32 } }
+    for i in 0..32u64 {
+        let hi = hex_digit(hex[i * 2]) ?? return .None
+        let lo = hex_digit(hex[i * 2 + 1]) ?? return .None
+        out.sum[i] = hi * 16u8 + lo
+    }
+    put(mut out.version, words[0])
+    .Some(out)
+}
+/// Not 0 if `text` tells of a release.
+@export("aorta_release")
+pub fn aorta_release(text: [u8], mine: [u8], mut out: Release) -> u32 {
+    if text.len() > 400 { return 0u32 }
+    out = release_in(std.text.from_utf8_lossy(text), std.text.from_utf8_lossy(mine)) ?? return 0u32
+    1u32
+}
+
+const SUM: str = "00ff10a0b1c2d3e4f5061728394a5b6c7d8e9f00112233445566778899aabbcc"
+test "which version is newer" {
+    let a = version_in("0.6.9") ?? [0i64; 3]
+    let b = version_in("0.6.11") ?? [0i64; 3]
+    let c = version_in("1.0.0") ?? [0i64; 3]
+    assert is_newer(a, b) && !is_newer(b, a) && !is_newer(b, b) && is_newer(b, c) && !is_newer(c, b)
+    for bad in ["", "1", "1.2", "1.2.3.4", "1.2.3/..", "v1.2.3", "1..3", "1.2.x", "-1.2.3", "1.2.123456"] { assert version_in(bad).is_none() }
+}
+test "what a release says" {
+    let r = release_in("0.6.12 ${SUM} 2100000\r\n", "0.6.11") ?? Release {}
+    assert r.newer == 1u32 && r.size == 2100000 && r.sum[1] == 255u8 && r.sum[31] == 204u8 && name_of(r.version) == "0.6.12"
+    assert (release_in("0.6.11 ${SUM} 2100000", "0.6.11") ?? Release { newer: 7u32 }).newer == 0u32
+    assert (release_in("0.6.2 ${SUM} 2100000", "0.6.11") ?? Release { newer: 7u32 }).newer == 0u32
+    for bad in ["", "0.6.12", "0.6.12 ${SUM}", "0.6.12 ${SUM} 12", "0.6.12 ${SUM} 999999999999", "0.6.12 ${SUM}00 2100000", "0.6.12 zz${SUM[2..64]} 2100000", "<html> ${SUM} 2100000", "../../x ${SUM} 2100000", "0.6.12 ${SUM} 2100000 more"] { assert release_in(bad, "0.6.11").is_none() }
+}

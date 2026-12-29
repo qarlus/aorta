@@ -51,6 +51,7 @@ float bar_frame(uint64_t host, uint32_t tall) {
     if (h > most) h = most;
     int pw = (int)((float)w * scale + 0.5f), ph = (int)((float)h * scale + 0.5f), off = (int)(bar_slide() * LOW * scale + 0.5f);
     int now[4] = { (sw - pw) / 2, bar_bottom() ? sh - ph - bar_lift() + off : -off, w, h };
+    if (bar_update_after()) now[1] = -20000;      // Not our turn yet
     if (memcmp(now, was, sizeof now) == 0) return (float)w;
     bool same_size = now[2] == was[2] && now[3] == was[3];
     if (blood_ui_win_set_layer_frame(host, now[0], now[1], (uint32_t)w, (uint32_t)h) == 0) return (float)w;
@@ -105,6 +106,7 @@ static const wchar_t *const k_open[] = {
     L"ms-availablenetworks:", L"ms-settings:sound", L"ms-settings:bluetooth", L"ms-settings:display", L"ms-screenclip:",
     L"ms-settings:powersleep", L"ms-settings:", L"ms-settings:nightlight", L"taskmgr.exe", L"ms-settings:dateandtime",
     L"https://github.com/qarlus/aorta", L"ms-settings:privacy-location", L"ms-settings:network-wifi",
+    L"ms-settings:notifications",
 };
 
 static DWORD WINAPI act(void *arg) {

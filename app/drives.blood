@@ -1,0 +1,97 @@
+/// The files Windows' own index leaves out: those on other drives. `win/drives_win.c` writes a list of their names now and then;
+/// this looks through it. A folder is a line that starts with a 1 byte; below it is what it holds, a line each: the name, a tab,
+/// the minutes since 1601 when it was changed, and a "d" for a folder.
+namespace aorta
+
+/// Most that are handed over; `files_in` leaves some out.
+const NEAREST: u64 = 60
+struct Hit { when: u64, from: u64, to: u64, folder: u64, folder_to: u64, dir: bool }
+
+/// Is there a word in `t` that starts with `w`, which is in small letters?
+fn starts_a_word(t: [u8], w: [u8]) -> bool {
+    if w.len() == 0 || t.len() < w.len() { return false }
+    let first = w[0]
+    for i in 0..t.len() - w.len() + 1 {
+        if std.text.ascii_lower(t[i]) != first || (i > 0 && is_letter(std.text.ascii_lower(t[i - 1]))) { continue }
+        let k: u64 = 1
+        while k < w.len() && std.text.ascii_lower(t[i + k]) == w[k] { k += 1 }
+        if k == w.len() { return true }
+    }
+    false
+}
+fn fits_all(name: [u8], words: Vec<str>) -> bool {
+    for w in words {
+        if starts_a_word(name, std.bytes.of_str(w)) { continue }
+        // Capitals of other alphabets have to be worked out, which takes longer.
+        let other = false
+        for b in std.bytes.of_str(w) { if b >= 128u8 { other = true } }
+        if !other { return false }
+        let low = std.text.lower(std.text.from_utf8_lossy(name))
+        if !starts_a_word(std.bytes.of_str(low), std.bytes.of_str(w)) { return false }
+    }
+    words.len() > 0
+}
+/// The names in `list` with words that start like those in `query`, the last changed first: the path, and its kind after a tab.
+fn in_drives(list: [u8], query: str) -> str {
+    let words = words_of(query)
+    let letters: u64 = 0
+    for w in words { letters += w.len() }
+    if letters < 2 { return "" }
+    let hits: Vec<Hit> = []
+    let least: u64 = 0
+    let at: u64 = 0
+    let folder: u64 = 0
+    let folder_to: u64 = 0
+    while at < list.len() {
+        let end = std.bytes.find_byte(list, at, list.len(), 10u8)
+        let from = at
+        at = end + 1
+        if end == from { continue }
+        if list[from] == 1u8 { folder = from + 1; folder_to = end; continue }
+        let tab = std.bytes.find_byte(list, from, end, 9u8)
+        if tab >= end || !fits_all(list[from..tab], words) { continue }
+        let when: u64 = 0
+        let k = tab + 1
+        while k < end && list[k] >= '0' && list[k] <= '9' && k - tab < 16 { when = when * 10 + (list[k] - '0').to_u64(); k += 1 }
+        if hits.len() == NEAREST && when <= least { continue }
+        hits.push(Hit { when, from, to: tab, folder, folder_to, dir: k < end && list[k] == 'd' })
+        let i = hits.len() - 1
+        while i > 0 && hits[i - 1].when < hits[i].when { hits.swap(i, i - 1); i -= 1 }
+        hits.truncate(NEAREST)
+        least = hits[hits.len() - 1].when
+    }
+    let out = ""
+    for h in hits {
+        let name = std.text.from_utf8_lossy(list[h.from..h.to])
+        let dot = name.rfind(".") catch { _ => name.len() }
+        out.push("${std.text.from_utf8_lossy(list[h.folder..h.folder_to])}\\${name}\t${if h.dir { "Directory" } else { name[dot..name.len()] }}\n")
+    }
+    out
+}
+@export("aorta_drives")
+pub fn aorta_drives(list: [u8], query: [u8], mut out: [u8]) -> u64 {
+    let all = in_drives(list, std.text.from_utf8_lossy(query))
+    // Whole lines only, if it is too much.
+    while all.len() > out.len() {
+        let cut = all[0..all.len() - 1].rfind("\n") catch { _ => return 0 }
+        all = all[0..cut + 1].clone()
+    }
+    hand(mut out, all)
+}
+
+const LISTED: str = "\u{1}F:\\Source\nAorta\t200d\nnotes aorta.txt\t300\nreaorta.txt\t900\n\u{1}F:\\Source\\Aorta\nREADME.md\t100\nÜber Tax.pdf\t50\n\nbroken\nmy-tax_2026.xlsx\t70\n"
+test "files on other drives" {
+    let l = std.bytes.of_str(LISTED)
+    assert in_drives(l, "aorta") == "F:\\Source\\notes aorta.txt\t.txt\nF:\\Source\\Aorta\tDirectory\n"
+    assert in_drives(l, "TAX") == "F:\\Source\\Aorta\\my-tax_2026.xlsx\t.xlsx\nF:\\Source\\Aorta\\Über Tax.pdf\t.pdf\n"
+    assert in_drives(l, "über tax") == "F:\\Source\\Aorta\\Über Tax.pdf\t.pdf\n"
+    assert in_drives(l, "tax 2026") == "F:\\Source\\Aorta\\my-tax_2026.xlsx\t.xlsx\n"
+    assert in_drives(l, "a") == "" && in_drives(l, "") == "" && in_drives(l, "broken") == "" && in_drives([], "tax") == ""
+}
+test "only the last changed of many" {
+    let t = "\u{1}D:\\a\n"
+    for i in 0..500u64 { t.push("song ${i}.mp3\t${(i * 37) % 500}\n") }
+    let l = in_drives(std.bytes.of_str(t), "song")
+    let lines: Vec<str> = l.split("\n")
+    assert lines.len() == NEAREST + 1 && lines[0] == "D:\\a\\song 27.mp3\t.mp3"
+}
