@@ -251,7 +251,7 @@ fn wide_time(mut v: ui.View<Msg>, s: State, text: str, most: f32) -> f32 {
 }
 
 fn draw(_w: Win, s: State, mut v: ui.View<Msg>) {
-    if s.open != .None { v.key(.Escape, ui.Mods {}, .Close) }
+    if s.open != .None { v.key(.Escape, ui.Mods {}, if s.pick.is_some() { .PickOff } else { .Close }) }
     step_keys(mut v, s)
     v.stack("root", ui.Box { h: .Fill }) { mut v =>
     v.col("all", ui.Box { h: .Fill, justify: if s.bottom { .End } else { .Start }, pad: ui.Insets.xy(0.0, away(s)) }) { mut v =>

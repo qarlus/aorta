@@ -184,6 +184,7 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
         flip(mut v, s, "keys", "Shortcuts", "Win+1 to 9: apps. Win+A, N, B, S: sound, notifications, icons, search", P_KEYS)
         flip(mut v, s, "clips", "Clipboard history", "Win+V. Forgotten when Aorta ends, except what you pin", P_CLIPS)
         flip(mut v, s, "drives", "Find files on every drive", "Aorta keeps a list of their names on this PC", P_DRIVES)
+        flip(mut v, s, "recent", "Recent files in Start", "The ones Windows keeps a list of", P_RECENT)
         flip(mut v, s, "peek", "Window previews", "While the pointer rests on an app", P_PEEK)
         choice(mut v, s, "middle", "Middle click on an app", "", P_MIDDLE, ["New window", "Close it"], 92.0)
     } else {

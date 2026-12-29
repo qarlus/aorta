@@ -1,0 +1,210 @@
+/// How an app is taken off the PC. Windows keeps a list of uninstallers and a list of apps, and nothing that ties them
+/// together. A wrong guess removes the wrong program, so in doubt there is none.
+/// The rules come from Smooth (GPL-3.0): crates/core/src/removal.rs.
+namespace aorta
+
+/// A line of the list behind "Installed apps". `place`: the folder it says it is in.
+pub struct Removal { name: str, place: str, icon: str, command: str }
+
+/// The list as `bar_removals` tells it.
+fn removals_in(text: str) -> Vec<Removal> {
+    let out: Vec<Removal> = []
+    for l in text.split("\n") {
+        let f: Vec<str> = l.split("\t")
+        if f.len() != 4 || f[0].len() == 0 || f[3].len() == 0 { continue }
+        out.push(Removal { name: f[0].clone(), place: f[1].clone(), icon: f[2].clone(), command: f[3].clone() })
+    }
+    out
+}
+/// A path to compare: small letters, no quotes around it and no `\` at the end.
+fn path_of(text: str) -> str {
+    let t = std.bytes.of_str(text.trim())
+    let from: u64 = 0
+    let to = t.len()
+    while from < to && t[from] == '"' { from += 1 }
+    while to > from && (t[to - 1] == '"' || t[to - 1] == '\\' || t[to - 1] == '/') { to -= 1 }
+    let out: Vec<u8> = []
+    for i in from..to { out.push(if t[i] == '/' { 92u8 } else { t[i] }) }
+    std.text.lower(std.text.from_utf8_lossy(out))
+}
+/// `C:\Apps\Mail\mail.exe,0`: the path without the number of the icon.
+fn icon_path(text: str) -> str {
+    let t = std.bytes.of_str(text)
+    let i = t.len()
+    while i > 0 && (a_digit(t[i - 1]) || t[i - 1] == '-') { i -= 1 }
+    if i > 0 && i < t.len() && t[i - 1] == ',' { path_of(text[0..i - 1]) } else { path_of(text) }
+}
+fn a_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+fn inside(file: str, folder: str) -> bool { folder.len() > 0 && file.len() > folder.len() && file.starts_with(folder) && std.bytes.of_str(file)[folder.len()] == '\\' }
+/// The folder something is in, or nothing.
+fn folder_of(file: str) -> str {
+    let t = std.bytes.of_str(file)
+    let i = t.len()
+    while i > 0 && t[i - 1] != '\\' { i -= 1 }
+    if i > 0 { file[0..i - 1].clone() } else { "" }
+}
+const EVERYBODYS: [str; 12] = ["program files", "program files (x86)", "programs", "programdata", "common files", "windows", "users", "appdata", "local", "roaming", "games", "package cache"]
+/// A folder many programs share says nothing about one of them.
+fn shared_folder(folder: str) -> bool {
+    let v: Vec<str> = folder.split("\\")
+    if v.len() < 2 || (v.len() == 3 && v[1] == "users") || v[1] == "windows" { return true }
+    for e in EVERYBODYS { if v[v.len() - 1] == e { return true } }
+    false
+}
+const EXTRAS: [str; 6] = ["x64", "x86", "64-bit", "32-bit", "version", "-"]
+/// The name without what changes from version to version: `7-Zip 24.08 (x64)` is `7-zip`.
+fn plain_name(name: str) -> str {
+    let low = std.text.lower(name)
+    let kept: Vec<u8> = []
+    let deep: u64 = 0
+    for b in std.bytes.of_str(low) {
+        if b == '(' { deep += 1 } else if b == ')' && deep > 0 { deep -= 1 } else if deep == 0 { kept.push(b) }
+    }
+    let out = ""
+    for w in std.text.from_utf8_lossy(kept).split(" ") {
+        if w.len() == 0 || EXTRAS.any({ e => e == w }) || is_version(w) { continue }
+        if out.len() > 0 { out.push(" ") }
+        out.push(w)
+    }
+    if out.starts_with("microsoft ") { out[10..out.len()].clone() } else { out }
+}
+fn is_version(word: str) -> bool {
+    let t = std.bytes.of_str(word)
+    let i: u64 = if t.len() > 0 && t[0] == 'v' { 1 } else { 0 }
+    let dots: u64 = 0
+    while i < t.len() { if t[i] == '.' { dots += 1 } else if !a_digit(t[i]) { return false }; i += 1 }
+    dots > 0
+}
+
+/// Which of `all` belongs to an app, or none. `program`: the file it starts, or nothing if it only borrows somebody else's.
+fn removal_of(all: Vec<Removal>, name: str, program: str) -> Option<u64> {
+    let file = path_of(program)
+    let own = plain_name(name)
+    let places: Vec<str> = []
+    for r in all { places.push(path_of(r.place)) }
+    let best: u64 = 0
+    let at: u64 = 0
+    let twice = false
+    for i in 0..all.len() {
+        let score: u64 = if own.len() > 0 && plain_name(all[i].name) == own { 1000 } else { 0 }
+        if file.len() > 0 {
+            if icon_path(all[i].icon) == file { score += 500 }
+            if places[i].len() > 0 {
+                // The deepest folder is the closest one. One that other programs live in says nothing.
+                if inside(file, places[i]) && !shared_folder(places[i]) {
+                    let vague = false
+                    for p in places { if inside(p, places[i]) { vague = true } }
+                    if !vague { score += 200 + std.num.min<u64>(places[i].len(), 250) }
+                }
+            } else {
+                let (tool, _args) = command_parts(all[i].command, { _p => true })
+                let home = folder_of(path_of(tool))
+                if inside(file, home) && !shared_folder(home) { score += 200 }
+            }
+        }
+        if score > best { best = score; at = i; twice = false } else if score == best && score > 0 && all[i].command != all[at].command { twice = true }
+    }
+    if best == 0 || twice { .None } else { .Some(at) }
+}
+/// What to ask about: the app, or what goes with it if that is known by another name.
+fn removal_title(app: str, r: Removal) -> str {
+    let same = plain_name(app) == plain_name(r.name) || std.text.lower(r.name).starts_with(std.text.lower(app))
+    if same { app.clone() } else { r.name.trim().clone() }
+}
+
+fn is_program(path: str) -> bool {
+    let low = std.text.lower(path)
+    for end in [".exe", ".cmd", ".bat", ".com"] { if low.ends_with(end) { return true } }
+    false
+}
+/// A command line as a program and the rest. `exists` settles where a path with spaces and no quotes ends.
+fn command_parts(text: str, exists: |str| -> bool) -> (str, str) {
+    let l = text.trim()
+    let t = std.bytes.of_str(l)
+    if t.len() == 0 { return ("", "") }
+    if t[0] == '"' {
+        let end = std.bytes.find_byte(t, 1, t.len(), '"')
+        if end >= t.len() { return (l[1..l.len()].clone(), "") }
+        return (l[1..end].clone(), l[end + 1..l.len()].trim().clone())
+    }
+    // Only what is a program by its name: `C:\Program` must never be tried.
+    let first: u64 = 0
+    let there: u64 = 0
+    let gap: u64 = 0
+    for i in 1..t.len() + 1 {
+        if i < t.len() && t[i] != ' ' { continue }
+        if gap == 0 { gap = i }
+        if !is_program(l[0..i]) { continue }
+        if first == 0 { first = i }
+        if there == 0 {
+            let part = l[0..i].clone()
+            if exists(part) { there = i }
+        }
+    }
+    let to = if there > 0 { there } else if first > 0 { first } else { gap }
+    (l[0..to].clone(), l[to..l.len()].trim().clone())
+}
+/// Windows Installer writes down how to change a program. This is how to remove it.
+fn to_remove(command: str) -> str {
+    let low = std.text.ascii_lower_str(command)
+    if !low.contains("msiexec") { return command.clone() }
+    let at = low.find("/i{") catch { _ => return command.clone() }
+    "${command[0..at]}/X${command[at + 2..command.len()]}"
+}
+
+fn removal_for_test(name: str, place: str, icon: str, command: str) -> Removal { Removal { name: name.clone(), place: place.clone(), icon: icon.clone(), command: command.clone() } }
+fn found_removal(all: Vec<Removal>, name: str, program: str) -> str { if removal_of(all, name, program) is .Some(i) { all[i].name.clone() } else { "" } }
+test "an uninstaller by name, icon and place" {
+    let l: Vec<Removal> = [
+        removal_for_test("7-Zip 24.08 (x64)", "", "C:\\Program Files\\7-Zip\\7zFM.exe,0", "\"C:\\Program Files\\7-Zip\\Uninstall.exe\""),
+        removal_for_test("Microsoft Visual Studio Code (User)", "C:\\Users\\a\\AppData\\Local\\Programs\\Microsoft VS Code\\", "", "\"C:\\Users\\a\\AppData\\Local\\Programs\\Microsoft VS Code\\unins000.exe\""),
+        removal_for_test("Dock version 3.1", "", "", "D:\\Dock App\\uninst.exe"),
+        removal_for_test("Mail", "C:\\Program Files\\", "", "C:\\Program Files\\Mail\\un.exe"),
+    ]
+    assert found_removal(l, "7-Zip File Manager", "C:\\Program Files\\7-Zip\\7zFM.exe") == "7-Zip 24.08 (x64)"
+    assert found_removal(l, "Visual Studio Code", "c:\\users\\a\\appdata\\local\\programs\\microsoft vs code\\Code.exe") == "Microsoft Visual Studio Code (User)"
+    assert found_removal(l, "Dock", "E:\\elsewhere\\dock.exe") == "Dock version 3.1"
+    assert found_removal(l, "Dock Tool", "D:\\Dock App\\tool.exe") == "Dock version 3.1"
+    // The folder of all programs says nothing about any of them.
+    assert found_removal(l, "Paint", "C:\\Program Files\\Paint\\paint.exe") == "" && found_removal(l, "Paint", "") == ""
+}
+test "an uninstaller leaves the neighbour alone" {
+    let l: Vec<Removal> = [
+        removal_for_test("Loop Hero", "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Loop Hero", "", "\"C:\\Program Files (x86)\\Steam\\steam.exe\" steam://uninstall/1282730"),
+        removal_for_test("Launcher", "D:\\Stuff", "", "D:\\Stuff\\Launcher\\un.exe"),
+        removal_for_test("Editor", "D:\\Stuff\\Editor", "", "D:\\Stuff\\Editor\\un.exe"),
+        removal_for_test("Twin A", "", "", "D:\\Twins\\un.exe /a"),
+        removal_for_test("Twin B", "", "", "D:\\Twins\\un.exe /b"),
+    ]
+    assert found_removal(l, "Steam", "C:\\Program Files (x86)\\Steam\\steam.exe") == ""
+    assert found_removal(l, "Portable", "D:\\Stuff\\Portable\\p.exe") == ""
+    assert found_removal(l, "Editor", "D:\\Stuff\\Editor\\e.exe") == "Editor"
+    assert found_removal(l, "Twin", "D:\\Twins\\twin.exe") == "" && found_removal(l, "Twin B", "D:\\Twins\\b.exe") == "Twin B"
+    assert found_removal(l, "Edit", "D:\\Stuff\\Editor2\\e.exe") == ""
+}
+test "a web app is not its browser" {
+    let l: Vec<Removal> = [
+        removal_for_test("Browser", "C:\\Program Files\\B\\Application", "C:\\Program Files\\B\\Application\\b.exe,0", "\"C:\\Program Files\\B\\Application\\1.2\\setup.exe\" --uninstall"),
+        removal_for_test("Notes", "C:\\Users\\a\\AppData\\Local\\B\\Web", "", "\"C:\\Program Files\\B\\Application\\b.exe\" --uninstall-app-id=x"),
+    ]
+    assert found_removal(l, "Notes", "") == "Notes" && found_removal(l, "Other notes", "") == ""
+    assert found_removal(l, "Browser", "C:\\Program Files\\B\\Application\\b.exe") == "Browser"
+}
+fn real_file(p: str) -> bool { p == "C:\\Program Files\\My App\\uninst.exe" || p == "C:\\Program" }
+test "command lines" {
+
+    assert command_parts("\"C:\\A b\\u.exe\"  /uninstall \"x y\"", { p => real_file(p) }) == ("C:\\A b\\u.exe", "/uninstall \"x y\"")
+    assert command_parts("C:\\Program Files\\My App\\uninst.exe -fC:\\x.isu", { p => real_file(p) }) == ("C:\\Program Files\\My App\\uninst.exe", "-fC:\\x.isu")
+    assert command_parts("C:\\Gone app\\u.exe /S", { p => real_file(p) }) == ("C:\\Gone app\\u.exe", "/S")
+    assert command_parts("MsiExec.exe /X{1}", { p => real_file(p) }) == ("MsiExec.exe", "/X{1}")
+    assert command_parts("winget uninstall x", { p => real_file(p) }) == ("winget", "uninstall x") && command_parts("", { p => real_file(p) }) == ("", "")
+    assert to_remove("MsiExec.exe /I{AB}") == "MsiExec.exe /X{AB}" && to_remove("MsiExec.exe /X{AB}") == "MsiExec.exe /X{AB}"
+    assert to_remove("C:\\a.exe /i{AB}") == "C:\\a.exe /i{AB}"
+}
+test "the list of uninstallers" {
+    let l = removals_in("A\tC:\\a\t\tC:\\a\\u.exe\nbroken\nB\t\t\t\n")
+    assert l.len() == 1 && l[0].command == "C:\\a\\u.exe"
+    assert removal_title("Dock", removal_for_test("Dock version 3.1", "", "", "")) == "Dock"
+    assert removal_title("7-Zip Help", removal_for_test("7-Zip 24.08", "", "", "")) == "7-Zip 24.08"
+    assert removal_title("Code (Nightly)", removal_for_test("Code (Nightly) 0.1.2-nightly.3", "", "", "")) == "Code (Nightly)"
+}

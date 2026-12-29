@@ -155,9 +155,108 @@ static DWORD WINAPI reveal(void *arg) {
 }
 // Shows a file in its folder.
 void bar_file_show(const uint8_t *path, size_t len) {
+    if (GetEnvironmentVariableW(L"AORTA_DATA", NULL, 0)) {
+        wchar_t at[MAX_PATH + 40];                // In a test it is only written down.
+        char *text = malloc(len + 5);
+        if (text && bar_data_path(L"opened.txt", at, true)) { memcpy(text, "show ", 5); memcpy(text + 5, path, len); bar_write(at, text, len + 5); }
+        free(text);
+        return;
+    }
     wchar_t *w = calloc(PATH, sizeof *w);
     if (!w || !len || MultiByteToWideChar(CP_UTF8, 0, (const char *)path, (int)len, w, PATH - 1) <= 0) { free(w); return; }
     (void)AllowSetForegroundWindow(ASFW_ANY);
     HANDLE h = CreateThread(NULL, 512 * 1024, reveal, w, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
     if (h) (void)CloseHandle(h); else free(w);
+}
+
+// ---- Files that were open lately ----
+
+enum { LINKS = 1024, RECENT = 24 };
+typedef struct { FILETIME at; wchar_t name[MAX_PATH]; } Link;
+static char *g_recent;
+static size_t g_recent_n;
+static volatile LONG g_recent_rev, g_recent_busy;
+
+static int newest(const void *a, const void *b) { return -CompareFileTime(&((const Link *)a)->at, &((const Link *)b)->at); }
+
+// Windows leaves a link to every file that is opened in one folder. A test has a folder of its own.
+static size_t read_recent(char *out, size_t cap) {
+    wchar_t dir[MAX_PATH + 40], path[2 * MAX_PATH + 48], to[PATH];
+    size_t n = 0;
+    uint32_t count = 0, given = 0;
+    if (GetEnvironmentVariableW(L"AORTA_DATA", NULL, 0)) { if (!bar_data_path(L"recent", dir, false)) return 0; }
+    else if (FAILED(SHGetFolderPathW(NULL, CSIDL_RECENT, NULL, SHGFP_TYPE_CURRENT, dir))) return 0;
+    Link *v = malloc(LINKS * sizeof *v);
+    WIN32_FIND_DATAW f;
+    if (!v || swprintf_s(path, ARRAYSIZE(path), L"%s\\*.lnk", dir) <= 0) { free(v); return 0; }
+    HANDLE h = FindFirstFileW(path, &f);
+    if (h != INVALID_HANDLE_VALUE) {
+        do { if (count < LINKS) { v[count].at = f.ftLastWriteTime; (void)wcscpy_s(v[count++].name, MAX_PATH, f.cFileName); } } while (FindNextFileW(h, &f));
+        (void)FindClose(h);
+    }
+    qsort(v, count, sizeof *v, newest);
+    IShellLinkW *l = NULL;
+    IPersistFile *p = NULL;
+    static const GUID k_link = { 0x00021401, 0x0000, 0x0000, { 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
+    static const GUID k_link_w = { 0x000214f9, 0x0000, 0x0000, { 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
+    static const GUID k_file = { 0x0000010b, 0x0000, 0x0000, { 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
+    if (SUCCEEDED(CoCreateInstance(&k_link, NULL, CLSCTX_INPROC_SERVER, &k_link_w, (void **)&l)) && SUCCEEDED(IShellLinkW_QueryInterface(l, &k_file, (void **)&p))) {
+        for (uint32_t i = 0; i < count && i < 160 && given < RECENT; i++) {
+            to[0] = 0;
+            if (swprintf_s(path, ARRAYSIZE(path), L"%s\\%s", dir, v[i].name) <= 0 || FAILED(IPersistFile_Load(p, path, STGM_READ)) || FAILED(IShellLinkW_GetPath(l, to, PATH, NULL, SLGP_RAWPATH))) continue;
+            // Only this PC's own drives: a share that sleeps, or is gone, would hold everything up.
+            wchar_t root[4] = { to[0], L':', L'\\', 0 };
+            if (!to[0] || to[1] != L':' || GetDriveTypeW(root) == DRIVE_REMOTE) continue;
+            DWORD a = GetFileAttributesW(to);
+            if (a == INVALID_FILE_ATTRIBUTES || (a & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_HIDDEN)) || n + PATH * 3 + 2 > cap) continue;
+            int m = WideCharToMultiByte(CP_UTF8, 0, to, -1, out + n, PATH * 3, NULL, NULL);
+            if (m <= 1) continue;
+            n += (size_t)m;
+            out[n - 1] = '\t';
+            out[n++] = '\n';
+            given++;
+        }
+    }
+    drop(p); drop(l);
+    free(v);
+    return n;
+}
+static DWORD WINAPI recent(void *arg) {
+    (void)arg;
+    (void)CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    char *t = malloc(ROOM), *old;
+    size_t n = t ? read_recent(t, ROOM) : 0;
+    AcquireSRWLockExclusive(&g_mu);
+    old = g_recent;
+    g_recent = t;
+    g_recent_n = n;
+    ReleaseSRWLockExclusive(&g_mu);
+    free(old);
+    CoUninitialize();
+    (void)InterlockedExchange(&g_recent_busy, 0);
+    (void)InterlockedIncrement(&g_recent_rev);
+    bar_changed();
+    return 0;
+}
+// Reads them, or forgets them. `bar_recent_rev` changes once they are there.
+void bar_recent_ask(uint32_t on) {
+    if (!on) {
+        AcquireSRWLockExclusive(&g_mu);
+        free(g_recent);
+        g_recent = NULL;
+        g_recent_n = 0;
+        ReleaseSRWLockExclusive(&g_mu);
+        return;
+    }
+    if (InterlockedExchange(&g_recent_busy, 1)) return;
+    HANDLE t = CreateThread(NULL, 512 * 1024, recent, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+    if (t) (void)CloseHandle(t); else (void)InterlockedExchange(&g_recent_busy, 0);
+}
+uint32_t bar_recent_rev(void) { return (uint32_t)g_recent_rev; }
+size_t bar_recent(uint8_t *out, size_t cap) {
+    AcquireSRWLockShared(&g_mu);
+    size_t n = g_recent ? g_recent_n : 0;
+    if (n && n <= cap) memcpy(out, g_recent, n);
+    ReleaseSRWLockShared(&g_mu);
+    return n;
 }

@@ -2,7 +2,8 @@
 namespace aorta
 
 /// An app, a page, or a file with the folder it is in. `low`: what it is looked for by, in small letters.
-pub struct Entry { id: str, name: str, low: str, page: bool, place: str = "" }
+/// `program`: the file an app starts. `borrowed`: that file is somebody else's, as with a web page that is an app.
+pub struct Entry { id: str, name: str, low: str, page: bool, place: str = "", program: str = "", borrowed: bool = false }
 
 pub extern service Order {
     /// Bytes that sort the way the user's language does. Windows also takes "10" to come after "9".
@@ -64,13 +65,13 @@ fn clutter(target: str) -> bool {
     false
 }
 
-/// The apps in what Windows listed, one per line: its id, its name and the program behind it, with tabs between.
+/// The apps in what Windows listed, one per line: its id, its name, the program behind it, and 1 if that is somebody else's, with tabs between.
 fn listed_in(text: str) -> Vec<Entry> {
     let out: Vec<Entry> = []
     for l in text.split("\n") {
         let f: Vec<str> = l.split("\t")
-        if f.len() != 3 || f[0].len() == 0 || f[1].len() == 0 || clutter(f[0]) || clutter(f[2]) { continue }
-        out.push(Entry { id: f[0].clone(), name: f[1].clone(), low: std.text.lower(f[1]), page: false })
+        if f.len() < 3 || f[0].len() == 0 || f[1].len() == 0 || clutter(f[0]) || clutter(f[2]) { continue }
+        out.push(Entry { id: f[0].clone(), name: f[1].clone(), low: std.text.lower(f[1]), page: false, program: f[2].clone(), borrowed: f.len() > 3 && f[3] == "1" })
     }
     out
 }
@@ -122,7 +123,7 @@ fn matches(all: Vec<Entry>, query: str) -> Vec<u64> {
     let wanted = std.text.lower(query.trim_end())
     let out: Vec<u64> = []
     if wanted.len() == 0 {
-        for i in 0..all.len() { if !all[i].page { out.push(i) } }
+        for i in 0..all.len() { if !all[i].page && all[i].place.len() == 0 { out.push(i) } }
         return out
     }
     // Settings stand behind the apps that are called that, and in front of those that only resemble it.

@@ -1,0 +1,129 @@
+/// How Start is laid out before anything is typed: pinned apps as tiles, recent files below them, and all apps from A to Z.
+namespace aorta
+
+const TILE_COLS: u64 = 6
+const RECENT_COLS: u64 = 2
+/// Nothing is chosen.
+const NOWHERE: u64 = 1000
+/// Rows of tiles on screen. Without recent files they have all of the room.
+fn tile_rows(pins: u64, recent: u64) -> u64 { if recent == 0 { 5 } else { std.num.clamp<u64>((pins + TILE_COLS - 1) / TILE_COLS, 1, 3) } }
+/// Files that fit below that many.
+fn recent_most(rows: u64) -> u64 { RECENT_COLS * (if rows == 1 { 6 } else if rows == 2 { 5 } else { 3 }) }
+
+/// The place the arrow keys go to from `at`, over `pins` tiles and then `recent` files. The first press goes to the first tile.
+fn shelf_step(at: u64, x: i64, y: i64, pins: u64, recent: u64) -> u64 {
+    let all = pins + recent
+    if all == 0 { return NOWHERE }
+    if at >= all { return 0 }
+    if x != 0 { return std.num.clamp<i64>(at.to_i64() + x, 0, all.to_i64() - 1).to_u64() }
+    if at < pins {
+        let to = at.to_i64() + y * TILE_COLS.to_i64()
+        if to < 0 { return at }
+        if to.to_u64() < pins { return to.to_u64() }
+        // Down from a full row to a shorter one, else to the files below.
+        if at / TILE_COLS < (pins - 1) / TILE_COLS { return pins - 1 }
+        if recent == 0 { return at }
+        let half = at % TILE_COLS / (TILE_COLS / RECENT_COLS)
+        return pins + std.num.min<u64>(half, recent - 1)
+    }
+    let r = at - pins
+    let to = r.to_i64() + y * RECENT_COLS.to_i64()
+    if to >= 0 { return if to.to_u64() < recent { pins + to.to_u64() } else { at } }
+    if pins == 0 { return at }
+    std.num.min<u64>((pins - 1) / TILE_COLS * TILE_COLS + r % RECENT_COLS * (TILE_COLS / RECENT_COLS), pins - 1)
+}
+/// The first tile on screen, so that `at` is on it too. `first` is where it was.
+fn shelf_first(first: u64, at: u64, pins: u64, rows: u64) -> u64 {
+    let last = if pins == 0 { 0 } else { (pins - 1) / TILE_COLS }
+    let top = std.num.min<u64>(first / TILE_COLS, if last >= rows { last + 1 - rows } else { 0 })
+    if at >= pins { return top * TILE_COLS }
+    let row = at / TILE_COLS
+    (if row < top { row } else if row >= top + rows { row + 1 - rows } else { top }) * TILE_COLS
+}
+
+/// The heading a name stands under: its first letter without what is above it, or # for the rest.
+fn letter_of(name: str) -> str {
+    let up = std.text.upper(name)
+    for n: u32 in up.chars() {
+        let own = up[0..(if n < 128u32 { 1u64 } else if n < 2048u32 { 2u64 } else if n < 65536u32 { 3u64 } else { 4u64 })].clone()
+        if n >= 65u32 && n <= 90u32 { return own }
+        if n < 192u32 { return "#" }
+        return if n <= 197u32 { "A" } else if n == 199u32 { "C" } else if n >= 200u32 && n <= 203u32 { "E" } else if n >= 204u32 && n <= 207u32 { "I" } else if n == 209u32 { "N" } else if n >= 210u32 && n <= 214u32 || n == 216u32 { "O" } else if n >= 217u32 && n <= 220u32 { "U" } else if n == 221u32 { "Y" } else { own }
+    }
+    "#"
+}
+/// Where each letter starts.
+pub struct Letter { name: str, at: u64 }
+fn letters_of(all: Vec<Entry>, list: Vec<u64>) -> Vec<Letter> {
+    let out: Vec<Letter> = []
+    for i in 0..list.len() {
+        let l = letter_of(all[list[i]].name)
+        if out.len() > 0 && out[out.len() - 1].name == l { continue }
+        out.push(Letter { name: l, at: i })
+    }
+    out
+}
+/// The letter row `i` of the list stands under, for the first row on screen and for the first of each letter.
+fn letter_at(all: Vec<Letter>, i: u64, top: bool) -> str {
+    let out = ""
+    for l in all { if l.at == i { return l.name.clone() }; if top && l.at < i { out = l.name.clone() } }
+    out
+}
+
+/// What is pinned in Start, one id per line. The same id twice counts once.
+fn shelf_in(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in text.lines() {
+        let id = l.trim()
+        if id.len() > 0 && !shelf_has(out, id) { out.push(id.clone()) }
+    }
+    out
+}
+/// Never quite empty: without a file Start would take over the pins of the bar again.
+fn shelf_text(pins: Vec<str>) -> str {
+    let out = ""
+    for p in pins { out.push("${p}\r\n") }
+    if out.len() == 0 { "\r\n" } else { out }
+}
+fn shelf_has(pins: Vec<str>, id: str) -> bool {
+    let low = std.text.lower(id)
+    pins.any({ p => std.text.lower(p) == low })
+}
+/// Which of `all` are pinned, in the order of the pins. What was uninstalled is left out, but stays pinned.
+fn shelf_apps(all: Vec<Entry>, pins: Vec<str>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for p in pins {
+        let low = std.text.lower(p)
+        for i in 0..all.len() { if all[i].place.len() == 0 && std.text.lower(all[i].id) == low { out.push(i); break } }
+    }
+    out
+}
+
+test "the arrow keys over tiles and files" {
+    // Two full rows and one of two, then five files.
+    assert shelf_step(NOWHERE, 0, 1, 14, 5) == 0 && shelf_step(NOWHERE, 0, 1, 0, 0) == NOWHERE
+    assert shelf_step(0, 1, 0, 14, 5) == 1 && shelf_step(0, -1, 0, 14, 5) == 0 && shelf_step(13, 1, 0, 14, 5) == 14 && shelf_step(18, 1, 0, 14, 5) == 18
+    assert shelf_step(3, 0, 1, 14, 5) == 9 && shelf_step(9, 0, 1, 14, 5) == 13 && shelf_step(3, 0, -1, 14, 5) == 3
+    assert shelf_step(12, 0, 1, 14, 5) == 14 && shelf_step(11, 0, 1, 12, 5) == 13
+    assert shelf_step(14, 0, 1, 14, 5) == 16 && shelf_step(17, 0, 1, 14, 5) == 17
+    assert shelf_step(14, 0, -1, 14, 5) == 12 && shelf_step(15, 0, -1, 14, 5) == 13 && shelf_step(1, 0, -1, 0, 5) == 1
+    assert shelf_step(13, 0, 1, 14, 0) == 13
+}
+test "which tiles are on screen" {
+    assert tile_rows(0, 4) == 1 && tile_rows(7, 4) == 2 && tile_rows(40, 4) == 3 && tile_rows(2, 0) == 5 && recent_most(3) == 6
+    assert shelf_first(0, 5, 14, 3) == 0 && shelf_first(0, 20, 26, 3) == 6 && shelf_first(6, 0, 26, 3) == 0
+    assert shelf_first(12, NOWHERE, 26, 3) == 12 && shelf_first(60, NOWHERE, 26, 3) == 12 && shelf_first(6, NOWHERE, 3, 3) == 0
+}
+test "letters" {
+    assert letter_of("edge") == "E" && letter_of("Écran") == "E" && letter_of("7-Zip") == "#" && letter_of("") == "#" && letter_of("Żabka") == "Ż"
+    let all = listed_in("1\t7-Zip\t\n2\tApp\t\n3\tÄpfel\t\n4\tBand\t\n")
+    let l = letters_of(all, [0, 1, 2, 3])
+    assert l.len() == 3 && l[1].name == "A" && l[2].at == 3
+    assert letter_at(l, 1, false) == "A" && letter_at(l, 2, false) == "" && letter_at(l, 2, true) == "A"
+}
+test "pins of Start" {
+    assert shelf_in("a!b\r\n\r\nC:\\x.exe\r\nA!B\r\n") == ["a!b", "C:\\x.exe"]
+    assert shelf_text(["a"]) == "a\r\n" && shelf_in(shelf_text([])).len() == 0 && shelf_text([]).len() > 0
+    let all = listed_in("1\tOne\t\n2\tTwo\t\n")
+    assert shelf_apps(all, ["2", "gone", "1"]) == [1, 0]
+}

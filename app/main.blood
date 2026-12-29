@@ -49,12 +49,22 @@ pub extern service Apps {
     fn list_rev() -> u32 = "bar_list_rev"
     /// The installed apps, for `entries`. Says how long that is, also when it doesn't fit.
     fn list(mut out: [u8]) -> u64 = "bar_list"
-    /// Fetches the icons of these apps, one id per line. `icon` has them when `icon_rev` changes: its side, or 0.
-    fn want_icons(ids: [u8]) = "bar_want_icons"
+    /// Fetches the icons of these apps, one id per line, `big` for the tiles of Start. `icon` has them when `icon_rev` changes: its side, or 0.
+    fn want_icons(ids: [u8], big: u32) = "bar_want_icons"
     fn icon_rev() -> u32 = "bar_icon_rev"
-    fn icon(id: [u8], mut px: [u8]) -> u32 = "bar_icon"
-    /// Starts an app by its id, or opens a link.
-    fn start(what: [u8], link: u32) = "bar_start_app"
+    fn icon(id: [u8], big: u32, mut px: [u8]) -> u32 = "bar_icon"
+    /// Starts an app by its id or opens a file, 1: opens a link, 2: starts an app as administrator.
+    fn start(what: [u8], how: u32) = "bar_start_app"
+    /// The ids of what is pinned to the bar, one per line, and to pin something there or no longer.
+    fn pins(mut out: [u8]) -> u64 = "bar_pins"
+    fn pin(id: [u8]) = "bar_pin_app"
+    /// It comes from the Store and can go: `remove_package` does it.
+    fn package(id: [u8]) -> u32 = "bar_package"
+    fn remove_package(id: [u8]) = "bar_remove_package"
+    /// The list for `removals_in`.
+    fn removals(mut out: [u8]) -> u64 = "bar_removals"
+    fn is_file(path: [u8]) -> u32 = "bar_is_file"
+    fn run(program: [u8], args: [u8]) = "bar_run"
     /// The pictures of the windows of app `id`, whose button has its middle at `x`: `win/peek_win.c`.
     fn peek(id: u32, x: f32, now: u32) = "bar_peek"
 }
@@ -65,6 +75,10 @@ pub extern service Files {
     fn ask(question: [u8], words: [u8]) = "bar_file_ask"
     fn rev() -> u32 = "bar_file_rev"
     fn read(mut out: [u8]) -> u64 = "bar_files"
+    /// Reads which files were open lately, or forgets them. They are there when `recent_rev` changes.
+    fn recent_ask(on: u32) = "bar_recent_ask"
+    fn recent_rev() -> u32 = "bar_recent_rev"
+    fn recent(mut out: [u8]) -> u64 = "bar_recent"
     /// Opens the folder a file is in.
     fn show(path: [u8]) = "bar_file_show"
     /// The list of names on other drives: 0 forgets it, 2 sees to it that it isn't old.
@@ -185,7 +199,17 @@ pub enum Msg {
     /// The menu of an app, or of Start itself for 0, below `x`.
     Menu { id: u32, x: f32 }
     Find { text: str }
-    FindMove { by: i64 }
+    /// The arrow keys in Start, the wheel, and a place in the list of all apps.
+    FindStep { x: i64, y: i64 }
+    FindWheel { by: i64 }
+    FindJump { at: u64 }
+    /// All apps from A to Z, or what is pinned.
+    AllApps { on: bool }
+    /// The menu of a row of Start, away again, and one of its lines: `DO_OPEN` and so on.
+    Pick { row: u64, x: f32, y: f32 }
+    PickOff
+    PickDo { what: u32 }
+    Account
     FindRun { row: u64 }
     /// Shows a file that was found in its folder.
     FindShow { row: u64 }
@@ -263,7 +287,7 @@ pub enum Msg {
 pub struct Shown { icon: Icon, image: ui.ImageId, tip: str }
 pub struct Task { info: TaskInfo, image: ui.ImageId, name: str }
 /// A row of Start. `app`: its place in `State.apps` and one, or 0. `side`: of its icon, once it is there.
-pub struct Row { app: u64, image: ui.ImageId, side: u32, name: str, place: str }
+pub struct Row { app: u64, image: ui.ImageId, side: u32, name: str, place: str, big: bool = false }
 pub struct Note { info: NoteInfo, image: ui.ImageId, app: str, title: str, body: str }
 pub struct Player { id: u32, active: bool, volume: f32, muted: bool, image: ui.ImageId, name: str }
 pub struct Clip { info: ClipInfo, image: ui.ImageId, text: str }
@@ -329,6 +353,25 @@ pub struct State {
     files_rev: u32 = 0
     hits: Vec<u64> = []
     icon_rev: u32 = 0
+    /// How many of `apps` are apps and pages. The files that were open lately come after them, up to `installed`.
+    listed: u64 = 0
+    recent_rev: u32 = 0
+    /// What is pinned in Start, once it has been read. How many of those there are, and how many of the rows on screen are.
+    pins: Vec<str> = []
+    pins_read: bool = false
+    pinned: u64 = 0
+    front: u64 = 0
+    /// Recent files that are on screen.
+    lately: u64 = 0
+    all_apps: bool = false
+    letters: Vec<Letter> = []
+    /// What has its menu open, where in Start, whether it can be uninstalled and is pinned to the bar, and what a second press uninstalls.
+    pick: Option<Entry> = .None
+    pick_x: f32 = 0.0
+    pick_y: f32 = 0.0
+    pick_can: bool = false
+    pick_barred: bool = false
+    sure: str = ""
     first: u64 = 0
     chosen: u64 = 0
     total: u64 = 0
@@ -345,7 +388,7 @@ pub struct State {
     home_tab: u64 = 0
     /// What `Desk.quiet` says, while the notifications are on screen.
     quiet: u32 = 0
-    set: [u32; 39] = [0u32; 39]
+    set: [u32; 40] = [0u32; 40]
     page: u64 = 0
     /// What the island of the clock holds: the calendar, or the controls.
     clock_is: Panel = .Days
@@ -446,10 +489,10 @@ pub struct State {
 }
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.6.21"
+const VERSION: str = "0.6.22"
 const WIDE: f32 = 2900.0
 /// Rows that fit in Start.
-const ROWS: u64 = 8
+const ROWS: u64 = 10
 /// Notifications shown at once.
 const SHORT: f32 = 60.0
 /// `Sys.act`: turns Windows light or dark.
@@ -605,26 +648,104 @@ fn icon_id(e: Entry) -> str { if e.page { SETTINGS_APP } else { e.id.clone() } }
 fn run_app(s: State, app: u64) needs { Apps } {
     if app > 0 && app <= s.apps.len() { Apps.start(std.bytes.of_str(s.apps[app - 1].id), if s.apps[app - 1].page { 1u32 } else { 0u32 }) }
 }
+/// Start before anything is typed, unless it lists all apps.
+fn on_shelf(s: State) -> bool { s.query.len() == 0 && !s.all_apps }
 fn look_up(mut s: State) needs { Apps } {
     s.answer = sum_of(s.query)
-    let all = matches(s.apps, s.query)
-    s.total = all.len()
-    s.hits = []
+    let big = ""
     let ids = ""
-    for i in s.first..std.num.min<u64>(s.first + ROWS, all.len()) {
-        s.hits.push(all[i])
-        ids.push("${icon_id(s.apps[all[i]])}\n")
+    s.hits = []
+    s.front = 0
+    if on_shelf(s) {
+        let tiles = shelf_apps(s.apps, s.pins)
+        s.pinned = tiles.len()
+        let rows = tile_rows(s.pinned, s.installed - s.listed)
+        s.lately = std.num.min<u64>(s.installed - s.listed, recent_most(rows))
+        s.total = s.pinned + s.lately
+        s.first = shelf_first(s.first, NOWHERE, s.pinned, rows)
+        for i in s.first..std.num.min<u64>(s.first + rows * TILE_COLS, tiles.len()) {
+            s.hits.push(tiles[i])
+            big.push("${icon_id(s.apps[tiles[i]])}\n")
+        }
+        s.front = s.hits.len()
+        for i in 0..s.lately {
+            s.hits.push(s.listed + i)
+            ids.push("${s.apps[s.listed + i].id}\n")
+        }
+    } else {
+        let all = matches(s.apps, s.query)
+        s.total = all.len()
+        s.letters = if s.query.len() == 0 { letters_of(s.apps, all) } else { [] }
+        for i in s.first..std.num.min<u64>(s.first + ROWS, all.len()) {
+            s.hits.push(all[i])
+            ids.push("${icon_id(s.apps[all[i]])}\n")
+        }
     }
-    if ids.len() > 0 { Apps.want_icons(std.bytes.of_str(ids)) }
+    if big.len() > 0 { Apps.want_icons(std.bytes.of_str(big), 1u32) }
+    if ids.len() > 0 { Apps.want_icons(std.bytes.of_str(ids), 0u32) }
     s.stale = true
+}
+/// Where the chosen row of the shelf is among all its tiles and files.
+fn shelf_place(s: State) -> u64 { if s.chosen < s.front { s.first + s.chosen } else if s.chosen < s.front + s.lately { s.pinned + s.chosen - s.front } else { NOWHERE } }
+
+/// What is pinned in Start. Without a file: what is pinned to the bar, the file manager and the settings.
+fn read_pins(mut s: State) needs { Sys, Apps } {
+    if s.pins_read { return }
+    let buf: Vec<u8> = Vec.filled(65536, 0u8)
+    let n = Sys.load(5u32, mut buf)
+    if n == 0 {
+        n = Apps.pins(mut buf)
+        s.pins = shelf_in("${std.text.from_utf8_lossy(buf[0..n])}\nMicrosoft.Windows.Explorer\n${SETTINGS_APP}")
+    } else { s.pins = shelf_in(std.text.from_utf8_lossy(buf[0..n])) }
+    s.pins_read = true
+}
+fn save_pins(s: State) needs { Sys } { Sys.save(5u32, std.bytes.of_str(shelf_text(s.pins))) }
+
+/// Opens the menu of row `row`.
+fn pick_row(mut s: State, row: u64) needs { Apps } {
+    if row >= s.found.len() || s.found[row].app == 0 { return }
+    let e = s.apps[s.found[row].app - 1].clone()
+    let id = std.bytes.of_str(e.id)
+    let store = e.id.contains("!")
+    let low = std.text.lower(e.program)
+    s.pick_can = !e.page && e.place.len() == 0 && (if store { Apps.package(id) != 0u32 } else { !low.contains(":\\windows\\") && (e.program.contains(":\\") || e.id.contains(":\\") || e.borrowed) })
+    let buf: Vec<u8> = Vec.filled(65536, 0u8)
+    let n = Apps.pins(mut buf)
+    let pins = shelf_in(std.text.from_utf8_lossy(buf[0..n]))
+    s.pick_barred = shelf_has(pins, e.id) || (!e.borrowed && e.program.len() > 0 && shelf_has(pins, e.program))
+    s.sure = ""
+    s.chosen = row
+    s.pick = .Some(move e)
+}
+fn removals() -> Vec<Removal> needs { Apps } {
+    let buf: Vec<u8> = Vec.filled(512 * 1024, 0u8)
+    let n = Apps.removals(mut buf)
+    removals_in(std.text.from_utf8_lossy(buf[0..n]))
+}
+/// Uninstalls it, or says first what would go.
+fn remove_picked(mut s: State, e: Entry) needs { Apps } {
+    let store = e.id.contains("!")
+    let all = if store { [] } else { removals() }
+    let which = removal_of(all, e.name, if e.borrowed { "" } else { e.program })
+    if s.sure.len() == 0 {
+        s.sure = if store { "Uninstall ${e.name}?" } else if which is .Some(i) { "Uninstall ${removal_title(e.name, all[i])}?" } else { "Find it in Windows' list" }
+        return
+    }
+    if store { Apps.remove_package(std.bytes.of_str(e.id)) } else if which is .Some(i) {
+        let (program, args) = command_parts(to_remove(all[i].command), { p => Apps.is_file(std.bytes.of_str(p)) != 0u32 })
+        Apps.run(std.bytes.of_str(program), std.bytes.of_str(args))
+    } else { Apps.start(std.bytes.of_str("ms-settings:appsfeatures"), 1u32) }
+    s.open = .None
 }
 /// The files Windows found, in place of those from before.
 fn add_files(mut s: State) needs { Files } {
     s.apps.truncate(s.installed)
+    let known: Vec<str> = []
+    for i in s.listed..s.installed { known.push(s.apps[i].id.clone()) }
     let none: [u8; 1] = [0u8; 1]
     let buf: Vec<u8> = Vec.filled(Files.read(mut none), 0u8)
     let n = std.num.min<u64>(Files.read(mut buf), buf.len())
-    if n > 0 { for f in move files_in(std.text.from_utf8_lossy(buf[0..n])) { s.apps.push(move f) } }
+    if n > 0 { for f in move files_in(std.text.from_utf8_lossy(buf[0..n])) { if !shelf_has(known, f.id) { s.apps.push(move f) } } }
 }
 fn sync_files(mut s: State) needs { Apps, Files } {
     add_files(mut s)
@@ -637,6 +758,12 @@ fn sync_apps(mut s: State) needs { Apps, Order, Files } {
     let buf: Vec<u8> = Vec.filled(Apps.list(mut none), 0u8)
     let n = std.num.min<u64>(Apps.list(mut buf), buf.len())
     s.apps = if n > 0 { entries(std.text.from_utf8_lossy(buf[0..n])) } else { [] }
+    s.listed = s.apps.len()
+    if n > 0 && has(s, P_RECENT) {
+        let more: Vec<u8> = Vec.filled(Files.recent(mut none), 0u8)
+        let m = std.num.min<u64>(Files.recent(mut more), more.len())
+        for f in move files_in(std.text.from_utf8_lossy(more[0..m])) { s.apps.push(move f) }
+    }
     s.installed = s.apps.len()
     add_files(mut s)
     for i in 0..s.found.len() { s.found[i].app = 0 }
@@ -645,21 +772,27 @@ fn sync_apps(mut s: State) needs { Apps, Order, Files } {
 /// The rows of Start, with the pictures that are ready.
 fn sync_found(mut s: State, mut sh: ui.Window) needs { Apps, ui.WindowHost } {
     s.stale = false
-    let px: Vec<u8> = Vec.filled(64 * 64 * 4, 0u8)
+    let px: Vec<u8> = Vec.filled(96 * 96 * 4, 0u8)
     let n: u64 = 0
     while n < s.hits.len() && s.hits[n] < s.apps.len() {
         let at = s.hits[n]
         if n == s.found.len() { s.found.push(Row { app: 0, image: ui.ImageId.none(), side: 0u32, name: "", place: "" }) }
-        if s.found[n].app != at + 1 {
+        let big = n < s.front
+        if s.found[n].app != at + 1 || s.found[n].big != big {
             s.found[n].app = at + 1
+            s.found[n].big = big
             s.found[n].side = 0u32
             s.found[n].name = s.apps[at].name.clone()
             s.found[n].place = s.apps[at].place.clone()
         }
         if s.found[n].side == 0u32 {
-            s.found[n].side = Apps.icon(std.bytes.of_str(icon_id(s.apps[at])), mut px)
+            s.found[n].side = Apps.icon(std.bytes.of_str(icon_id(s.apps[at])), if big { 1u32 } else { 0u32 }, mut px)
             let side = s.found[n].side.to_u64()
-            if side > 0 { s.found[n].image = sh.replace_image(s.found[n].image, px[0..side * side * 4], side, side) }
+            if side > 0 { s.found[n].image = sh.replace_image(s.found[n].image, px[0..side * side * 4], side, side) } else {
+                // Not the picture of what was here before.
+                sh.release_image(s.found[n].image)
+                s.found[n].image = ui.ImageId.none()
+            }
         }
         n += 1
     }
@@ -1064,7 +1197,12 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Sky, User32, Sys, 
                 s.query = ""
                 s.total = 0
                 s.first = 0
-                s.chosen = 0
+                s.chosen = NOWHERE
+                s.all_apps = false
+                s.pick = .None
+                read_pins(mut s)
+                if s.apps.len() > 0 { look_up(mut s) }
+                Files.recent_ask(if has(s, P_RECENT) { 1u32 } else { 0u32 })
                 c.focus(search_id())
                 s.focus = true
             }
@@ -1115,18 +1253,87 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Sky, User32, Sys, 
         .Find { text } => {
             s.query = move text
             s.first = 0
-            s.chosen = 0
+            s.chosen = if on_shelf(s) { NOWHERE } else { 0 }
+            s.pick = .None
             look_up(mut s)
             // Files from the last answer that still fit stay until there is a new one.
             Files.ask(std.bytes.of_str(file_question(s.query)), std.bytes.of_str(s.query))
         }
-        .FindMove { by } => {
+        .FindStep { x, y } => if on_shelf(s) {
+            let to = shelf_step(shelf_place(s), x, y, s.pinned, s.lately)
+            if to < s.total {
+                s.first = shelf_first(s.first, to, s.pinned, tile_rows(s.pinned, s.lately))
+                look_up(mut s)
+                s.chosen = if to < s.pinned { to - s.first } else { s.front + to - s.pinned }
+            }
+        } else {
             // The row after the last app is the web.
             let most = s.total.to_i64() - 1 + (if s.query.len() > 0 { 1i64 } else { 0i64 })
-            let to = std.num.clamp<i64>((s.first + s.chosen).to_i64() + by, 0, std.num.max<i64>(most, 0)).to_u64()
+            let to = std.num.clamp<i64>((s.first + s.chosen).to_i64() + y, 0, std.num.max<i64>(most, 0)).to_u64()
             if to < s.first { s.first = to } else if to >= s.first + ROWS && to < s.total { s.first = to + 1 - ROWS }
             s.chosen = to - s.first
             look_up(mut s)
+        }
+        .FindWheel { by } => if s.pick.is_none() {
+            if on_shelf(s) {
+                let was = s.first
+                s.first = std.num.max<i64>(s.first.to_i64() + by * TILE_COLS.to_i64(), 0).to_u64()
+                look_up(mut s)
+                if s.first != was { s.chosen = NOWHERE }
+            } else {
+                s.first = std.num.clamp<i64>(s.first.to_i64() + by * 3, 0, std.num.max<i64>(s.total.to_i64() - ROWS.to_i64(), 0)).to_u64()
+                look_up(mut s)
+            }
+        }
+        .FindJump { at } => {
+            s.first = std.num.min<u64>(at, if s.total > ROWS { s.total - ROWS } else { 0 })
+            s.chosen = at - s.first
+            look_up(mut s)
+            c.focus(search_id())
+        }
+        .AllApps { on } => {
+            s.all_apps = on
+            s.first = 0
+            s.chosen = if on { 0 } else { NOWHERE }
+            look_up(mut s)
+            c.focus(search_id())
+        }
+        .Pick { row, x, y } => {
+            s.pick_x = x
+            s.pick_y = y
+            pick_row(mut s, row)
+        }
+        .PickOff => {
+            s.pick = .None
+            c.focus(search_id())
+        }
+        .PickDo { what } => {
+            let e = s.pick.clone() ?? return
+            let id = std.bytes.of_str(e.id)
+            if what == DO_REMOVE { remove_picked(mut s, e) } else if what == DO_SHELF || what == DO_FIRST {
+                let low = std.text.lower(e.id)
+                let there = shelf_has(s.pins, e.id)
+                s.pins = s.pins.filter({ p => std.text.lower(p) != low })
+                if what == DO_FIRST { let _ = try s.pins.insert(0, e.id.clone()) } else if !there { s.pins.push(e.id.clone()) }
+                save_pins(s)
+                look_up(mut s)
+                if on_shelf(s) { s.chosen = NOWHERE }
+                c.focus(search_id())
+            } else if what == DO_BAR {
+                Apps.pin(id)
+                c.focus(search_id())
+            } else if what == DO_PATH { Clips.copy(id); s.open = .None } else if what == DO_WHERE {
+                Files.show(if e.place.len() > 0 || !e.program.contains(":\\") { id } else { std.bytes.of_str(e.program) })
+                s.open = .None
+            } else {
+                Apps.start(id, if what == DO_ADMIN { 2u32 } else if e.page { 1u32 } else { 0u32 })
+                s.open = .None
+            }
+            s.pick = if what == DO_REMOVE && s.open == .Start { .Some(move e) } else { .None }
+        }
+        .Account => {
+            Apps.start(std.bytes.of_str("ms-settings:yourinfo"), 1u32)
+            s.open = .None
         }
         .FindRun { row } => {
             if row < s.found.len() { run_app(s, s.found[row].app) } else if s.answer.len() > 0 { Clips.copy(std.bytes.of_str(s.answer)) } else if s.query.len() > 0 { Apps.start(std.bytes.of_str(web_address(s.query)), 1u32) }
@@ -1391,8 +1598,10 @@ pub fn main() -> u8 {
                     }
                     let apps = Apps.list_rev()
                     let icons = Apps.icon_rev()
-                    if apps != s.apps_rev || icons != s.icon_rev {
-                        if apps != s.apps_rev && s.open == .Start { sync_apps(mut s) }
+                    let recent = Files.recent_rev()
+                    if apps != s.apps_rev || icons != s.icon_rev || recent != s.recent_rev {
+                        if s.open == .Start && (apps != s.apps_rev || recent != s.recent_rev && s.installed > 0) { sync_apps(mut s) }
+                        s.recent_rev = recent
                         s.apps_rev = apps
                         s.icon_rev = icons
                         sync_found(mut s, mut sh)
@@ -1459,6 +1668,10 @@ pub fn main() -> u8 {
             if !s.tall && s.apps.len() > 0 {
                 s.apps = []
                 s.installed = 0
+                s.listed = 0
+                s.letters = []
+                s.pick = .None
+                Files.recent_ask(0u32)
                 s.hits = []
                 r.with_window(.Bar, |mut sh| sync_found(mut s, mut sh))
             }

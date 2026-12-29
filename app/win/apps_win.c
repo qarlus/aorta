@@ -10,12 +10,15 @@
 #include <propsys.h>
 #include <propvarutil.h>
 #include <appmodel.h>
+#include <roapi.h>
+#include <winstring.h>
+#include <windows.management.deployment.h>
 #include <shlwapi.h>
 #include <math.h>
 #include <stdio.h>
 
 enum { MAX_TASKS = 48, MAX_WINS = 24, MAX_KNOWN = 256, MAX_FACES = 512, KEY = 320, NAME = 96, SETTLE_MS = 40 };
-enum { DO_PIN = WM_APP + 1, DO_LIST, DO_ICONS, DO_DROP, DO_MOVE };
+enum { DO_PIN = WM_APP + 1, DO_LIST, DO_ICONS, DO_DROP, DO_MOVE, DO_PIN_APP };
 
 static const PROPERTYKEY k_target = { { 0xb9b4b3fc, 0x2b51, 0x4a42, { 0xb5, 0xd8, 0x32, 0x41, 0x46, 0xaf, 0xcf, 0x25 } }, 2 };
 static const PROPERTYKEY k_args = { { 0x436f2667, 0x14e2, 0x4feb, { 0xb3, 0x0a, 0x14, 0x6c, 0x53, 0xb5, 0xb6, 0x74 } }, 100 };
@@ -44,8 +47,8 @@ typedef struct Task {
     uint8_t *px;
 } Task;
 typedef struct Owner { HWND h; wchar_t id[KEY], exe[MAX_PATH]; } Owner;
-typedef struct App { wchar_t *id, *program, *name; } App;
-typedef struct Face { wchar_t id[KEY]; uint8_t *px; bool looked; } Face;
+typedef struct App { wchar_t *id, *program, *name; bool borrowed; } App;  // borrowed: a page or a tool that somebody else's program opens
+typedef struct Face { wchar_t id[KEY]; uint8_t *px; bool looked, big; } Face;
 
 static SRWLOCK g_mu = SRWLOCK_INIT;
 static Task g_tasks[MAX_TASKS];
@@ -53,7 +56,7 @@ static uint32_t g_count, g_next_id = 1;
 static volatile LONG g_rev, g_list_rev, g_icon_rev;
 static HWND g_me, g_front;                        // g_front: the last window in front that has a button
 static DWORD g_thread;
-static uint32_t g_icon = 26, g_row_icon = 26;     // Pixels
+static uint32_t g_icon = 26, g_row_icon = 26, g_tile_icon = 40; // Pixels
 static Owner g_known[MAX_KNOWN];
 static uint32_t g_known_n;
 static App *g_apps;
@@ -562,18 +565,19 @@ static void list_apps(void) {
         IShellItem *one = NULL;
         while (n < 4000 && IEnumShellItems_Next(e, 1, &one, NULL) == S_OK && one) {
             IShellItem2 *it = NULL;
-            wchar_t id[KEY], name[256], target[MAX_PATH];
+            wchar_t id[KEY], name[256], target[MAX_PATH], args[8];
             if (SUCCEEDED(IShellItem_QueryInterface(one, &k_item2, (void **)&it)) && it) {
                 name_of(it, SIGDN_PARENTRELATIVEPARSING, id, KEY);
                 name_of(it, SIGDN_NORMALDISPLAY, name, 256);
                 text_of(it, &k_target, target, MAX_PATH);
+                text_of(it, &k_args, args, 8);
                 if (id[0] && name[0]) {
                     if (n == cap) {
                         App *more = realloc(v, (cap = cap ? cap * 2 : 128) * sizeof(App));
                         if (!more) { drop(it); drop(one); break; }
                         v = more;
                     }
-                    v[n++] = (App){ .id = copy(id), .program = copy(target), .name = copy(name) };
+                    v[n++] = (App){ .id = copy(id), .program = copy(target), .name = copy(name), .borrowed = args[0] != 0 };
                 }
                 drop(it);
             }
@@ -603,10 +607,11 @@ static void find_icons(void) {
         uint32_t at = 0;
         AcquireSRWLockExclusive(&g_mu);
         while (at < g_face_n && g_faces[at].looked) at++;
+        bool big = at < g_face_n && g_faces[at].big;
         if (at < g_face_n) { g_faces[at].looked = true; memcpy(id, g_faces[at].id, sizeof id); }
         ReleaseSRWLockExclusive(&g_mu);
         if (!id[0]) return;
-        uint8_t *px = item_icon(id, (int)g_row_icon);
+        uint8_t *px = item_icon(id, (int)(big ? g_tile_icon : g_row_icon));
         AcquireSRWLockExclusive(&g_mu);
         g_faces[at].px = px;                      // Only this thread takes them away.
         ReleaseSRWLockExclusive(&g_mu);
@@ -658,6 +663,33 @@ static void toggle_pin(uint32_t id) {
     announce();
 }
 
+// Pins an installed app to the bar by its id, or takes it off again.
+static void pin_app(const wchar_t *id) {
+    wchar_t program[MAX_PATH] = L"";
+    int best = 0;
+    uint32_t at = 0;
+    for (uint32_t k = 0; k < g_app_n; k++) if (same(g_apps[k].id, id) && !g_apps[k].borrowed) (void)wcsncpy_s(program, MAX_PATH, g_apps[k].program, _TRUNCATE);
+    for (uint32_t i = 0; i < g_count; i++) {
+        int f = same(g_tasks[i].key, id) ? 1 : is_path(g_tasks[i].key) && program[0] && same(g_tasks[i].key, program) ? 2 : 0;
+        if (f && (!best || f < best)) { best = f; at = i; }
+    }
+    if (best) { toggle_pin(g_tasks[at].pub.id); return; }
+    uint32_t before = g_count;
+    add_pin(id);
+    if (g_count == before) return;
+    // To the other pins, in front of what is only open.
+    AcquireSRWLockExclusive(&g_mu);
+    Task t = g_tasks[before];
+    uint32_t pins = 0;
+    for (uint32_t k = 0; k < before; k++) if (g_tasks[k].pub.pinned) pins++;
+    memmove(&g_tasks[pins + 1], &g_tasks[pins], (before - pins) * sizeof(Task));
+    g_tasks[pins] = t;
+    ReleaseSRWLockExclusive(&g_mu);
+    save_pins();
+    scan();
+    announce();
+}
+
 // Puts an app at place `to` in the row. Pins stay in front of what is only open.
 static void move_task(uint32_t id, uint32_t to) {
     uint32_t i = 0, pins = 0;
@@ -699,6 +731,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case DO_PIN: toggle_pin((uint32_t)w); return 0;
     case DO_MOVE: move_task((uint32_t)w, (uint32_t)l); return 0;
+    case DO_PIN_APP: pin_app((wchar_t *)w); free((void *)w); return 0;
     case DO_LIST: if (!g_apps || GetTickCount64() - g_listed > 30000) list_apps(); return 0;
     case DO_ICONS: find_icons(); return 0;
     case DO_DROP: { // Start has closed: what it needed goes.
@@ -734,6 +767,7 @@ static DWORD WINAPI run(void *arg) {
     UINT dpi = GetDpiForSystem();
     g_icon = g_row_icon = (uint32_t)MulDiv(26, (int)(dpi ? dpi : 96), 96);
     if (g_icon > 64) g_icon = g_row_icon = 64;
+    g_tile_icon = min(96u, (uint32_t)MulDiv(40, (int)(dpi ? dpi : 96), 96));
     load_pins();
     g_me = CreateWindowExW(WS_EX_TOOLWINDOW, L"AortaApps", NULL, WS_POPUP, 0, 0, 0, 0, NULL, NULL, me, NULL);
     if (!g_me) return 1;
@@ -801,26 +835,28 @@ void bar_name_of(const wchar_t *id, char *out, int cap) {
 uint8_t *bar_icon_of(const wchar_t *id, uint32_t *side) { *side = g_row_icon; return item_icon(id, (int)g_row_icon); }
 
 enum { ADDRESS = 2100 };                          // Windows takes no longer ones.
-typedef struct { bool link; wchar_t key[ADDRESS]; } Start;
+typedef struct { bool link, admin; wchar_t key[ADDRESS]; } Start;
 static DWORD WINAPI launch(void *arg) {
     Start *s = arg;
     wchar_t what[ADDRESS + 24];
     (void)CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    if (swprintf_s(what, ADDRESS + 24, s->link || is_path(s->key) ? L"%s" : L"shell:AppsFolder\\%s", s->key) > 0) (void)ShellExecuteW(NULL, NULL, what, NULL, NULL, SW_SHOWNORMAL);
+    if (swprintf_s(what, ADDRESS + 24, s->link || is_path(s->key) ? L"%s" : L"shell:AppsFolder\\%s", s->key) > 0) (void)ShellExecuteW(NULL, s->admin ? L"runas" : NULL, what, NULL, NULL, SW_SHOWNORMAL);
     CoUninitialize();
     free(s);
     return 0;
 }
-// Opens a link, or starts an app by its id or path.
-void bar_open(const wchar_t *key, bool link) {
+// Opens a link, or starts an app by its id or path, as administrator if asked to.
+static void open_as(const wchar_t *key, bool link, bool admin) {
     Start *s = malloc(sizeof *s);
     if (!s) return;
     s->link = link;
+    s->admin = admin;
     (void)wcsncpy_s(s->key, ADDRESS, key, _TRUNCATE);
     (void)AllowSetForegroundWindow(ASFW_ANY);
     HANDLE h = CreateThread(NULL, 512 * 1024, launch, s, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
     if (h) (void)CloseHandle(h); else free(s);
 }
+void bar_open(const wchar_t *key, bool link) { open_as(key, link, false); }
 
 HWND bar_task_window(uint32_t id, uint64_t i, uint32_t *count) { return window_at(id, i, count); }
 
@@ -889,53 +925,223 @@ void bar_task_do(uint32_t id, uint32_t what, uint64_t i) {
 // Start opens or closes.
 void bar_find_open(uint32_t on) { (void)PostMessageW(g_me, on ? DO_LIST : DO_DROP, 0, 0); }
 
-// The installed apps as text: id, name and program with tabs between, one to a line. Says how long that is.
+// The installed apps as text: id, name, program and whether it is somebody else's (1) with tabs between, one to a line. Says how long that is.
 size_t bar_list(uint8_t *out, size_t cap) {
     size_t n = 0;
     AcquireSRWLockShared(&g_mu);
     for (uint32_t i = 0; i < g_app_n; i++) {
-        const wchar_t *part[3] = { g_apps[i].id, g_apps[i].name, g_apps[i].program };
-        for (int k = 0; k < 3; k++) {
+        const wchar_t *part[4] = { g_apps[i].id, g_apps[i].name, g_apps[i].program, g_apps[i].borrowed ? L"1" : L"0" };
+        for (int k = 0; k < 4; k++) {
             int len = part[k] ? (int)wcslen(part[k]) : 0, m = len ? WideCharToMultiByte(CP_UTF8, 0, part[k], len, NULL, 0, NULL, NULL) : 0;
-            if (n + (size_t)m + 1 <= cap) { if (m) (void)WideCharToMultiByte(CP_UTF8, 0, part[k], len, (char *)out + n, m, NULL, NULL); out[n + (size_t)m] = k < 2 ? '\t' : '\n'; }
+            if (n + (size_t)m + 1 <= cap) { if (m) (void)WideCharToMultiByte(CP_UTF8, 0, part[k], len, (char *)out + n, m, NULL, NULL); out[n + (size_t)m] = k < 3 ? '\t' : '\n'; }
             n += (size_t)m + 1;
         }
     }
     ReleaseSRWLockShared(&g_mu);
     return n;
 }
-static uint32_t face_at(const wchar_t *id) { uint32_t i = 0; while (i < g_face_n && wcscmp(g_faces[i].id, id) != 0) i++; return i; }
+static uint32_t face_at(const wchar_t *id, bool big) { uint32_t i = 0; while (i < g_face_n && (g_faces[i].big != big || wcscmp(g_faces[i].id, id) != 0)) i++; return i; }
 static bool wide_id(const uint8_t *s, size_t n, wchar_t out[KEY]) {
     int m = n && n < KEY * 3 ? MultiByteToWideChar(CP_UTF8, 0, (const char *)s, (int)n, out, KEY - 1) : 0;
     out[m > 0 ? m : 0] = 0;
     return m > 0;
 }
-void bar_want_icons(const uint8_t *ids, size_t len) {
+// big: as large as for the pinned apps in Start.
+void bar_want_icons(const uint8_t *ids, size_t len, uint32_t big) {
     AcquireSRWLockExclusive(&g_mu);
     if (!g_faces) g_faces = calloc(MAX_FACES, sizeof *g_faces);
     for (size_t i = 0; g_faces && i < len && g_face_n < MAX_FACES;) {
         const uint8_t *end = memchr(ids + i, '\n', len - i);
         size_t n = end ? (size_t)(end - ids) - i : len - i;
         wchar_t id[KEY];
-        if (wide_id(ids + i, n, id) && face_at(id) == g_face_n) (void)wcscpy_s(g_faces[g_face_n++].id, KEY, id);
+        if (wide_id(ids + i, n, id) && face_at(id, big != 0) == g_face_n) { g_faces[g_face_n].big = big != 0; (void)wcscpy_s(g_faces[g_face_n++].id, KEY, id); }
         i += n + 1;
     }
     ReleaseSRWLockExclusive(&g_mu);
     (void)PostMessageW(g_me, DO_ICONS, 0, 0);
 }
 // Its side, or 0 while it isn't there.
-uint32_t bar_icon(const uint8_t *s, size_t len, uint8_t *px, size_t cap) {
+uint32_t bar_icon(const uint8_t *s, size_t len, uint32_t big, uint8_t *px, size_t cap) {
     wchar_t id[KEY];
-    uint32_t side = 0;
-    if (!wide_id(s, len, id) || cap < g_row_icon * g_row_icon * 4) return 0;
+    uint32_t side = 0, full = big ? g_tile_icon : g_row_icon;
+    if (!wide_id(s, len, id) || cap < full * full * 4) return 0;
     AcquireSRWLockShared(&g_mu);
-    uint32_t i = face_at(id);
-    if (i < g_face_n && g_faces[i].px) { side = g_row_icon; memcpy(px, g_faces[i].px, side * side * 4); }
+    uint32_t i = face_at(id, big != 0);
+    if (i < g_face_n && g_faces[i].px) { side = full; memcpy(px, g_faces[i].px, side * side * 4); }
     ReleaseSRWLockShared(&g_mu);
     return side;
 }
-void bar_start_app(const uint8_t *what, size_t len, uint32_t link) {
+// In a test what Start would do is only written down.
+static bool noted(const char *how, const uint8_t *what, size_t len) {
+    if (!GetEnvironmentVariableW(L"AORTA_DATA", NULL, 0)) return false;
+    char text[2200];
+    wchar_t path[MAX_PATH + 40];
+    int n = snprintf(text, sizeof text, "%s %.*s", how, (int)min(len, 2100u), (const char *)what);
+    if (n > 0 && bar_data_path(L"opened.txt", path, true)) bar_write(path, text, strlen(text));
+    return true;
+}
+// how: 0 an app, a file or a page, 1 a link, 2 as administrator
+void bar_start_app(const uint8_t *what, size_t len, uint32_t how) {
+    static const char *const k_how[] = { "start", "link", "admin" };
     wchar_t w[1024];
     int n = len ? MultiByteToWideChar(CP_UTF8, 0, (const char *)what, (int)len, w, 1023) : 0;
-    if (n > 0) { w[n] = 0; bar_open(w, link != 0); }
+    if (n > 0 && how < 3 && !noted(k_how[how], what, len)) { w[n] = 0; open_as(w, how == 1, how == 2); }
+}
+
+// ---- What the menu of an app in Start can do ----
+
+// The keys of the apps that are pinned to the bar, one to a line.
+size_t bar_pins(uint8_t *out, size_t cap) {
+    size_t n = 0;
+    AcquireSRWLockShared(&g_mu);
+    for (uint32_t i = 0; i < g_count; i++) if (g_tasks[i].pub.pinned) {
+        int m = n < cap ? WideCharToMultiByte(CP_UTF8, 0, g_tasks[i].key, -1, (char *)out + n, (int)(cap - n), NULL, NULL) : 0;
+        if (m <= 1) continue;
+        n += (size_t)m;
+        out[n - 1] = '\n';
+    }
+    ReleaseSRWLockShared(&g_mu);
+    return n;
+}
+void bar_pin_app(const uint8_t *s, size_t len) {
+    wchar_t *id = calloc(KEY, sizeof *id);
+    if (!id) return;
+    if (!wide_id(s, len, id) || !g_me || !PostMessageW(g_me, DO_PIN_APP, (WPARAM)id, 0)) free(id);
+}
+
+// The full name of the package an app id belongs to, if Windows lets go of it.
+static bool package_of(const wchar_t *id, wchar_t full[PACKAGE_FULL_NAME_MAX_LENGTH + 1]) {
+    wchar_t family[KEY], *names[1] = { NULL }, room[PACKAGE_FULL_NAME_MAX_LENGTH + 1];
+    UINT32 count = 1, len = ARRAYSIZE(room);
+    PackageOrigin from = PackageOrigin_Unknown;
+    (void)wcsncpy_s(family, KEY, id, _TRUNCATE);
+    wchar_t *bang = wcschr(family, L'!');
+    if (!bang) return false;
+    *bang = 0;
+    if (GetPackagesByPackageFamily(family, &count, names, &len, room) != ERROR_SUCCESS || count != 1) return false;
+    // These come from the Store, but Windows says no.
+    if (StrCmpNIW(names[0], L"Microsoft.SecHealthUI_", 22) == 0 || StrCmpNIW(names[0], L"Microsoft.DesktopAppInstaller_", 30) == 0) return false;
+    // The import library of the SDK for this one is not among those the linker finds.
+    LONG (WINAPI *origin)(PCWSTR, PackageOrigin *) = (LONG (WINAPI *)(PCWSTR, PackageOrigin *))(void *)GetProcAddress(GetModuleHandleW(L"kernelbase.dll"), "GetStagedPackageOrigin");
+    if (!origin || origin(names[0], &from) != ERROR_SUCCESS || from == PackageOrigin_Inbox) return false;
+    return wcscpy_s(full, PACKAGE_FULL_NAME_MAX_LENGTH + 1, names[0]) == 0;
+}
+uint32_t bar_package(const uint8_t *s, size_t len) {
+    wchar_t id[KEY], full[PACKAGE_FULL_NAME_MAX_LENGTH + 1];
+    return wide_id(s, len, id) && package_of(id, full);
+}
+
+static const GUID k_manager = { 0x9a7d4b65, 0x5e8f, 0x4fc7, { 0xa2, 0xe5, 0x7f, 0x69, 0x25, 0xcb, 0x8b, 0x53 } };
+static const GUID k_info = { 0x00000036, 0x0000, 0x0000, { 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
+static bool take_off(const wchar_t *full) {
+    static const wchar_t k_class[] = L"Windows.Management.Deployment.PackageManager";
+    typedef __x_ABI_CWindows_CManagement_CDeployment_CIPackageManager Manager;
+    HSTRING_HEADER h, h2;
+    HSTRING class = NULL, name = NULL;
+    IInspectable *any = NULL;
+    Manager *m = NULL;
+    IAsyncInfo *info = NULL;
+    AsyncStatus st = Error;
+    __FIAsyncOperationWithProgress_2_Windows__CManagement__CDeployment__CDeploymentResult_Windows__CManagement__CDeployment__CDeploymentProgress *op = NULL;
+    if (SUCCEEDED(WindowsCreateStringReference(k_class, ARRAYSIZE(k_class) - 1, &h, &class)) && SUCCEEDED(WindowsCreateStringReference(full, (UINT32)wcslen(full), &h2, &name))
+        && SUCCEEDED(RoActivateInstance(class, &any)) && SUCCEEDED(IUnknown_QueryInterface((IUnknown *)any, &k_manager, (void **)&m))
+        && SUCCEEDED(m->lpVtbl->RemovePackageAsync(m, name, &op)) && op && SUCCEEDED(IUnknown_QueryInterface((IUnknown *)op, &k_info, (void **)&info))) {
+        for (ULONGLONG end = GetTickCount64() + 180000; SUCCEEDED(info->lpVtbl->get_Status(info, &st)) && st == Started && GetTickCount64() < end;) Sleep(100);
+    }
+    drop(info); drop(op); drop(m); drop(any);
+    return st == Completed || st == Started;
+}
+static DWORD WINAPI removing(void *arg) {
+    wchar_t *full = arg;
+    if (SUCCEEDED(CoInitializeEx(NULL, COINIT_MULTITHREADED))) {
+        // Windows' own list says why it doesn't want to.
+        if (!take_off(full)) bar_open(L"ms-settings:appsfeatures", true);
+        CoUninitialize();
+    }
+    free(full);
+    return 0;
+}
+// Takes an app from the Store off this PC.
+void bar_remove_package(const uint8_t *s, size_t len) {
+    wchar_t id[KEY], full[PACKAGE_FULL_NAME_MAX_LENGTH + 1];
+    if (noted("remove", s, len) || !wide_id(s, len, id) || !package_of(id, full)) return;
+    wchar_t *own = _wcsdup(full);
+    HANDLE t = own ? CreateThread(NULL, 512 * 1024, removing, own, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL) : NULL;
+    if (t) (void)CloseHandle(t); else free(own);
+}
+
+typedef struct { wchar_t program[MAX_PATH], args[ADDRESS]; } Command;
+static DWORD WINAPI running(void *arg) {
+    Command *c = arg;
+    (void)CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    (void)ShellExecuteW(NULL, NULL, c->program, c->args[0] ? c->args : NULL, NULL, SW_SHOWNORMAL);
+    CoUninitialize();
+    free(c);
+    return 0;
+}
+// Runs an uninstaller, which asks its own questions.
+void bar_run(const uint8_t *program, size_t len, const uint8_t *args, size_t args_len) {
+    Command *c = calloc(1, sizeof *c);
+    if (!c || !len || args_len >= ADDRESS || noted("run", program, len) || MultiByteToWideChar(CP_UTF8, 0, (const char *)program, (int)len, c->program, MAX_PATH - 1) <= 0) { free(c); return; }
+    if (args_len) (void)MultiByteToWideChar(CP_UTF8, 0, (const char *)args, (int)args_len, c->args, ADDRESS - 1);
+    (void)AllowSetForegroundWindow(ASFW_ANY);
+    HANDLE t = CreateThread(NULL, 512 * 1024, running, c, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+    if (t) (void)CloseHandle(t); else free(c);
+}
+uint32_t bar_is_file(const uint8_t *path, size_t len) {
+    wchar_t w[MAX_PATH];
+    int n = len ? MultiByteToWideChar(CP_UTF8, 0, (const char *)path, (int)len, w, MAX_PATH - 1) : 0;
+    w[n > 0 ? n : 0] = 0;
+    DWORD a = n > 0 ? GetFileAttributesW(w) : INVALID_FILE_ATTRIBUTES;
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+// What Windows' list of installed programs says about each: name, folder, icon and the command that removes it, with tabs between, one to a line.
+static size_t reg_words(HKEY k, const wchar_t *value, char *out, size_t cap) {
+    wchar_t w[1024];
+    DWORD size = sizeof w;
+    if (RegGetValueW(k, NULL, value, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, NULL, w, &size) != ERROR_SUCCESS) return 0;
+    for (wchar_t *p = w; *p; p++) if (*p == L'\t' || *p == L'\n' || *p == L'\r') *p = L' ';
+    int m = WideCharToMultiByte(CP_UTF8, 0, w, -1, out, (int)cap, NULL, NULL);
+    return m > 0 ? (size_t)m - 1 : 0;
+}
+static bool reg_on(HKEY k, const wchar_t *value) {
+    DWORD v = 0, size = sizeof v;
+    return RegGetValueW(k, NULL, value, RRF_RT_REG_DWORD, NULL, &v, &size) == ERROR_SUCCESS && v == 1;
+}
+size_t bar_removals(uint8_t *out, size_t cap) {
+    static const struct { HKEY root; const wchar_t *at; } k_lists[] = {
+        { HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall" },
+        { HKEY_LOCAL_MACHINE, L"SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall" },
+        { HKEY_CURRENT_USER, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall" },
+    };
+    enum { LINE = 4 * 3072 + 8 };
+    char *t = (char *)out;
+    size_t n = 0;
+    for (int l = 0; l < 3; l++) {
+        HKEY list = NULL, k = NULL;
+        wchar_t name[256];
+        if (RegOpenKeyExW(k_lists[l].root, k_lists[l].at, 0, KEY_READ | KEY_WOW64_64KEY, &list) != ERROR_SUCCESS) continue;
+        for (DWORD i = 0, len = 256; n + LINE < cap && RegEnumKeyExW(list, i, name, &len, NULL, NULL, NULL, NULL) == ERROR_SUCCESS; i++, len = 256) {
+            char parent[8];
+            if (RegOpenKeyExW(list, name, 0, KEY_READ, &k) != ERROR_SUCCESS) continue;
+            size_t from = n, m = reg_words(k, L"DisplayName", t + n, 3072);
+            if (m && !reg_on(k, L"SystemComponent") && !reg_on(k, L"NoRemove") && reg_words(k, L"ParentKeyName", parent, sizeof parent) == 0) {
+                n += m;
+                t[n++] = '\t';
+                n += reg_words(k, L"InstallLocation", t + n, 3072);
+                t[n++] = '\t';
+                n += reg_words(k, L"DisplayIcon", t + n, 3072);
+                t[n++] = '\t';
+                m = reg_words(k, L"UninstallString", t + n, 3072);
+                if (!m && reg_on(k, L"WindowsInstaller")) m = (size_t)max(0, snprintf(t + n, 3072, "MsiExec.exe /X%ls", name));
+                n += m;
+                t[n++] = '\n';
+                if (!m) n = from;
+            }
+            (void)RegCloseKey(k);
+        }
+        (void)RegCloseKey(list);
+    }
+    return n;
 }
