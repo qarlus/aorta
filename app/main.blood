@@ -511,7 +511,7 @@ pub struct State {
 }
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.6.23"
+const VERSION: str = "0.6.24"
 const WIDE: f32 = 2900.0
 /// Rows that fit in Start.
 const ROWS: u64 = 10
@@ -1752,6 +1752,10 @@ pub fn main() -> u8 {
                 s.apps = []
                 s.installed = 0
                 s.listed = 0
+                s.front = 0
+                s.lately = 0
+                s.pinned = 0
+                s.total = 0
                 s.letters = []
                 s.pick = .None
                 Files.recent_ask(0u32)

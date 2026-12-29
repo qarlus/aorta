@@ -119,20 +119,22 @@ fn start_head(mut v: ui.View<Msg>, key: str, a: f32, name: str, more: str, go: s
 /// Before anything is typed: the pinned apps, and the files that were open lately.
 fn shelf(mut v: ui.View<Msg>, s: State, q: f32) {
     let a = part(s, q, 1, 4)
-    let recent = s.found.len() - s.front
+    // How many there should be is known a moment before the rows are.
+    let front = std.num.min<u64>(s.front, s.found.len())
+    let recent = s.found.len() - front
     let rows = tile_rows(s.pinned, s.lately)
     let hidden = s.pinned > rows * TILE_COLS
-    start_head(mut v, "pins", a, "Pinned", if hidden { "${s.first + 1} to ${s.first + s.front} of ${s.pinned}" } else { "" }, "All apps", true)
+    start_head(mut v, "pins", a, "Pinned", if hidden { "${s.first + 1} to ${s.first + front} of ${s.pinned}" } else { "" }, "All apps", true)
     v.col("tiles", ui.Box { w: .Fixed(START_IN), h: .Fixed(rows.to_f32() * (TILE_H + 4.0)), gap: 4.0 }) { mut v =>
-        if s.front == 0 {
+        if front == 0 {
             v.row("none", ui.Box { w: .Fixed(START_IN), h: .Fixed(ROW_H), align: .Center, pad: ui.Insets.xy(9.0, 0.0) }) { mut v => line(mut v, "t", if s.installed == 0 { "Reading your apps..." } else { "Right-click an app to pin it here" }, 13.0, 0u8, white(0.5)) }
         }
         for r in 0..rows {
-            if r * TILE_COLS >= s.front { continue }
+            if r * TILE_COLS >= front { continue }
             v.row_ix(r, ui.Box { w: .Fixed(START_IN), h: .Fixed(TILE_H), gap: 4.0 }) { mut v =>
                 for c in 0..TILE_COLS {
                     let i = r * TILE_COLS + c
-                    if i < s.front { app_tile(mut v, s, i, a, 14.0 + c.to_f32() * (TILE_W + 4.0), START_AT + HEAD_H + r.to_f32() * (TILE_H + 4.0)) }
+                    if i < front { app_tile(mut v, s, i, a, 14.0 + c.to_f32() * (TILE_W + 4.0), START_AT + HEAD_H + r.to_f32() * (TILE_H + 4.0)) }
                 }
             }
         }
@@ -144,7 +146,7 @@ fn shelf(mut v: ui.View<Msg>, s: State, q: f32) {
     for r in 0..(recent + 1) / RECENT_COLS {
         v.row_ix(100 + r, ui.Box { w: .Fixed(START_IN), h: .Fixed(44.0), gap: 8.0 }) { mut v =>
             for c in 0..RECENT_COLS {
-                let i = s.front + r * RECENT_COLS + c
+                let i = front + r * RECENT_COLS + c
                 if i < s.found.len() { recent_cell(mut v, s, i, b, 14.0 + c.to_f32() * (START_IN + 8.0) / 2.0, top + r.to_f32() * 44.0) }
             }
         }
