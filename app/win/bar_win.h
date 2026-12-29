@@ -111,6 +111,8 @@ bool bar_has_button(HWND h);                      // Whether a window belongs in
 uint8_t *bar_window_icon(HWND h, uint32_t *side, char name[96]); // The icon of its app, to be freed, and the name
 uint8_t *bar_window_big_icon(HWND h, uint32_t want, uint32_t *side); // From a thread with COM
 void aorta_switch_size(float wide, float high, float *size, size_t two);
+void aorta_switch_part(float w, float h, float wide, float high, float *out, size_t four);
+uint64_t aorta_switch_title(const uint8_t *title, size_t title_n, const uint8_t *app, size_t app_n, uint8_t *out, size_t cap);
 uint64_t aorta_switch_after(uint64_t n, uint64_t at, uint32_t way);
 uint64_t aorta_switch_first(uint64_t n, uint64_t room, uint64_t at, uint64_t first);
 uint32_t aorta_window_meant(const uint8_t *typed, size_t typed_n, const uint8_t *title, size_t title_n, const uint8_t *app, size_t app_n);

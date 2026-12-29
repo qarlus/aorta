@@ -9,8 +9,8 @@
 #include <objbase.h>
 #include <stdio.h>
 
-enum { WM_KEY_ = WM_APP + 1, T_SHOW = 1, T_ALT, T_FRESH, MOST = 64, RECENT = 64, TYPED = 40, EDGE = 12, LIST = 420, ROW = 40, FIND = 40, UNDER_FIND = 8, CLOSE = 24, ICON = 22, BIG = 96, SOLID = 238, MOVED = -100000, QUICK_MS = 90 };
-typedef struct Win { HWND h; HTHUMBNAIL pic; wchar_t title[160]; char title8[320], app[96]; uint8_t *icon, *big; uint32_t side, big_side; bool tucked; } Win;
+enum { WM_KEY_ = WM_APP + 1, T_SHOW = 1, T_ALT, T_FRESH, MOST = 64, RECENT = 64, TYPED = 40, EDGE = 12, LIST = 400, ROW = 52, FIND = 40, UNDER_FIND = 8, CLOSE = 24, ICON = 28, BIG = 96, SOLID = 238, MOVED = -100000, QUICK_MS = 90 };
+typedef struct Win { HWND h; HTHUMBNAIL pic; wchar_t title[160], name[96]; char title8[480], app[96]; uint8_t *icon, *big; uint32_t side, big_side; bool tucked; } Win;
 
 static HWND g_me;
 static DWORD g_thread;
@@ -26,7 +26,7 @@ static bool g_open, g_shown, g_on_x, g_seen, g_test; // g_seen: Windows has a pi
 static int g_hot = -1;
 static POINT g_mouse;
 static RECT g_screen;
-static HFONT g_font, g_signs;
+static HFONT g_font, g_less, g_signs;
 static HDC g_dc;
 static HBITMAP g_bitmap;
 static HGDIOBJ g_old;
@@ -35,8 +35,8 @@ static int g_w, g_h;
 
 bool bar_switching(void) { return g_begun != g_ended; }
 static int px(float pt) { return (int)(pt * g_scale + 0.5f); }
-static uint32_t room(void) { return (uint32_t)((g_size[1] - FIND - UNDER_FIND + 1) / ROW); } // Rows
-static RECT well(void) { return (RECT){ px(EDGE + LIST + EDGE), px(EDGE), g_w - px(EDGE), g_h - px(EDGE) }; }
+static uint32_t room(void) { return (uint32_t)((g_size[1] - EDGE - FIND - UNDER_FIND - EDGE + 2) / ROW); } // Rows
+static RECT well(void) { return (RECT){ px(EDGE + LIST + EDGE), 0, g_w, g_h }; } // Out to the edges; Windows rounds the corners.
 
 // ---- Which windows ----
 
@@ -74,6 +74,13 @@ static void look(void) {
         (void)WideCharToMultiByte(CP_UTF8, 0, w->title, -1, w->title8, sizeof w->title8, NULL, NULL);
         w->title8[sizeof w->title8 - 1] = 0;
         w->icon = bar_window_icon(w->h, &w->side, w->app);
+        // Searched in full, shown without the app's name twice.
+        char shown[480];
+        size_t n = (size_t)aorta_switch_title((const uint8_t *)w->title8, strlen(w->title8), (const uint8_t *)w->app, strlen(w->app), (uint8_t *)shown, sizeof shown - 1);
+        shown[n] = 0;
+        if (n) (void)MultiByteToWideChar(CP_UTF8, 0, shown, -1, w->title, ARRAYSIZE(w->title));
+        w->title[ARRAYSIZE(w->title) - 1] = 0;
+        (void)MultiByteToWideChar(CP_UTF8, 0, w->app, -1, w->name, ARRAYSIZE(w->name));
     }
 }
 
@@ -150,7 +157,7 @@ static void draw(void) {
     box(f, px(10), FIELD);
     words(g_signs, L"\xE721", (RECT){ f.left + px(13), f.top, f.left + px(34), f.bottom }, 0xA0A0A6, 0);
     words(g_font, g_typed[0] ? g_typed : L"Type to find a window", (RECT){ f.left + px(41), f.top, f.right - px(12), f.bottom }, g_typed[0] ? 0xF4F4F6 : 0x8A8A92, DT_END_ELLIPSIS);
-    if (!g_seen) box(w, px(10), WELL);
+    if (!g_seen) box(w, 0, WELL);
     if (g_there == 0) words(g_font, L"No open window is called that", (RECT){ f.left, f.bottom, f.right, f.bottom + px(60) }, 0x9A9AA0, DT_CENTER);
     uint32_t rows = room();
     for (uint32_t i = g_first; i < g_there && i < g_first + rows; i++) {
@@ -159,7 +166,11 @@ static void draw(void) {
         bool picked = i == g_picked, hot = (int)i == g_hot;
         if (picked) box(r, px(9), PICKED);
         icon(o->icon, o->side, r.left + px(10), (r.top + r.bottom - px(ICON)) / 2, px(ICON));
-        words(g_font, o->title, (RECT){ r.left + px(41), r.top, r.right - px(hot ? CLOSE + 12 : 12), r.bottom }, picked ? 0xF8F8FA : o->tucked ? 0x8E8E96 : 0xC8C8CE, DT_END_ELLIPSIS);
+        RECT t = { r.left + px(50), r.top + px(6), r.right - px(hot ? CLOSE + 12 : 12), r.top + px(27) };
+        bool two = o->name[0] && wcscmp(o->name, o->title) != 0;
+        if (!two) { t.top = r.top; t.bottom = r.bottom; }
+        words(g_font, o->title, t, picked ? 0xF8F8FA : o->tucked ? 0x9A9AA2 : 0xDCDCE0, DT_END_ELLIPSIS);
+        if (two) words(g_less, o->name, (RECT){ t.left, r.top + px(26), t.right, r.top + px(44) }, picked ? 0xA8A8B0 : 0x7E7E86, DT_END_ELLIPSIS);
         if (hot) {
             RECT x = cross_of(r);
             if (g_on_x) box(x, px(7), 0xD63E3A);
@@ -201,17 +212,14 @@ static void picture(void) {
     Win *on = g_there ? &g_all[g_at[g_picked]] : NULL;
     RECT r = well();
     SIZE s = { 0 };
-    int m = px(8), iw = r.right - r.left - 2 * m, ih = r.bottom - r.top - 2 * m;
     g_seen = false;
     if (on) {
         if (!on->pic && FAILED(DwmRegisterThumbnail(g_me, on->h, &on->pic))) on->pic = NULL;
         // Of a window that has been small all along there is only a stub of a title bar.
         if (on->pic && SUCCEEDED(DwmQueryThumbnailSourceSize(on->pic, &s)) && s.cx > 0 && s.cy > 0 && !(on->tucked && s.cy < 80)) {
-            float k = (float)iw / (float)s.cx, k2 = (float)ih / (float)s.cy;
-            if (k2 < k) k = k2;
-            if (k > 1) k = 1;                     // A small window isn't blown up.
-            int tw = (int)((float)s.cx * k), th = (int)((float)s.cy * k), x = r.left + m + (iw - tw) / 2, y = r.top + m + (ih - th) / 2;
-            DWM_THUMBNAIL_PROPERTIES p = { .dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY, .rcDestination = { x, y, x + tw, y + th }, .fVisible = TRUE, .opacity = 255 };
+            float c[4] = { 0 };                   // All of them fill the same room.
+            aorta_switch_part((float)s.cx, (float)s.cy, (float)(r.right - r.left), (float)(r.bottom - r.top), c, 4);
+            DWM_THUMBNAIL_PROPERTIES p = { .dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY, .rcDestination = r, .rcSource = { (int)c[0], (int)c[1], (int)(c[0] + c[2]), (int)(c[1] + c[3]) }, .fVisible = TRUE, .opacity = 255 };
             g_seen = SUCCEEDED(DwmUpdateThumbnailProperties(on->pic, &p));
         }
         if (!g_seen && !on->big) on->big = bar_window_big_icon(on->h, (uint32_t)px(BIG), &on->big_side);
@@ -225,10 +233,11 @@ static void repaint(void) { picture(); draw(); (void)InvalidateRect(g_me, NULL, 
 static void fonts(void) {
     if (g_font) return;
     g_font = CreateFontW(-px(14), 0, 0, 0, 500, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI Variable Text");
+    g_less = CreateFontW(-px(12), 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI Variable Text");
     g_signs = CreateFontW(-px(12), 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe Fluent Icons");
 }
 static void place(void) {
-    int w = px(EDGE + LIST + EDGE + g_size[0] + EDGE), h = px(EDGE + g_size[1] + EDGE);
+    int w = px(EDGE + LIST + EDGE + g_size[0]), h = px(g_size[1]);
     fonts();
     if (!paper(w, h)) return;
     picture();
@@ -262,7 +271,7 @@ static void begin(bool back, LONG turn) {
     MONITORINFO m = { .cbSize = sizeof m };
     UINT dpi = GetDpiForSystem();
     float scale = dpi ? (float)dpi / 96.0f : 1.0f;
-    if (scale != g_scale && g_font) { (void)DeleteObject(g_font); (void)DeleteObject(g_signs); g_font = NULL; }
+    if (scale != g_scale && g_font) { (void)DeleteObject(g_font); (void)DeleteObject(g_less); (void)DeleteObject(g_signs); g_font = NULL; }
     g_scale = scale;
     g_turn = turn;
     (void)GetMonitorInfoW(MonitorFromWindow(front, MONITOR_DEFAULTTOPRIMARY), &m);

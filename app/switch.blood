@@ -4,9 +4,27 @@ namespace aorta
 
 /// The room for the picture, in points, on a screen of that size.
 fn switch_size(wide: f32, high: f32) -> (f32, f32) {
-    let w = std.num.clamp<f32>(wide * 0.42, 340.0, 1120.0)
-    let h = std.num.min<f32>(w * 0.6, high * 0.7)
+    let w = std.num.clamp<f32>(wide * 0.42, 340.0, 992.0)
+    let h = std.num.min<f32>(std.num.max<f32>(w * 9.0 / 16.0, 280.0), high * 0.7)
     (std.f32.round(w), std.f32.round(h))
+}
+/// Which part of a window of that size fills a room of the other: left, top, width and height. What doesn't fit goes at the
+/// right or at the bottom, so that its title, tabs and menus stay. Its own border and round corners go too.
+fn switch_part(w: f32, h: f32, wide: f32, high: f32) -> (f32, f32, f32, f32) {
+    let rim: f32 = if w > 200.0 && h > 200.0 { 4.0 } else { 0.0 }
+    let (iw, ih) = (w - 2.0 * rim, h - 2.0 * rim)
+    if iw * high > ih * wide {
+        (rim, rim, ih * wide / high, ih)
+    } else { (rim, rim, iw, iw * high / wide) }
+}
+/// The title without the app's name at its end, as that is written below it. Empty titles get the name.
+fn switch_title(title: str, app: str) -> str {
+    if title.len() == 0 { return app.clone() }
+    for dash in [" - ", " – ", " — "] {
+        let end = "${dash}${app}"
+        if app.len() > 0 && title.len() > end.len() && title.ends_with(end) { return title[0..title.len() - end.len()].clone() }
+    }
+    title.clone()
 }
 /// `way`: 1 on, 2 back. Past the end it goes on at the other.
 fn switch_after(n: u64, at: u64, way: u32) -> u64 {
@@ -32,6 +50,13 @@ pub fn aorta_switch_size(wide: f32, high: f32, mut size: [f32]) {
     let (w, h) = switch_size(wide, high)
     if size.len() >= 2 { size[0] = w; size[1] = h }
 }
+@export("aorta_switch_part")
+pub fn aorta_switch_part(w: f32, h: f32, wide: f32, high: f32, mut out: [f32]) {
+    let (x, y, pw, ph) = switch_part(w, h, wide, high)
+    if out.len() >= 4 { out[0] = x; out[1] = y; out[2] = pw; out[3] = ph }
+}
+@export("aorta_switch_title")
+pub fn aorta_switch_title(title: [u8], app: [u8], mut out: [u8]) -> u64 { hand(mut out, switch_title(std.text.from_utf8_lossy(title), std.text.from_utf8_lossy(app))) }
 @export("aorta_switch_after")
 pub fn aorta_switch_after(n: u64, at: u64, way: u32) -> u64 { switch_after(n, at, way) }
 @export("aorta_switch_first")
@@ -45,11 +70,22 @@ pub fn aorta_window_meant(typed: [u8], title: [u8], app: [u8]) -> u32 {
 
 test "how large the panel for Alt+Tab is" {
     let (w, h) = switch_size(3440.0, 1440.0)
-    assert w == 1120.0 && h == 672.0
+    assert w == 992.0 && h == 558.0
     for (wide, high) in [(3440.0f32, 1440.0f32), (1920.0, 1080.0), (1280.0, 720.0), (1080.0, 1920.0), (800.0, 600.0)] {
         let (w, h) = switch_size(wide, high)
         assert w + 456.0 <= wide && h + 24.0 <= high && h > 200.0
     }
+}
+test "every window fills the same room" {
+    for (w, h) in [(3440.0f32, 1392.0f32), (1720.0, 1392.0), (500.0, 900.0), (800.0, 500.0), (150.0, 90.0)] {
+        let (x, y, pw, ph) = switch_part(w, h, 992.0, 558.0)
+        assert x >= 0.0 && y >= 0.0 && x + pw <= w + 0.1 && y + ph <= h + 0.1 && std.f32.abs(pw / ph - 992.0 / 558.0) < 0.01
+        assert x <= 4.0 && y <= 4.0 && (pw >= w - 8.1 || ph >= h - 8.1)
+    }
+}
+test "the app is not named twice" {
+    assert switch_title("Inbox - Mail", "Mail") == "Inbox" && switch_title("Inbox — Mail", "Mail") == "Inbox" && switch_title("Mail", "Mail") == "Mail"
+    assert switch_title("", "Mail") == "Mail" && switch_title("a - b", "") == "a - b" && switch_title(" - Mail", "Mail") == " - Mail"
 }
 test "where the keys lead" {
     assert switch_after(7, 6, 1u32) == 0 && switch_after(7, 0, 2u32) == 6 && switch_after(7, 2, 1u32) == 3 && switch_after(1, 0, 2u32) == 0
