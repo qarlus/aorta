@@ -103,12 +103,19 @@ void bar_keys(bool on);
 
 // Screenshots, see shots_win.c: which, for `bar_shot`, and what to do with one, for `bar_shot_do`. Same numbers as in shots.blood.
 enum { SHOT_SCREEN = 1, SHOT_AREA, SHOT_WINDOW, SHOT_SOON };
-enum { SHOT_COPY, SHOT_OPEN, SHOT_EDIT, SHOT_FOLDER, SHOT_DELETE, SHOT_FORGET };
+enum { SHOT_COPY, SHOT_OPEN, SHOT_EDIT, SHOT_FOLDER, SHOT_DELETE, SHOT_FORGET, SHOT_SAVE };
 // Same layout as `aorta.ShotInfo`. big_w, big_h: of its picture for the bar, `dots` pixels to a point.
 typedef struct BarShot { uint32_t id, w, h, big_w, big_h, saved, minutes; float dots; } BarShot;
 void bar_shots_start(void);
 bool bar_shots_ready(void);
 void bar_shot(uint32_t what);
+// Something from the clipboard for the card, or for the pointer to have when `ui` is the thread of the bar. files: with a zero
+// after each and one at the end, or NULL and then the picture itself. `bar_look` frees it all.
+typedef struct BarLook { uint32_t clip; DWORD ui; FILETIME at; wchar_t *files; uint8_t *png; size_t len; } BarLook;
+#define BAR_SHOT_FORMAT L"Aorta screenshot"      // On the clipboard beside one of ours: where its file is
+void bar_look(BarLook *l);
+bool bar_drag_begin(void);
+void bar_clip_give(const uint8_t *png, size_t len, const wchar_t *path); // In a test, instead of the clipboard
 
 // Alt+Tab. The keys, for `bar_switch_key`; from TAB_NEXT to TAB_DOWN as `tile_after` in switch.blood has them.
 enum { TAB_FIRST = 1, TAB_FIRST_BACK, TAB_NEXT, TAB_BACK, TAB_UP, TAB_DOWN, TAB_ERASE, TAB_CLOSE, TAB_CANCEL, TAB_COMMIT, TAB_TYPE, TAB_SHOT };

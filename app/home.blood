@@ -170,8 +170,12 @@ fn clip_row(mut v: ui.View<Msg>, s: State, i: u64) {
     let over = v.hover_within(row)
     let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(if on { grey(52u8) } else if over { grey(34u8) } else { ui.Color.clear() }), pressed_bg: .Some(grey(46u8)) })
     v.row_at("clip", id.to_u64(), ui.Box { w: .Fixed(LEFT_W), h: .Fixed(CLIP_ROW), gap: 8.0, align: .Center, pad: ui.Insets { left: 8.0, right: 5.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
-        v.on_click(.ClipUse { id })
-        v.describe_click_label("Copy: ${s.clips[i].text}")
+        // A picture is on the clipboard already: a press has the card show it. After Win+V it goes where the user was.
+        let look = c.kind == 3u32 && !s.clip_paste
+        let press: Msg = if look { .Clip { id, what: 5u32 } } else { .ClipUse { id } }
+        v.on_click(press.clone())
+        if c.kind != 1u32 { hand_out(mut v, s, .ClipDrag { id }, press.clone()) }
+        v.describe_click_label(if look { "Look at it, or drag it into a program: ${s.clips[i].text}" } else { "Copy: ${s.clips[i].text}" })
         if !s.clips[i].image.is_none() { v.image_styled("p", ui.Size { w: 36.0, h: 36.0 }, s.clips[i].image, v.style(ui.Style { radius: 8.0 })) } else {
             v.row("i", ui.Box { w: .Fixed(36.0), h: .Fixed(36.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(white(0.07)) }) }) { mut v => sign(mut v, "s", if c.kind == 2u32 { "folder" } else { "doc.on.doc" }, 14.0, white(0.6)) }
         }

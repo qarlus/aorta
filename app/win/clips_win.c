@@ -10,10 +10,11 @@
 
 enum { MOST = 60, LONGEST = 200000, MOST_FILES = 2000, SIDE = 72, PICTURES = 24 << 20, BIGGEST = 256 << 20 };
 enum { K_TEXT = 1, K_FILES, K_PICTURE };
-enum { DO_USE = WM_APP + 1, DO_PIN, DO_REMOVE, DO_CLEAR, DO_PREFS, DO_COPY };
+enum { DO_USE = WM_APP + 1, DO_PIN, DO_REMOVE, DO_CLEAR, DO_PREFS, DO_COPY, DO_LOOK, DO_DRAG, DO_GIVE };
 
 // data: UTF-16 with a zero for text, the same with two at the end for files, a PNG file for a picture.
-typedef struct Clip { uint32_t id, kind, pinned, w, h; FILETIME at; uint8_t *data, *px; size_t len; } Clip;
+// path: where a screenshot of ours was saved, or NULL.
+typedef struct Clip { uint32_t id, kind, pinned, w, h; FILETIME at; uint8_t *data, *px; size_t len; wchar_t *path; } Clip;
 
 static SRWLOCK g_mu = SRWLOCK_INIT;
 static Clip g_clips[MOST];
@@ -21,10 +22,11 @@ static uint32_t g_n, g_next = 1;
 static volatile LONG g_rev;
 static wchar_t g_find[128];
 static HWND g_me;
+static bool g_test;
 
 static void drop(void *p) { if (p) (void)IUnknown_Release((IUnknown *)p); }
 static void news(void) { (void)InterlockedIncrement(&g_rev); bar_changed(); }
-static void forget(Clip *c) { SecureZeroMemory(c->data, c->data ? c->len : 0); free(c->data); free(c->px); memset(c, 0, sizeof *c); }
+static void forget(Clip *c) { SecureZeroMemory(c->data, c->data ? c->len : 0); free(c->data); free(c->px); free(c->path); memset(c, 0, sizeof *c); }
 
 static bool open_board(void) {
     for (int i = 0; i < 10; i++) { if (OpenClipboard(g_me)) return true; Sleep(5); } // Another program may hold it for a moment.
@@ -224,6 +226,7 @@ static void keep(Clip c) {
         AcquireSRWLockExclusive(&g_mu);
         Clip old = g_clips[i];
         old.at = c.at;
+        if (c.path) { wchar_t *was = old.path; old.path = c.path; c.path = was; }
         memmove(&g_clips[1], &g_clips[0], i * sizeof(Clip));
         g_clips[0] = old;
         ReleaseSRWLockExclusive(&g_mu);
@@ -285,6 +288,7 @@ static void read_board(void) {
         } else if (IsClipboardFormatAvailable(png_format)) {
             c.data = copy_of(png_format, &c.len);
             c.kind = K_PICTURE;
+            c.path = (wchar_t *)copy_of(RegisterClipboardFormatW(BAR_SHOT_FORMAT), &n);
             png = c.data && c.len > 8 && memcmp(c.data, "\x89PNG", 4) == 0;
         } else if (IsClipboardFormatAvailable(CF_DIB)) {
             dib = copy_of(CF_DIB, &dib_len);
@@ -313,13 +317,14 @@ static bool put(UINT format, const void *data, size_t len) {
     return false;
 }
 static bool to_board(const Clip *c) {
+    if (bar_noted("clip", (const uint8_t *)"copied", 6)) return false; // Never the user's clipboard in a test
     size_t len = 0;
     uint8_t *dib = c->kind == K_PICTURE ? to_dib(c, &len) : NULL;
     bool ok = open_board();
     if (ok) {
         (void)EmptyClipboard();
         if (c->kind == K_TEXT) ok = put(CF_UNICODETEXT, c->data, c->len);
-        else if (c->kind == K_PICTURE) { ok = put(RegisterClipboardFormatW(L"PNG"), c->data, c->len); if (dib) (void)put(CF_DIB, dib, len); }
+        else if (c->kind == K_PICTURE) { ok = put(RegisterClipboardFormatW(L"PNG"), c->data, c->len); if (dib) (void)put(CF_DIB, dib, len); if (c->path) (void)put(RegisterClipboardFormatW(BAR_SHOT_FORMAT), c->path, (wcslen(c->path) + 1) * sizeof(wchar_t)); }
         else {
             uint8_t *d = calloc(1, sizeof(DROPFILES) + c->len);
             if (d) { *(DROPFILES *)d = (DROPFILES){ .pFiles = sizeof(DROPFILES), .fWide = TRUE }; memcpy(d + sizeof(DROPFILES), c->data, c->len); ok = put(CF_HDROP, d, sizeof(DROPFILES) + c->len); }
@@ -346,6 +351,24 @@ static void paste(void) {
         Sleep(10);
     }
 }
+// Files, or a picture, for the card or for the pointer. Without them the pointer still has to be let go of.
+static void hand_on(int i, DWORD ui) {
+    BarLook *k = calloc(1, sizeof *k);
+    if (!k) return;
+    k->ui = ui;
+    if (i >= 0) {
+        const Clip *c = &g_clips[i];
+        bool file = c->path && PathFileExistsW(c->path);
+        const void *from = file ? (const void *)c->path : c->data;
+        size_t n = file ? (wcslen(c->path) + 1) * sizeof(wchar_t) : c->kind == K_TEXT ? 0 : c->len;
+        uint8_t *p = n ? calloc(1, n + 4) : NULL;
+        if (p) memcpy(p, from, n);
+        k->clip = c->id;
+        k->at = c->at;
+        if (file || c->kind == K_FILES) k->files = (wchar_t *)p; else { k->png = p; k->len = p ? n : 0; }
+    }
+    bar_look(k);
+}
 static int at_id(uint32_t id) { for (uint32_t i = 0; i < g_n; i++) if (g_clips[i].id == id) return (int)i; return -1; }
 
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -353,6 +376,9 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_CLIPBOARDUPDATE: read_board(); return 0;
     case DO_USE: if ((i = at_id((uint32_t)w)) >= 0 && to_board(&g_clips[i]) && l) paste(); return 0;
+    case DO_LOOK: if ((i = at_id((uint32_t)w)) >= 0 && g_clips[i].kind == K_PICTURE) hand_on(i, 0); return 0;
+    case DO_DRAG: hand_on(at_id((uint32_t)w), (DWORD)l); return 0;
+    case DO_GIVE: { Clip *c = (Clip *)l; if (look_at(c)) { GetSystemTimeAsFileTime(&c->at); keep(*c); } else forget(c); free(c); return 0; }
     case DO_PIN: if ((i = at_id((uint32_t)w)) >= 0) { g_clips[i].pinned ^= 1; save(); news(); } return 0;
     case DO_REMOVE: if ((i = at_id((uint32_t)w)) >= 0) { bool p = g_clips[i].pinned; take_out((uint32_t)i); if (p) save(); news(); } return 0;
     case DO_PREFS: if (bar_pref(P_CLIPS)) return 0; // Switched off: nothing is kept that isn't pinned.
@@ -370,7 +396,8 @@ static DWORD WINAPI run(void *arg) {
     load();
     g_me = CreateWindowExW(0, L"AortaClips", NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, wc.hInstance, NULL);
     if (!g_me) return 1;
-    (void)AddClipboardFormatListener(g_me);
+    g_test = GetEnvironmentVariableW(L"AORTA_DATA", NULL, 0) != 0;
+    if (!g_test) (void)AddClipboardFormatListener(g_me); // What the user copies is none of a test's business.
     news();
     MSG m;
     while (GetMessageW(&m, NULL, 0, 0) > 0) (void)DispatchMessageW(&m);
@@ -424,7 +451,7 @@ uint32_t bar_clip_at(uint64_t i, BarClip *out) {
         out->id = c->id; out->kind = c->kind; out->pinned = c->pinned; out->side = c->px ? SIDE : 0;
         out->minutes = a.QuadPart > b.QuadPart ? (uint32_t)((a.QuadPart - b.QuadPart) / 600000000ull) : 0;
         const wchar_t *s = (const wchar_t *)c->data;
-        if (c->kind == K_PICTURE) (void)sprintf_s(out->text, sizeof out->text, "Picture, %u \xC3\x97 %u", c->w, c->h);
+        if (c->kind == K_PICTURE) (void)sprintf_s(out->text, sizeof out->text, "%s, %u \xC3\x97 %u", c->path ? "Screenshot" : "Picture", c->w, c->h);
         else if (c->kind == K_FILES) {
             const wchar_t *name = wcsrchr(s, L'\\');
             unsigned n = 0;
@@ -445,9 +472,20 @@ size_t bar_clip_pixels(uint32_t id, uint8_t *out, size_t cap) {
     ReleaseSRWLockShared(&g_mu);
     return n;
 }
-// what: 0 copies it, 1 copies it and presses Ctrl+V where the user was, 2 pins or unpins, 3 removes, 4 removes all but the pinned.
+// what: 0 copies it, 1 copies it and presses Ctrl+V where the user was, 2 pins or unpins, 3 removes, 4 removes all but the
+// pinned, 5 has the card show a picture.
 void bar_clip_do(uint32_t id, uint32_t what) {
-    if (g_me) (void)PostMessageW(g_me, what <= 1 ? DO_USE : what == 2 ? DO_PIN : what == 3 ? DO_REMOVE : DO_CLEAR, id, what == 1);
+    if (g_me) (void)PostMessageW(g_me, what <= 1 ? DO_USE : what == 2 ? DO_PIN : what == 3 ? DO_REMOVE : what == 5 ? DO_LOOK : DO_CLEAR, id, what == 1);
+}
+void bar_clip_drag(uint32_t id) {
+    if (g_me && bar_drag_begin() && !PostMessageW(g_me, DO_DRAG, id, (LPARAM)GetCurrentThreadId())) hand_on(-1, GetCurrentThreadId());
+}
+void bar_clip_give(const uint8_t *png, size_t len, const wchar_t *path) {
+    Clip *c = calloc(1, sizeof *c);
+    if (!c) return;
+    *c = (Clip){ .kind = K_PICTURE, .data = malloc(len), .len = len, .path = path[0] ? _wcsdup(path) : NULL };
+    if (c->data) memcpy(c->data, png, len);
+    if (!g_me || !c->data || !PostMessageW(g_me, DO_GIVE, 0, (LPARAM)c)) { forget(c); free(c); }
 }
 void bar_copy(const uint8_t *text, size_t len) {
     wchar_t *w = len && len < 4096 ? calloc(len + 1, sizeof *w) : NULL;

@@ -97,6 +97,8 @@ pub extern service Clips {
     fn pixels(id: u32, mut out: [u8]) -> u64 = "bar_clip_pixels"
     /// 0 copies it, 1 pastes it where the user was, 2 pins or unpins, 3 removes it, 4 removes all but the pinned.
     fn act(id: u32, what: u32) = "bar_clip_do"
+    /// From now on the pointer has its files or its picture, until its button is up.
+    fn drag(id: u32) = "bar_clip_drag"
     fn copy(text: [u8]) = "bar_copy"
 }
 
@@ -290,6 +292,7 @@ pub enum Msg {
     ClipMove { by: i64 }
     ClipRun
     ClipUse { id: u32 }
+    ClipDrag { id: u32 }
     /// For `Clips.act`.
     Clip { id: u32, what: u32 }
     /// A day of the calendar, or 0 for today.
@@ -534,6 +537,9 @@ pub struct State {
     shot_big: ui.ImageId = ui.ImageId.none()
     shot_big_of: u32 = 0
     shot_drag: bool = false
+    /// The picture from the clipboard that the card shows, and how often one was asked for.
+    look: ShotInfo = ShotInfo {}
+    looks: u32 = 0
     clips: Vec<Clip> = []
     clips_rev: u32 = 0
     clip_query: str = ""
@@ -553,7 +559,7 @@ pub struct State {
 }
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.10.0"
+const VERSION: str = "0.10.1"
 const WIDE: f32 = 2900.0
 /// Rows that fit in Start.
 const ROWS: u64 = 10
@@ -1070,7 +1076,10 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky
         }
         .Shot { id, what } => {
             Shots.act(id, what)
-            if what != SHOT_FORGET && what != SHOT_DELETE { s.open = .None }
+            if what == SHOT_FORGET || what == SHOT_DELETE {
+                // From the list of what was copied, and back to it.
+                if id == s.look.id { s.open = .Home; s.home_tab = 0 }
+            } else if what != SHOT_SAVE { s.open = .None }
         }
         .ShotPick { id } => { s.shot = id }
         .ShotDrag { id } => if !s.shot_drag {
@@ -1112,6 +1121,11 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky
         .ClipUse { id } => {
             Clips.act(id, if s.clip_paste { 1u32 } else { 0u32 })
             s.open = .None
+        }
+        .ClipDrag { id } => if !s.shot_drag {
+            s.open = .None
+            s.shot_drag = true
+            Clips.drag(id)
         }
         .Clip { id, what } => Clips.act(id, what)
         .Day { day } => {

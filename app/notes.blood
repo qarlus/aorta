@@ -146,7 +146,7 @@ fn news(mut v: ui.View<Msg>, s: State, p: Place) {
     v.row("news", ui.Box { w: .Fixed(news_width(mut v, s)), h: .Fixed(pill_high(s)), align: .Center, pad }) { mut v =>
         v.on_click(press.clone())
         // A screenshot goes with the pointer; the pill itself stays where it is meanwhile.
-        if n.kind == N_SHOT && s.shots.len() > 0 && s.shots[0].info.saved != 0u32 { hand_out(mut v, s, s.shots[0].info.id, press.clone()) } else { grab(mut v, s, p, press.clone()) }
+        if n.kind == N_SHOT && s.shots.len() > 0 && s.shots[0].info.saved != 0u32 { hand_out(mut v, s, .ShotDrag { id: s.shots[0].info.id }, press.clone()) } else { grab(mut v, s, p, press.clone()) }
         v.describe_click_label("${n.title}. ${n.body}")
         v.row("i", ui.Box { w: .Fixed(face + z(s, 8.0)) }) { mut v =>
             if !image.is_none() { v.image_styled("i", ui.Size { w: face, h: face_h }, image, v.style(ui.Style { radius: if n.kind == N_SHOT { 5.0 } else { 0.0 } })) } else { sign(mut v, "s", if n.kind == N_TIMER { "timer" } else if n.kind == N_DUE { "calendar" } else if n.kind == N_AGENT || n.kind == N_DONE { T3_SIGN } else if n.kind == N_SHOT { "camera.viewfinder" } else if n.kind == N_SOUND { speaker(s.sys) } else { "bell" }, even(s, 14.0), if n.kind == N_SOUND { white(0.9) } else { news_color(s, n) }) }
