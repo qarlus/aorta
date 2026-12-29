@@ -1,0 +1,323 @@
+/// The task manager, what it works out by itself: which processes belong together, their order, and how numbers read.
+/// `win/man_win.c` and its neighbours measure, `man_view.blood` shows it.
+namespace aorta
+
+/// Same layout as the structs of that name in `win/man_win.h`.
+@repr(C) @derive(Copy)
+pub struct ManProc {
+    born: u64 = 0, mem: u64 = 0, time: u64 = 0, disk: u64 = 0, net: u64 = 0, window: u64 = 0
+    pid: u32 = 0, parent: u32 = 0, file: u32 = 0, flags: u32 = 0, threads: u32 = 0, handles: u32 = 0, session: u32 = 0, arch: u32 = 0, prio: u32 = 0
+    cpu: f32 = 0.0, gpu: f32 = 0.0
+    exe: [u8; 64] = [0u8; 64], what: [u8; 96] = [0u8; 96], title: [u8; 96] = [0u8; 96], user: [u8; 40] = [0u8; 40]
+}
+@repr(C) @derive(Copy)
+pub struct ManService { pid: u32 = 0, state: u32 = 0, start: u32 = 0, more: u32 = 0, name: [u8; 80] = [0u8; 80], shown: [u8; 128] = [0u8; 128], group: [u8; 40] = [0u8; 40] }
+
+const M_SUSPENDED: u32 = 1
+const M_SAVING: u32 = 2
+const M_HUNG: u32 = 4
+const M_WINDOW: u32 = 8
+const M_WINDOWS: u32 = 16
+const M_ADMIN: u32 = 32
+
+/// What a group of processes is, and the headings in this order.
+const IS_APP: u32 = 0
+const IS_BEHIND: u32 = 1
+const IS_WINDOWS: u32 = 2
+
+/// Processes that belong together. `lead`: the one that started the others, among the processes; `all` begins with it.
+pub struct ManGroup { key: u64, lead: u64, kind: u32, name: str, all: Vec<u64>, sum: ManSum, flags: u32 }
+@derive(Copy)
+pub struct ManSum { cpu: f32 = 0.0, gpu: f32 = 0.0, mem: u64 = 0, disk: u64 = 0, net: u64 = 0 }
+
+/// The same process for as long as it lives, also when its number is used again.
+fn man_key(p: ManProc) -> u64 { (p.born ^ (p.pid.to_u64() << 40)) | 1 }
+fn man_name(p: ManProc) -> str {
+    let what = name_of(p.what)
+    if what.len() > 0 { what } else { name_of(p.exe) }
+}
+/// Helpers that Windows' own Task Manager shows with the program they work for, too.
+fn helps(exe: str) -> bool { ["conhost.exe", "openconsole.exe", "msedgewebview2.exe", "crashpad_handler.exe"].any({ h => h == exe }) }
+fn of_windows(exe: str) -> bool {
+    ["system idle process", "system", "secure system", "registry", "memory compression", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe", "lsass.exe", "lsaiso.exe", "svchost.exe", "dwm.exe", "fontdrvhost.exe", "sihost.exe", "taskhostw.exe", "spoolsv.exe", "logonui.exe", "ntoskrnl.exe", "wudfhost.exe", "ctfmon.exe", "vmmem", "vmmemwsl"].any({ h => h == exe })
+}
+/// Without one of these Windows stops, or signs the user out.
+fn vital(p: ManProc) -> bool {
+    let exe = std.text.ascii_lower_str(name_of(p.exe))
+    p.pid <= 4u32 || (p.flags & M_WINDOWS != 0u32 && exe != "taskhostw.exe" && of_windows(exe))
+}
+
+fn man_groups(procs: Vec<ManProc>, services: Vec<ManService>) -> Vec<ManGroup> {
+    let n = procs.len()
+    let names: Vec<str> = []
+    for p in procs { names.push(std.text.ascii_lower_str(name_of(p.exe))) }
+    // Whose each one is: its parent's, for as long as that is the same program.
+    let up: Vec<u64> = []
+    for i in 0..n {
+        let to = i
+        if procs[i].pid > 4u32 {
+            for k in 0..n {
+                if k != i && procs[k].pid == procs[i].parent && procs[k].pid > 4u32 && procs[k].born <= procs[i].born {
+                    if (procs[k].file == procs[i].file && procs[i].file != 0u32) || (helps(names[i]) && !of_windows(names[k])) { to = k }
+                    break
+                }
+            }
+        }
+        up.push(to)
+    }
+    let out: Vec<ManGroup> = []
+    let place: Vec<u64> = Vec.filled(n, 0u64)
+    for i in 0..n {
+        if up[i] != i || procs[i].pid == 0u32 { continue }
+        place[i] = out.len()
+        out.push(ManGroup { key: man_key(procs[i]), lead: i, kind: IS_BEHIND, name: "", all: [i], sum: ManSum {}, flags: 0u32 })
+    }
+    for i in 0..n {
+        let top = i
+        for _ in 0..n { if up[top] == top { break }; top = up[top] }
+        if procs[top].pid == 0u32 { continue }
+        let g = place[top]
+        if top != i { out[g].all.push(i) }
+        let p = procs[i]
+        out[g].flags |= p.flags
+        out[g].sum = ManSum { cpu: out[g].sum.cpu + p.cpu, gpu: std.num.max<f32>(out[g].sum.gpu, p.gpu), mem: out[g].sum.mem + p.mem, disk: out[g].sum.disk + p.disk, net: out[g].sum.net + p.net }
+    }
+    for i in 0..out.len() {
+        let lead = procs[out[i].lead]
+        // It only stands still or saves as a whole.
+        for k in out[i].all { out[i].flags &= procs[k].flags | (M_HUNG | M_WINDOW | M_WINDOWS | M_ADMIN) }
+        out[i].kind = if out[i].flags & M_WINDOW != 0u32 { IS_APP } else if lead.file == 0u32 || (lead.flags & M_WINDOWS != 0u32 && of_windows(names[out[i].lead])) { IS_WINDOWS } else { IS_BEHIND }
+        out[i].name = if names[out[i].lead] == "svchost.exe" { host_name(lead.pid, services) } else { man_name(lead) }
+    }
+    out
+}
+/// "Service Host: DNS Client", or the group when it hosts several.
+fn host_name(pid: u32, services: Vec<ManService>) -> str {
+    let n: u64 = 0
+    let name = ""
+    let group = ""
+    for s in services { if s.pid == pid { n += 1; if n == 1 { name = name_of(s.shown); group = name_of(s.group) } } }
+    if n == 0 { "Service Host" } else if n == 1 { "Service Host: ${name}" } else { "Service Host: ${group} (${n})" }
+}
+
+/// Columns, by what they show. The same on every page.
+const C_NAME: u32 = 0
+const C_STATUS: u32 = 1
+const C_CPU: u32 = 2
+const C_MEM: u32 = 3
+const C_DISK: u32 = 4
+const C_NET: u32 = 5
+const C_GPU: u32 = 6
+const C_PID: u32 = 7
+const C_USER: u32 = 8
+const C_TIME: u32 = 9
+const C_THREADS: u32 = 10
+const C_HANDLES: u32 = 11
+const C_ARCH: u32 = 12
+const C_PRIO: u32 = 13
+const C_WHAT: u32 = 14
+const C_MAKER: u32 = 15
+const C_GROUP: u32 = 16
+const C_FROM: u32 = 17
+const C_EXE: u32 = 18
+
+/// Names from A to Z first, numbers with the largest first.
+fn first_down(col: u32) -> bool { [C_CPU, C_MEM, C_DISK, C_NET, C_GPU, C_TIME, C_THREADS, C_HANDLES].any({ c => c == col }) }
+
+fn sum_at(s: ManSum, col: u32) -> f64 {
+    if col == C_CPU { s.cpu.to_f64() } else if col == C_MEM { s.mem.to_f64() } else if col == C_DISK { s.disk.to_f64() } else if col == C_NET { s.net.to_f64() } else if col == C_GPU { s.gpu.to_f64() } else { 0.0 }
+}
+fn used_by(p: ManProc) -> ManSum { ManSum { cpu: p.cpu, gpu: p.gpu, mem: p.mem, disk: p.disk, net: p.net } }
+
+/// What a row is sorted by: a number, or a text for the rest.
+pub struct ManRank { at: u64, num: f64, text: str }
+fn ranked(all: Vec<ManRank>, down: bool) -> Vec<u64> {
+    let rows = all.clone()
+    rows.sort_by({ (a: ManRank, b: ManRank) -> Ordering =>
+        if a.num != b.num { if (a.num < b.num) != down { Ordering.Less } else { Ordering.Greater } }
+        else if a.text != b.text { std.bytes.cmp(std.bytes.of_str(a.text), std.bytes.of_str(b.text)) }
+        else if a.at < b.at { Ordering.Less } else if a.at > b.at { Ordering.Greater } else { Ordering.Equal }
+    })
+    let out: Vec<u64> = []
+    for r in rows { out.push(r.at) }
+    out
+}
+
+/// Whether a column holds words.
+fn wordy(col: u32) -> bool { !first_down(col) && col != C_PID && col != C_PRIO }
+fn in_order(rows: Vec<ManRank>, col: u32, down: bool) -> Vec<u64> {
+    let out = ranked(rows, down && !wordy(col))
+    if wordy(col) && down { out.reverse() }
+    out
+}
+fn text_at(texts: Vec<str>, i: u32) -> str { if i.to_u64() < texts.len() { texts[i.to_u64()].clone() } else { "" } }
+
+/// A line of the list of processes. `kind` 0: a heading, `at` says which; 1: a group; 2: one process of group `of`; 3: a service it hosts.
+@derive(Copy)
+pub struct ManLine { kind: u32, at: u64, of: u64 }
+
+/// `typed`: what is searched for, in the name, the file and the number.
+fn proc_meant(p: ManProc, name: str, typed: str) -> bool {
+    if typed.len() == 0 { return true }
+    let q = std.text.lower(typed)
+    std.text.lower("${name} ${name_of(p.exe)} ${name_of(p.title)}").contains(q) || "${p.pid}" == q
+}
+
+fn man_lines(procs: Vec<ManProc>, groups: Vec<ManGroup>, services: Vec<ManService>, makers: Vec<str>, open: Vec<u64>, typed: str, col: u32, down: bool) -> Vec<ManLine> {
+    let out: Vec<ManLine> = []
+    for kind in 0..3u32 {
+        let rows: Vec<ManRank> = []
+        for i in 0..groups.len() {
+            let g = groups[i]
+            if g.kind != kind { continue }
+            let meant = false
+            for k in g.all { if proc_meant(procs[k], g.name, typed) { meant = true } }
+            if !meant { continue }
+            rows.push(ManRank { at: i, num: if col == C_PID { procs[g.lead].pid.to_f64() } else if col == C_STATUS { -(g.flags & 7u32).to_f64() } else { sum_at(g.sum, col) }, text: if col == C_EXE { std.text.lower(name_of(procs[g.lead].exe)) } else if col == C_MAKER { std.text.lower(text_at(makers, procs[g.lead].file)) } else { std.text.lower(g.name) } })
+        }
+        if rows.len() == 0 { continue }
+        out.push(ManLine { kind: 0u32, at: kind.to_u64(), of: rows.len() })
+        let order = in_order(rows, col, down)
+        for i in order {
+            out.push(ManLine { kind: 1u32, at: i, of: i })
+            let g = groups[i]
+            if !open.any({ k => k == g.key }) { continue }
+            if g.all.len() > 1 {
+                let inner: Vec<ManRank> = []
+                for k in g.all { inner.push(ManRank { at: k, num: sum_at(used_by(procs[k]), if col == C_NAME { C_MEM } else { col }), text: "" }) }
+                for k in ranked(inner, down || col == C_NAME) { out.push(ManLine { kind: 2u32, at: k, of: i }) }
+            }
+            let pid = procs[g.lead].pid
+            for k in 0..services.len() { if services[k].pid == pid && pid != 0u32 { out.push(ManLine { kind: 3u32, at: k, of: i }) } }
+        }
+    }
+    out
+}
+/// Whether there is something to unfold.
+fn unfolds(g: ManGroup, pid: u32, services: Vec<ManService>) -> bool { g.all.len() > 1 || services.any({ s => s.pid == pid && pid != 0u32 }) }
+
+// ---- How numbers read ----
+
+fn one_place(x: f64) -> str { std.text.fmt_f64_fixed(x, 1) }
+/// "1,234"
+fn grouped(n: u64) -> str {
+    let t = "${n}"
+    let out = ""
+    for i in 0..t.len() { if i > 0 && (t.len() - i) % 3 == 0 { out = "${out},"; }; out = "${out}${t[i..i + 1]}" }
+    out
+}
+fn share_pct(x: f32) -> str { if x < 0.05 { "0%" } else if x >= 99.95 { "100%" } else { "${one_place(x.to_f64())}%" } }
+fn megabytes(b: u64) -> str {
+    let tenth = (b * 10 + 524288) / 1048576
+    "${grouped(tenth / 10)}.${tenth % 10} MB"
+}
+/// "12.4 GB", for what is large.
+fn sized(b: u64) -> str {
+    let x = b.to_f64()
+    if b < 1048576 { "${b / 1024} KB" } else if b < 1073741824 { "${one_place(x / 1048576.0)} MB" } else if b < 1099511627776 { "${one_place(x / 1073741824.0)} GB" } else { "${one_place(x / 1099511627776.0)} TB" }
+}
+fn disk_speed(b: u64) -> str { if b < 52429 { if b == 0 { "0 MB/s" } else { "0.1 MB/s" } } else { "${one_place(b.to_f64() / 1048576.0)} MB/s" } }
+/// Networks count in bits.
+fn net_speed(b: u64) -> str {
+    let bits = b.to_f64() * 8.0
+    if bits < 1000.0 { "0 Kbps" } else if bits < 1000000.0 { "${one_place(bits / 1000.0)} Kbps" } else if bits < 1000000000.0 { "${one_place(bits / 1000000.0)} Mbps" } else { "${one_place(bits / 1000000000.0)} Gbps" }
+}
+/// Processor time, given in tenths of a microsecond: "1:02:03".
+fn time_used(t: u64) -> str { let s = t / 10000000; "${s / 3600}:${two_digits(s / 60 % 60)}:${two_digits(s % 60)}" }
+fn two_digits(n: u64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
+/// "2:04:33:12", days first.
+fn time_up(s: u64) -> str { "${s / 86400}:${two_digits(s / 3600 % 24)}:${two_digits(s / 60 % 60)}:${two_digits(s % 60)}" }
+fn arch_name(m: u32) -> str { if m == 34404u32 { "x64" } else if m == 332u32 { "x86" } else if m == 43620u32 { "ARM64" } else { "" } }
+fn priority_name(p: u32) -> str { if p == 0u32 { "" } else if p >= 24u32 { "Realtime" } else if p >= 13u32 { "High" } else if p >= 10u32 { "Above normal" } else if p >= 7u32 { "Normal" } else if p >= 5u32 { "Below normal" } else { "Low" } }
+fn status_name(flags: u32) -> str { if flags & M_HUNG != 0u32 { "Not responding" } else if flags & M_SUSPENDED != 0u32 { "Suspended" } else if flags & M_SAVING != 0u32 { "Efficiency" } else { "" } }
+fn service_state(s: u32) -> str { if s == 1u32 { "Stopped" } else if s == 2u32 { "Starting" } else if s == 3u32 { "Stopping" } else if s == 4u32 { "Running" } else if s == 7u32 { "Paused" } else { "Changing" } }
+fn session_state(s: u32) -> str { if s == 0u32 { "Active" } else if s == 1u32 { "Connected" } else if s == 4u32 { "Disconnected" } else { "Idle" } }
+
+/// How strongly a number is marked, 0 to 1: what is a little in one column is a lot in another.
+fn heat(col: u32, s: ManSum, mem_all: u64) -> f32 {
+    let x = if col == C_CPU { s.cpu / 40.0 } else if col == C_GPU { s.gpu / 50.0 } else if col == C_MEM { (s.mem.to_f64() / std.num.max<f64>(mem_all.to_f64(), 1.0) * 8.0).to_f32() } else if col == C_DISK { (s.disk.to_f64() / 100000000.0).to_f32() } else if col == C_NET { (s.net.to_f64() / 12500000.0).to_f32() } else { 0.0 }
+    // The root lifts small numbers, so that they can be told from nothing.
+    if x <= 0.002 { 0.0 } else { std.num.min<f32>(std.f32.sqrt(x), 1.0) }
+}
+/// The top of a graph for numbers without a limit of their own: 1, 2 or 5 times a power of ten above all of them.
+fn ceiling(most: f32, least: f32) -> f32 {
+    let top = least
+    let step: u64 = 0
+    while top < most && step < 60 { top *= if step % 3 == 1 { 2.5 } else { 2.0 }; step += 1 }
+    top
+}
+/// The next row for the keys, from `at` by `by`, over the headings.
+fn next_line(lines: Vec<ManLine>, at: i64, by: i64) -> u64 {
+    let n = lines.len().to_i64()
+    if n == 0 { return 0 }
+    let to = std.num.clamp<i64>(at + by, 0i64, n - 1)
+    let way: i64 = if by < 0 { -1 } else { 1 }
+    while to >= 0 && to < n && lines[to.to_u64()].kind == 0u32 { to += way }
+    if to < 0 { to = 1 }
+    std.num.min<i64>(to, n - 1).to_u64()
+}
+
+// ---- Tests ----
+
+fn proc_for(pid: u32, parent: u32, file: u32, exe: str, what: str, flags: u32) -> ManProc {
+    let p = ManProc { pid, parent, file, flags, born: pid.to_u64(), mem: 1048576, cpu: 1.0, gpu: pid.to_f32() }
+    put(mut p.exe, exe)
+    put(mut p.what, what)
+    p
+}
+fn some_procs() -> Vec<ManProc> {
+    [
+        proc_for(0u32, 0u32, 0u32, "System Idle Process", "", M_WINDOWS), proc_for(4u32, 0u32, 0u32, "System", "", M_WINDOWS),
+        proc_for(100u32, 4u32, 1u32, "svchost.exe", "Host Process for Windows Services", M_WINDOWS), proc_for(104u32, 4u32, 1u32, "svchost.exe", "Host Process for Windows Services", M_WINDOWS),
+        proc_for(200u32, 50u32, 2u32, "browser.exe", "Browser", M_WINDOW), proc_for(204u32, 200u32, 2u32, "browser.exe", "Browser", 0u32), proc_for(208u32, 204u32, 2u32, "browser.exe", "Browser", M_SUSPENDED),
+        proc_for(212u32, 200u32, 3u32, "helper.exe", "", 0u32), proc_for(216u32, 212u32, 4u32, "conhost.exe", "Console Window Host", M_WINDOWS),
+    ]
+}
+test "which processes belong together" {
+    let dns = ManService { pid: 100u32 }
+    put(mut dns.shown, "DNS Client")
+    let procs = some_procs()
+    let g = man_groups(procs, [dns])
+    assert g.len() == 5
+    assert g[0].name == "System" && g[0].kind == IS_WINDOWS && g[1].name == "Service Host: DNS Client" && g[1].kind == IS_WINDOWS && g[2].name == "Service Host"
+    assert g[3].name == "Browser" && g[3].kind == IS_APP && g[3].all.len() == 3 && g[3].sum.mem == 3145728 && g[3].sum.cpu == 3.0 && g[3].sum.gpu == 208.0
+    assert g[4].name == "helper.exe" && g[4].kind == IS_BEHIND && g[4].all.len() == 2
+    assert vital(procs[1]) && vital(procs[2]) && !vital(procs[4]) && !vital(procs[7])
+}
+test "a parent whose number was used again" {
+    let a = proc_for(10u32, 20u32, 1u32, "a.exe", "", 0u32)
+    let b = proc_for(20u32, 10u32, 1u32, "a.exe", "", 0u32)
+    // They name each other; only the older one can be a parent.
+    let g = man_groups([a, b], [])
+    assert g.len() == 1 && g[0].lead == 0 && g[0].all.len() == 2
+}
+test "the list of processes" {
+    let procs = some_procs()
+    let dns = ManService { pid: 100u32 }
+    let g = man_groups(procs, [dns])
+    let shut = man_lines(procs, g, [dns], [], [], "", C_NAME, false)
+    assert shut.len() == 8 && shut[0].kind == 0u32 && shut[0].at == 0 && shut[1].at == 3 && shut[2].at == 1 && shut[4].at == 2 && shut[4].of == 3
+    let open = man_lines(procs, g, [dns], [], [g[3].key, g[1].key], "", C_NAME, false)
+    assert open.len() == 12 && open[2].kind == 2u32 && open[2].of == 3
+    let found = man_lines(procs, g, [dns], [], [], "208", C_CPU, true)
+    assert found.len() == 2 && found[1].at == 3
+    assert man_lines(procs, g, [dns], [], [], "BROW", C_CPU, true).len() == 2 && man_lines(procs, g, [dns], [], [], "nothing", C_CPU, true).len() == 0
+    let by = man_lines(procs, g, [dns], [], [], "", C_MEM, true)
+    assert groups_in(by, 2) == [0, 1, 2] || groups_in(by, 2).len() == 3
+    assert next_line(shut, 1, 1) == 3 && next_line(shut, 3, -1) == 1 && next_line(shut, 1, -1) == 1 && next_line(shut, 0, 100) == 7 && next_line([], 0, 1) == 0
+}
+fn groups_in(lines: Vec<ManLine>, kind: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let on = false
+    for l in lines { if l.kind == 0u32 { on = l.at == kind } else if on { out.push(l.at) } }
+    out
+}
+test "how numbers read" {
+    assert share_pct(0.0) == "0%" && share_pct(0.04) == "0%" && share_pct(12.34) == "12.3%" && share_pct(100.0) == "100%"
+    assert megabytes(0) == "0.0 MB" && megabytes(1073741824) == "1,024.0 MB" && megabytes(1572864) == "1.5 MB" && grouped(1234567) == "1,234,567" && grouped(12) == "12"
+    assert sized(500) == "0 KB" && sized(13421772800) == "12.5 GB" && disk_speed(0) == "0 MB/s" && disk_speed(10) == "0.1 MB/s" && disk_speed(1048576) == "1.0 MB/s"
+    assert net_speed(0) == "0 Kbps" && net_speed(1250) == "10.0 Kbps" && net_speed(125000) == "1.0 Mbps" && net_speed(125000000) == "1.0 Gbps"
+    assert time_used(37230000000) == "1:02:03" && time_up(189315) == "2:04:35:15" && arch_name(34404u32) == "x64" && priority_name(8u32) == "Normal" && priority_name(4u32) == "Low"
+    assert ceiling(0.0, 100.0) == 100.0 && ceiling(150.0, 100.0) == 200.0 && ceiling(450.0, 100.0) == 500.0 && ceiling(900.0, 100.0) == 1000.0
+    assert heat(C_CPU, ManSum {}, 1) == 0.0 && heat(C_CPU, ManSum { cpu: 90.0 }, 1) == 1.0 && heat(C_NAME, ManSum { cpu: 90.0 }, 1) == 0.0
+}

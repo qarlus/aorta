@@ -395,7 +395,7 @@ fn menu(mut v: ui.View<Msg>, s: State) {
         let look = v.style(ui.Style { opacity: a, radius: 17.0, corners: .Squircle, bg: .Some(base(s)), color: .Some(white(1.0)), border_w: 1.0, border: .Some(rim()), pad: ui.Insets.all(6.0) })
         v.col("menu", ui.Box { w: .Fixed(MENU_W), h: .Hug, style: look }) { mut v =>
             if s.menu_id == 0u32 {
-                menu_item(mut v, "task", "waveform.path.ecg", "Task Manager", .Act { what: 8u32 })
+                menu_item(mut v, "task", "waveform.path.ecg", "Task manager", .ManOpen)
                 menu_item(mut v, "own", "gear", "Aorta settings", .HomeTab { to: 2 })
             } else {
                 let id = s.menu_id

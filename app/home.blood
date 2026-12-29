@@ -404,8 +404,14 @@ fn home_panel(mut v: ui.View<Msg>, s: State, q: f32) {
                 v.on_key(.Enter, ui.Mods {}, .TodoAdd)
             }
         } } }
-        v.row("foot", ui.Box { w: .Fixed(w), h: .Fixed(40.0), gap: 20.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { opacity: part(s, q, 3, 4) }) }) { mut v =>
-            share(mut v, "mem", s.shares[0], s.shares[1], accent(s), "${std.f32.round(100.0 * s.shares[0] / std.num.max<f32>(s.shares[1], 0.01)).to_u32()}% of memory used")
+        v.row("foot", ui.Box { w: .Fixed(w), h: .Fixed(40.0), gap: 12.0, align: .Center, pad: ui.Insets { left: 0.0, right: 8.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: part(s, q, 3, 4) }) }) { mut v =>
+            // How full the memory is leads to what fills it.
+            let to = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(white(0.09)), pressed_bg: .Some(white(0.14)) })
+            v.row("tasks", ui.Box { w: .Hug, h: .Fixed(30.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: to }) { mut v =>
+                v.on_click(.ManOpen)
+                v.describe_click_label("Task manager")
+                share(mut v, "mem", s.shares[0], s.shares[1], accent(s), "${std.f32.round(100.0 * s.shares[0] / std.num.max<f32>(s.shares[1], 0.01)).to_u32()}% of memory used")
+            }
             share(mut v, "disk", s.shares[2], s.shares[3], green(), "${std.f32.round(s.shares[3] - s.shares[2]).to_u32()} GB free on C:")
             v.space()
             let wipe = if first { clips && s.clips.len() > 0 && s.clip_query.len() == 0 } else { s.home_tab == 1 && s.notes.len() > 0 }

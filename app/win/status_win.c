@@ -45,6 +45,8 @@ void bar_changed(void) {
     (void)PostThreadMessageW(g_ui_thread, WM_NULL, 0, 0);
 }
 
+void bar_here(void) { g_ui_thread = GetCurrentThreadId(); }
+
 static void todo(LONG what) {
     (void)InterlockedOr(&g_todo, what);
     (void)SetEvent(g_wake);

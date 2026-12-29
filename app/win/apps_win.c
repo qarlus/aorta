@@ -825,6 +825,7 @@ size_t bar_task_title(uint32_t id, uint64_t i, uint8_t *out, size_t cap) {
 }
 
 bool bar_has_button(HWND h) { return on_taskbar(h); }
+uint8_t *bar_program_icon(const wchar_t *path, uint32_t side) { return item_icon(path, (int)side); }
 static const Task *task_of(HWND h) {
     for (uint32_t i = 0; i < g_count; i++) for (uint32_t k = 0; k < g_tasks[i].pub.windows; k++) if (g_tasks[i].win[k] == h) return &g_tasks[i];
     return NULL;
