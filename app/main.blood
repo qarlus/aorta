@@ -159,7 +159,7 @@ pub extern service Sys {
 
 @derive(Copy, Eq) pub enum Win { Bar }
 /// The island that is open as a panel, if any.
-@derive(Copy, Eq) pub enum Panel { None, Start, Menu, Controls, Music, Home, Days, Tray }
+@derive(Copy, Eq) pub enum Panel { None, Start, Menu, Controls, Music, Home, Days, Tray, Ai }
 pub enum Msg {
     None, Tick, Song, Press, Mute, Close, Shrink
     Show { panel: Panel }
@@ -195,6 +195,9 @@ pub enum Msg {
     /// A setting, and which page of them is open.
     Set { which: u32, to: u32 }
     Page { page: u64 }
+    /// The settings, at this page.
+    SetUp { page: u64 }
+    AiAgain, AiKeyDrop
     /// Holds an app button, `by` points from where it was.
     Drag { id: u32, by: f32, done: bool }
     /// A pill that was at `from` is held `by` points from there, and goes past another one.
@@ -321,7 +324,7 @@ pub struct State {
     home_tab: u64 = 0
     /// What `Desk.quiet` says, while the notifications are on screen.
     quiet: u32 = 0
-    set: [u32; 28] = [0u32; 28]
+    set: [u32; 35] = [0u32; 35]
     page: u64 = 0
     /// What the island of the clock holds: the calendar, or the controls.
     clock_is: Panel = .Days
@@ -359,12 +362,20 @@ pub struct State {
     /// What the arrow keys stand on, or 0: see `steps.blood`.
     at_key: u64 = 0
     update: UpdateInfo = UpdateInfo {}
+    /// What AI tools have told, a bit for each that is being asked, and the time in seconds since 1970.
+    ai: [Usage; 6] = [Usage {}; 6]
+    ai_rev: u32 = 0
+    ai_busy: u32 = 0
+    ai_now: i64 = 0
+    logos: [ui.ImageId; 6] = [ui.ImageId.none(); 6]
+    /// A key for OpenCode Go was typed here once.
+    go_key: bool = false
     /// The network whose password is being typed.
     ask: u32 = 0
     pass: str = ""
     pass_shown: bool = false
-    pull: u64 = 6
-    moved: u64 = 6
+    pull: u64 = 7
+    moved: u64 = 7
     held_from: f32 = 0.0
     held_x: f32 = 0.0
     focus: bool = false
@@ -395,7 +406,7 @@ pub struct State {
 }
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.6.11"
+const VERSION: str = "0.6.12"
 const WIDE: f32 = 2900.0
 /// Rows that fit in Start.
 const ROWS: u64 = 8
@@ -749,7 +760,7 @@ fn pressed(s: State, key: u32) -> Msg {
     .None
 }
 
-fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps, Desk, Clips, Net, Far, Files, Update } {
+fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps, Desk, Clips, Net, Far, Files, Update, Ai } {
     match m {
         .None => {}
         .Step { way } => {
@@ -811,7 +822,13 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
             look(mut s)
             if which == P_DRIVES && to == 0u32 { Files.drives(0u32) }
         }
-        .Page { page } => { s.page = page }
+        .Page { page } => { s.page = page; s.pass = "" }
+        .SetUp { page } => {
+            s.page = page
+            c.send(.HomeTab { to: 2 })
+        }
+        .AiAgain => Ai.again()
+        .AiKeyDrop => { let _ = Ai.key([]); s.go_key = false }
         .Drag { id, by, done } => {
             let at = s.tasks.len()
             for i in 0..s.tasks.len() { if s.tasks[i].info.id == id { at = i } }
@@ -881,7 +898,10 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
             // Back to typing.
             s.focus = true
         }
-        .PassGo => if s.ask != 0u32 && s.pass.len() >= 8 {
+        .PassGo => if s.open == .Home {
+            if good_key(s.pass.trim()) && Ai.key(std.bytes.of_str(s.pass.trim())) != 0u32 { s.go_key = true }
+            s.pass = ""
+        } else if s.ask != 0u32 && s.pass.len() >= 8 {
             Net.act(4u32, s.ask, std.bytes.of_str(s.pass))
             drop_ask(mut s)
         }
@@ -904,6 +924,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
             look(mut s)
             look_ahead(mut s)
             Sys.make_way()
+            if has(s, P_AI) { s.ai_now = Ai.now() }
             if has(s, P_UPDATES) { Update.look(std.bytes.of_str(VERSION), 0u32) }
             if s.open == .Home { Sys.shares(mut s.shares) }
         }
@@ -1073,7 +1094,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
 }
 
 /// Tells the window and the C side what the open panel needs. Runs between turns.
-fn follow(mut s: State, host: u64) needs { Sys, Apps, Net, Far, Files } {
+fn follow(mut s: State, host: u64) needs { Sys, Apps, Net, Far, Files, Ai } {
     if s.open == .Home { s.news = 0u32 }
     if Sys.left() != 0u32 { s.open = .None }
     if s.open != s.was_open {
@@ -1095,6 +1116,8 @@ fn follow(mut s: State, host: u64) needs { Sys, Apps, Net, Far, Files } {
     }
     Net.want(if s.open != .Controls { 0u32 } else if s.sub == .Wifi { 2u32 } else if s.sub == .Blue { 3u32 } else { 1u32 })
     if has(s, P_FAR) { Far.want(if s.open != .Controls { 0u32 } else if s.sub == .Far { 2u32 } else { 0u32 }) }
+    let ai = s.open == .Home && s.home_tab == 2 && s.page == PAGE_AI
+    Ai.want(if !has(s, P_AI) { 0u32 } else if s.open == .Ai || ai { 2u32 } else { 1u32 }, ai_which(s))
     Far.ask(if s.open == .Controls && s.sub == .Far { s.who } else { 0u32 })
     let wide = Sys.frame(host, if s.tall { 1u32 } else { 0u32 })
     if wide > 0.0 { s.wide = wide }
@@ -1104,7 +1127,7 @@ fn follow(mut s: State, host: u64) needs { Sys, Apps, Net, Far, Files } {
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, User32, Sys, Apps, Desk, Clips, Net, Far, Order, Files, Update } {
+    provide { ui.WindowHost, User32, Sys, Apps, Desk, Clips, Net, Far, Order, Files, Update, Ai } {
         if Desk.helper() != 0u32 { return 0u8 }
         let r = ui.app.Runner.open<Win, Msg>()
         defer r.close()
@@ -1226,6 +1249,14 @@ pub fn main() -> u8 {
             }
             if Far.rev() != s.info.rev {
                 sync_far(mut s)
+                r.invalidate(.Bar)
+            }
+            if Ai.rev() != s.ai_rev {
+                sync_ai(mut s)
+                r.invalidate(.Bar)
+            }
+            if s.logos[0].is_none() && (ai_count(s) > 0 || (s.open == .Home && s.home_tab == 2 && s.page == PAGE_AI)) {
+                r.with_window(.Bar, |mut sh| { for k in 0..AIS { s.logos[k] = sh.replace_image(s.logos[k], logo_pixels(k), LOGO_SIDE, LOGO_SIDE) } })
                 r.invalidate(.Bar)
             }
             if s.mark.is_none() && s.open == .Home && s.home_tab == 2 {

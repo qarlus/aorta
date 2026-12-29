@@ -1,0 +1,397 @@
+/// What is left of the plans of AI tools. `win/ai_win.c` starts each tool out of sight, hands it what is said here and every
+/// line it answers, and calls the exports on a thread of its own. Only limits are asked for: nothing here sends a message to a
+/// model, spends a reset or changes a sign-in.
+namespace aorta
+
+/// The tools, in the order of their settings. Same numbers as in `win/ai_win.c`.
+const AI_CODEX: u64 = 0
+const AI_CLAUDE: u64 = 1
+const AI_AGY: u64 = 2
+const AI_VIBE: u64 = 3
+const AI_GROK: u64 = 4
+const AI_GO: u64 = 5
+const AIS: u64 = 6
+
+/// Same layout as `BarLimit` in `win/bar_win.h`. `mins`: how long it runs. `resets`: seconds since 1970, or 0; `at` is that on the clock here.
+@repr(C) @derive(Copy)
+pub struct Limit { resets: i64 = 0, used: f32 = 0.0, mins: u32 = 0, at: [u16; 8] = [0u16; 8], name: [u8; 24] = [0u8; 24] }
+/// Same layout as `BarUsage`. `asked`: when it last told. `tokens`: resets the user can still use, until `until`.
+@repr(C) @derive(Copy)
+pub struct Usage { asked: i64 = 0, until: i64 = 0, state: u32 = 0, n: u32 = 0, tokens: u32 = 0, until_at: [u16; 8] = [0u16; 8], plan: [u8; 24] = [0u8; 24], token: [u8; 24] = [0u8; 24], limits: [Limit; 6] = [Limit {}; 6] }
+/// `Usage.state`. Same numbers as in `win/ai_win.c`.
+const A_TOLD: u32 = 1
+const A_MISSING: u32 = 2
+const A_SIGNED_OUT: u32 = 3
+const A_OLD: u32 = 4
+const A_SILENT: u32 = 5
+const A_NO_PLAN: u32 = 6
+const A_NO_KEY: u32 = 7
+const A_BAD_KEY: u32 = 8
+
+const HOURS_5: u32 = 300
+const DAY_1: u32 = 1440
+const WEEK: u32 = 10080
+const MONTH: u32 = 43200
+
+// ---- Reading ----
+
+fn number_in(c: std.json.Cursor, name: str) -> Option<f64> { c.opt_f64(name) catch { _ => .None } }
+/// A time as text, or in seconds or thousandths since 1970. 0 for none.
+fn time_in(c: std.json.Cursor, name: str) -> i64 {
+    let t = text_in(c, name)
+    if t.len() > 0 {
+        let at = std.time.parse_rfc3339(t) catch { _ => return 0 }
+        return std.num.max<i64>(at.ns / 1000000000, 0)
+    }
+    let n = number_in(c, name) ?? return 0
+    if n < 0.0 || n > 9000000000000.0 { 0 } else if n > 90000000000.0 { (n / 1000.0).to_i64() } else { n.to_i64() }
+}
+fn add_limit(mut u: Usage, name: str, mins: u32, used: f64, resets: i64) {
+    let i = u.n.to_u64()
+    if i >= u.limits.len() || mins == 0u32 { return }
+    let l = Limit { resets, mins, used: std.num.clamp<f64>(used, 0.0, 100.0).to_f32() }
+    put(mut l.name, name)
+    u.limits[i] = l
+    u.n += 1u32
+}
+/// "plus" as "Plus".
+fn plan_name(t: str) -> str {
+    let all = t.replace("_", " ")
+    let b = std.bytes.of_str(t)
+    if b.len() == 0 || b[0] < 'a' || b[0] > 'z' { return all }
+    let rest = all[1..all.len()]
+    "${std.text.upper(all[0..1])}${rest}"
+}
+/// Why a tool said no.
+fn refusal(why: str) -> u32 {
+    let w = std.text.ascii_lower_str(why)
+    if w.contains("auth") || w.contains("sign in") || w.contains("signed out") || w.contains("log in") || w.contains("login") || w.contains("logged") || w.contains("credential") { A_SIGNED_OUT } else if w.contains("unexpected argument") || w.contains("not found") || w.contains("unrecognized") || w.contains("unknown") { A_OLD } else { A_SILENT }
+}
+fn why_in(c: std.json.Cursor) -> str {
+    let e = part_of(c, "error") ?? return ""
+    let t = text_in(e, "message")
+    if t.len() > 0 { t } else { e.as_str() catch { _ => "" } }
+}
+fn told(mut u: Usage) { u.state = if u.n > 0u32 { A_TOLD } else { A_NO_PLAN } }
+
+fn codex_window(mut u: Usage, c: std.json.Cursor, which: str, name: str) {
+    let w = part_of(c, which) ?? return
+    let used = number_in(w, "usedPercent") ?? return
+    add_limit(mut u, name, (number_in(w, "windowDurationMins") ?? 0.0).to_u32(), used, time_in(w, "resetsAt"))
+}
+fn codex_in(mut u: Usage, r: std.json.Cursor) {
+    if part_of(r, "rateLimits") is .Some(c) {
+        put(mut u.plan, plan_name(text_in(c, "planType")))
+        codex_window(mut u, c, "primary", "")
+        codex_window(mut u, c, "secondary", "")
+        // Some models have limits of their own.
+        let own = text_in(c, "limitId")
+        if part_of(r, "rateLimitsByLimitId") is .Some(found) {
+            let all = found
+            loop {
+                let f = (all.next_field() catch { _ => .None }) ?? break
+                if text_in(f.value, "limitId") == own { continue }
+                let name = text_in(f.value, "limitName")
+                codex_window(mut u, f.value, "primary", name)
+                codex_window(mut u, f.value, "secondary", name)
+            }
+        }
+    }
+    if part_of(r, "rateLimitResetCredits") is .Some(c) {
+        u.tokens = (number_in(c, "availableCount") ?? 0.0).to_u32()
+        if part_of(c, "credits") is .Some(found) {
+            let list = found
+            loop {
+                let e = (list.next_elem() catch { _ => .None }) ?? break
+                let at = std.num.max<i64>(time_in(e, "expiresAt"), time_in(e, "expires_at"))
+                if at > 0 && (u.until == 0 || at < u.until) { u.until = at }
+            }
+        }
+    }
+    told(mut u)
+}
+
+fn claude_in(mut u: Usage, r: std.json.Cursor) {
+    put(mut u.plan, plan_name(text_in(r, "subscription_type")))
+    if part_of(r, "rate_limits") is .Some(c) {
+        if part_of(c, "limits") is .Some(found) {
+            let list = found
+            loop {
+                let e = (list.next_elem() catch { _ => .None }) ?? break
+                let used = number_in(e, "percent_precise") ?? (number_in(e, "percent") ?? continue)
+                let kind = text_in(e, "kind")
+                let name = ""
+                if part_of(e, "scope") is .Some(sc) { if part_of(sc, "model") is .Some(m) { name = text_in(m, "display_name") } }
+                add_limit(mut u, name, if kind == "session" { HOURS_5 } else if kind.starts_with("weekly") { WEEK } else if kind.starts_with("monthly") { MONTH } else { 0u32 }, used, time_in(e, "resets_at"))
+            }
+        }
+        if u.n == 0u32 {
+            if part_of(c, "five_hour") is .Some(w) { add_limit(mut u, "", HOURS_5, number_in(w, "utilization") ?? 0.0, time_in(w, "resets_at")) }
+            if part_of(c, "seven_day") is .Some(w) { add_limit(mut u, "", WEEK, number_in(w, "utilization") ?? 0.0, time_in(w, "resets_at")) }
+        }
+    }
+    told(mut u)
+}
+/// The resets Claude hands out. Its program doesn't tell of them, but T3 Code writes down what it knows, without any key.
+fn claude_tokens(mut u: Usage, text: [u8], now: i64) {
+    let c = part_of(std.json.Cursor.new(text), "usageLimits") ?? return
+    let r = part_of(c, "resetCredits") ?? return
+    let until = time_in(r, "nextExpiresAt")
+    if until != 0 && until < now { return }
+    u.tokens = std.num.clamp<f64>(number_in(r, "availableCount") ?? 0.0, 0.0, 1000.0).to_u32()
+    u.until = until
+    let list = part_of(r, "options") ?? return
+    let e = (list.next_elem() catch { _ => .None }) ?? return
+    put(mut u.token, text_in(e, "label"))
+}
+
+fn worth(c: std.json.Cursor, name: str) -> Option<f64> {
+    let v = part_of(c, name) ?? return .None
+    number_in(v, "val")
+}
+fn grok_in(mut u: Usage, r: std.json.Cursor) {
+    put(mut u.plan, text_in(r, "subscription_tier"))
+    if part_of(r, "config") is .Some(c) {
+        let p = part_of(c, "currentPeriod")
+        let kind = ""
+        let end = time_in(c, "billingPeriodEnd")
+        if p is .Some(v) { kind = text_in(v, "type"); end = std.num.max<i64>(end, time_in(v, "end")) }
+        // What isn't used at all isn't mentioned.
+        let used = number_in(c, "creditUsagePercent") ?? 0.0
+        if worth(c, "monthlyLimit") is .Some(all) { if all > 0.0 && number_in(c, "creditUsagePercent").is_none() { used = 100.0 * (worth(c, "used") ?? 0.0) / all } }
+        if end > 0 { add_limit(mut u, "", if kind.contains("WEEK") { WEEK } else if kind.contains("DA") { DAY_1 } else { MONTH }, used, end) }
+    }
+    told(mut u)
+}
+
+fn vibe_in(mut u: Usage, r: std.json.Cursor) {
+    if part_of(r, "plan") is .Some(p) { put(mut u.plan, text_in(p, "title")) }
+    let st = text_in(r, "status")
+    if st == "missing_key" || st == "unauthorized" { u.state = A_SIGNED_OUT; return }
+    if part_of(r, "budget") is .Some(b) {
+        if part_of(b, "windows") is .Some(found) {
+            let list = found
+            loop {
+                let w = (list.next_elem() catch { _ => .None }) ?? break
+                if text_in(w, "name") == "week" { add_limit(mut u, "", WEEK, number_in(w, "usagePercentage") ?? 0.0, time_in(w, "resetsAt")) }
+            }
+        }
+        add_limit(mut u, "", MONTH, number_in(b, "usagePercentage") ?? 0.0, time_in(b, "resetAt"))
+    }
+    told(mut u)
+}
+
+fn agy_in(mut u: Usage, text: [u8]) {
+    let c = std.json.Cursor.new(text)
+    let cmd = part_of(c, "command") ?? { u.state = refusal(std.text.from_utf8_lossy(text)); return }
+    let data = part_of(cmd, "data") ?? { u.state = refusal(std.text.from_utf8_lossy(text)); return }
+    if part_of(data, "groups") is .Some(found) {
+        let groups = found
+        loop {
+            let g = (groups.next_elem() catch { _ => .None }) ?? break
+            let name = text_in(g, "name").replace(" models", "").replace(" Models", "").replace(" and ", ", ")
+            if part_of(g, "buckets") is .Some(found) {
+                let list = found
+                loop {
+                    let b = (list.next_elem() catch { _ => .None }) ?? break
+                    let left = number_in(b, "remaining_fraction") ?? continue
+                    let w = text_in(b, "window")
+                    add_limit(mut u, name, if w == "5h" { HOURS_5 } else if w == "weekly" { WEEK } else if w == "monthly" { MONTH } else { DAY_1 }, 100.0 * (1.0 - left), time_in(b, "reset_time"))
+                }
+            }
+        }
+    }
+    told(mut u)
+}
+
+fn go_in(mut u: Usage, text: [u8], code: i32) {
+    if code == 401i32 { u.state = A_BAD_KEY; return }
+    if code == 403i32 { u.state = A_NO_PLAN; return }
+    if code != 200i32 { u.state = A_SILENT; return }
+    let c = part_of(std.json.Cursor.new(text), "usage") ?? { u.state = A_SILENT; return }
+    let names: [str; 3] = ["rolling", "weekly", "monthly"]
+    let mins: [u32; 3] = [HOURS_5, WEEK, MONTH]
+    for i in 0..3u64 { if part_of(c, names[i]) is .Some(w) { if number_in(w, "percent") is .Some(p) { add_limit(mut u, "", mins[i], p, time_in(w, "resetsAt")) } } }
+    told(mut u)
+}
+
+// ---- The conversation ----
+
+const RPC: str = "\"jsonrpc\":\"2.0\","
+/// What a tool is told first.
+fn ai_first(k: u64) -> str {
+    if k == AI_CODEX { "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"aorta\",\"title\":\"Aorta\",\"version\":\"1\"}}}\n" } else if k == AI_CLAUDE { "{\"type\":\"control_request\",\"request_id\":\"1\",\"request\":{\"subtype\":\"initialize\"}}\n{\"type\":\"control_request\",\"request_id\":\"2\",\"request\":{\"subtype\":\"get_usage\"}}\n" } else if k == AI_VIBE || k == AI_GROK { "{${RPC}\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{}}}\n" } else { "" }
+}
+/// What to answer to a line, if anything. Once `u.state` isn't 0 there is nothing more to say. `dir`: an empty folder, with forward slashes.
+fn ai_heard(k: u64, text: [u8], dir: str, mut u: Usage) -> str {
+    let c = std.json.Cursor.new(text)
+    if k == AI_CLAUDE {
+        let r = part_of(c, "response") ?? return ""
+        if text_in(r, "request_id") != "2" { return "" }
+        if text_in(r, "subtype") != "success" { u.state = refusal(text_in(r, "error")); return "" }
+        if part_of(r, "response") is .Some(v) { claude_in(mut u, v) } else { u.state = A_SILENT }
+        return ""
+    }
+    // An answer, not a question or news.
+    if text_in(c, "method").len() > 0 { return "" }
+    let id = (number_in(c, "id") ?? return "").to_u32()
+    let r = part_of(c, "result") ?? { u.state = refusal(why_in(c)); return "" }
+    if k == AI_CODEX {
+        if id == 1u32 { return "{\"method\":\"initialized\",\"params\":{}}\n{\"id\":2,\"method\":\"account/rateLimits/read\",\"params\":{}}\n" }
+        codex_in(mut u, r)
+    } else if k == AI_GROK {
+        if id == 1u32 { return "{${RPC}\"id\":2,\"method\":\"_x.ai/billing\",\"params\":{}}\n" }
+        grok_in(mut u, r)
+    } else if k == AI_VIBE {
+        if id == 1u32 { return "{${RPC}\"id\":2,\"method\":\"session/new\",\"params\":{\"cwd\":\"${dir}\",\"mcpServers\":[]}}\n" }
+        if id == 2u32 { return "{${RPC}\"id\":3,\"method\":\"_account/read\",\"params\":{\"sessionId\":\"${text_in(r, "sessionId")}\"}}\n" }
+        vibe_in(mut u, r)
+    }
+    ""
+}
+@export("aorta_ai_first")
+pub fn aorta_ai_first(k: u32, mut out: [u8]) -> u64 { hand(mut out, ai_first(k.to_u64())) }
+@export("aorta_ai_heard")
+pub fn aorta_ai_heard(k: u32, text: [u8], dir: [u8], mut u: Usage, mut out: [u8]) -> u64 { hand(mut out, ai_heard(k.to_u64(), text, std.text.from_utf8_lossy(dir), mut u)) }
+/// The tool has ended, or a web page has answered with `code`; `text` is all it said.
+@export("aorta_ai_ended")
+pub fn aorta_ai_ended(k: u32, text: [u8], code: i32, mut u: Usage) -> u32 {
+    if k.to_u64() == AI_AGY { agy_in(mut u, text) } else if k.to_u64() == AI_GO { go_in(mut u, text, code) } else if u.state == 0u32 { u.state = refusal(std.text.from_utf8_lossy(text)) }
+    u.state
+}
+@export("aorta_ai_tokens")
+pub fn aorta_ai_tokens(text: [u8], now: i64, mut u: Usage) -> u32 { claude_tokens(mut u, text, now); u.tokens }
+/// The key for Go that `opencode auth login` has kept.
+@export("aorta_ai_key")
+pub fn aorta_ai_key(text: [u8], mut out: [u8]) -> u64 {
+    let c = std.json.Cursor.new(text)
+    for name in ["opencode-go", "opencode"] { if part_of(c, name) is .Some(e) { let key = text_in(e, "key"); if good_key(key) { return hand(mut out, key) } } }
+    0
+}
+/// It ends up in a line of a web request.
+fn good_key(t: str) -> bool {
+    let b = std.bytes.of_str(t)
+    if b.len() < 8 || b.len() > 300 { return false }
+    for x in b { if !harmless(x) { return false } }
+    true
+}
+
+// ---- In words ----
+
+/// "5 hours", "Week", and of which models.
+fn limit_name(l: Limit) -> str {
+    let of = name_of(l.name)
+    let t = if l.mins == WEEK { "Week" } else if l.mins >= 40000u32 { "Month" } else if l.mins == DAY_1 { "Day" } else if l.mins % DAY_1 == 0u32 { "${l.mins / DAY_1} days" } else if l.mins == 60u32 { "Hour" } else { "${l.mins / 60u32} hours" }
+    if of.len() > 0 { "${t}, ${of}" } else { t }
+}
+const SHORT_MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+const SHORT_DAYS: [str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+/// "9 Mar"
+fn date_of(at: [u16; 8]) -> str { "${at[3]} ${SHORT_MONTHS[(at[1].to_u64() + 11) % 12]}" }
+/// "resets in 2 h 10 min", "resets Thu 11:00", "resets 1 Jan". `clock`: how the bar writes the time of day.
+fn resets_text(l: Limit, now: i64, clock: str) -> str {
+    let left = l.resets - now
+    if l.resets == 0 { return "" }
+    if left <= 0 { return "has just reset" }
+    let m = (left + 59) / 60
+    if m < 60 { "resets in ${m} min" } else if m < 1440 { "resets in ${m / 60} h${if m % 60 > 0 { " ${m % 60} min" } else { "" }}" } else if m < 6 * 1440 { "resets ${SHORT_DAYS[l.at[2].to_u64() % 7]} ${clock}" } else { "resets ${date_of(l.at)}" }
+}
+/// "3 Fable resets"
+fn tokens_text(u: Usage) -> str {
+    let of = name_of(u.token)
+    let t = if of.len() > 0 { of } else { "reset" }
+    "${u.tokens} ${t}${if u.tokens == 1u32 { "" } else { "s" }} left"
+}
+/// How full the fullest of its limits is, 0 to 1. One that has reset since is empty.
+fn fullest(u: Usage, now: i64) -> f32 {
+    let most: f32 = 0.0
+    for i in 0..u.n.to_u64() { if u.limits[i].resets == 0 || u.limits[i].resets > now { most = std.num.max<f32>(most, u.limits[i].used / 100.0) } }
+    most
+}
+
+// ---- Tests ----
+
+fn hear_all(k: u64, lines: Vec<str>) -> Usage {
+    let u = Usage {}
+    for l in lines { if u.state == 0u32 { let _ = ai_heard(k, std.bytes.of_str(l), "C:/x", mut u) } }
+    u
+}
+test "what Codex says" {
+    let u = Usage {}
+    assert ai_heard(AI_CODEX, std.bytes.of_str("{\"id\":1,\"result\":{\"userAgent\":\"x\"}}"), "", mut u).contains("rateLimits/read") && u.state == 0u32
+    assert ai_heard(AI_CODEX, std.bytes.of_str("{\"method\":\"remoteControl/status/changed\",\"params\":{}}"), "", mut u) == "" && u.state == 0u32
+    u = hear_all(AI_CODEX, ["{\"id\":2,\"result\":{\"rateLimits\":{\"limitId\":\"codex\",\"limitName\":null,\"primary\":{\"usedPercent\":12,\"windowDurationMins\":300,\"resetsAt\":1798578010},\"secondary\":{\"usedPercent\":34.5,\"windowDurationMins\":10080,\"resetsAt\":1799164810},\"planType\":\"plus\"},\"rateLimitsByLimitId\":{\"codex\":{\"limitId\":\"codex\",\"primary\":{\"usedPercent\":12,\"windowDurationMins\":300}},\"spark\":{\"limitId\":\"spark\",\"limitName\":\"Spark\",\"primary\":{\"usedPercent\":5,\"windowDurationMins\":300,\"resetsAt\":1798578010},\"secondary\":null}},\"rateLimitResetCredits\":{\"availableCount\":2,\"credits\":[{\"title\":\"a\",\"expires_at\":1799999999},{\"title\":\"b\",\"expiresAt\":\"2027-01-01T00:00:00Z\"}]}}}"])
+    assert u.state == A_TOLD && u.n == 3u32 && name_of(u.plan) == "Plus" && u.tokens == 2u32 && u.until == 1798761600
+    assert u.limits[0].mins == 300u32 && u.limits[0].used == 12.0 && u.limits[0].resets == 1798578010 && u.limits[1].mins == WEEK && u.limits[1].used == 34.5
+    assert limit_name(u.limits[0]) == "5 hours" && limit_name(u.limits[1]) == "Week" && limit_name(u.limits[2]) == "5 hours, Spark"
+    assert hear_all(AI_CODEX, ["{\"id\":2,\"error\":{\"code\":-32600,\"message\":\"codex account authentication required to read rate limits\"}}"]).state == A_SIGNED_OUT
+    assert hear_all(AI_CODEX, ["{\"id\":2,\"error\":{\"code\":-32603,\"message\":\"failed to fetch\"}}"]).state == A_SILENT
+}
+test "what Claude says" {
+    let first = "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"1\",\"response\":{\"commands\":[]}}}"
+    let u = hear_all(AI_CLAUDE, ["{\"type\":\"system\"}", first, "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"2\",\"response\":{\"subscription_type\":\"pro\",\"rate_limits\":{\"five_hour\":{\"utilization\":7},\"limits\":[{\"kind\":\"session\",\"percent\":7,\"percent_precise\":6.5,\"resets_at\":\"2026-12-29T16:20:00+00:00\",\"scope\":null},{\"kind\":\"weekly_all\",\"percent\":49,\"resets_at\":\"2026-12-31T11:00:00.250+00:00\",\"scope\":null},{\"kind\":\"weekly_scoped\",\"percent\":3,\"resets_at\":null,\"scope\":{\"model\":{\"display_name\":\"Fable\"}}}]}}}}"])
+    assert u.state == A_TOLD && u.n == 3u32 && name_of(u.plan) == "Pro" && u.limits[0].used == 6.5 && u.limits[0].resets == 1798561200 && u.limits[1].resets == 1798714800
+    assert limit_name(u.limits[2]) == "Week, Fable" && u.limits[2].resets == 0
+    // Somebody who pays by use has no limits.
+    assert hear_all(AI_CLAUDE, ["{\"response\":{\"subtype\":\"success\",\"request_id\":\"2\",\"response\":{\"subscription_type\":null,\"rate_limits\":null}}}"]).state == A_NO_PLAN
+    let old = hear_all(AI_CLAUDE, ["{\"response\":{\"subtype\":\"success\",\"request_id\":\"2\",\"response\":{\"rate_limits\":{\"five_hour\":{\"utilization\":7,\"resets_at\":null},\"seven_day\":{\"utilization\":49}}}}}"])
+    assert old.n == 2u32 && old.limits[1].used == 49.0
+    assert hear_all(AI_CLAUDE, ["{\"response\":{\"subtype\":\"error\",\"request_id\":\"2\",\"error\":\"Unknown request\"}}"]).state == A_OLD
+}
+test "resets that T3 Code knows of" {
+    let t = "{\"usageLimits\":{\"resetCredits\":{\"availableCount\":3,\"nextExpiresAt\":\"2027-03-09T07:59:00.000Z\",\"options\":[{\"label\":\"Fable reset\",\"availableCount\":3}]}}}"
+    let u = Usage {}
+    claude_tokens(mut u, std.bytes.of_str(t), 1798561200)
+    assert u.tokens == 3u32 && u.until == 1804579140 && tokens_text(u) == "3 Fable resets left"
+    let gone = Usage {}
+    claude_tokens(mut gone, std.bytes.of_str(t), 1804579141)
+    claude_tokens(mut gone, std.bytes.of_str("nonsense"), 0)
+    assert gone.tokens == 0u32
+    assert tokens_text(Usage { tokens: 1u32 }) == "1 reset left"
+}
+test "what Grok says" {
+    let one = hear_all(AI_GROK, ["{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"config\":{\"currentPeriod\":{\"type\":\"USAGE_PERIOD_TYPE_WEEKLY\",\"end\":\"2026-12-30T20:52:04.534+00:00\"},\"billingPeriodEnd\":\"2026-12-30T20:52:04.534+00:00\"},\"subscription_tier\":\"SuperGrok Lite\"}}"])
+    assert one.state == A_TOLD && one.n == 1u32 && one.limits[0].mins == WEEK && one.limits[0].used == 0.0 && one.limits[0].resets == 1798663924 && name_of(one.plan) == "SuperGrok Lite"
+    let two = hear_all(AI_GROK, ["{\"id\":2,\"result\":{\"config\":{\"creditUsagePercent\":61.5,\"billingPeriodEnd\":\"2026-12-30T20:52:04Z\"}}}"])
+    assert two.limits[0].used == 61.5 && two.limits[0].mins == MONTH
+    let three = hear_all(AI_GROK, ["{\"id\":2,\"result\":{\"config\":{\"monthlyLimit\":{\"val\":200},\"used\":{\"val\":50},\"billingPeriodEnd\":\"2026-12-30T20:52:04Z\"}}}"])
+    assert three.limits[0].used == 25.0
+    assert hear_all(AI_GROK, ["{\"id\":2,\"error\":{\"code\":-32000,\"message\":\"Authentication required\"}}"]).state == A_SIGNED_OUT
+}
+test "what Vibe says" {
+    let u = Usage {}
+    assert ai_heard(AI_VIBE, std.bytes.of_str("{\"id\":1,\"result\":{}}"), "C:/a b", mut u).contains("\"cwd\":\"C:/a b\"")
+    assert ai_heard(AI_VIBE, std.bytes.of_str("{\"id\":2,\"result\":{\"sessionId\":\"abc\"}}"), "", mut u).contains("\"sessionId\":\"abc\"") && u.state == 0u32
+    u = hear_all(AI_VIBE, ["{\"id\":3,\"result\":{\"status\":\"ready\",\"plan\":{\"title\":\"Pro\"},\"budget\":{\"usagePercentage\":40.27,\"resetAt\":\"2027-01-01T00:00:00Z\",\"windows\":[{\"name\":\"week\",\"usagePercentage\":80,\"resetsAt\":\"2026-12-31T09:00:00Z\"}]}}}"])
+    assert u.state == A_TOLD && u.n == 2u32 && u.limits[0].mins == WEEK && u.limits[1].mins == MONTH && u.limits[1].resets == 1798761600 && name_of(u.plan) == "Pro"
+    assert hear_all(AI_VIBE, ["{\"id\":3,\"result\":{\"status\":\"unauthorized\",\"budget\":null}}"]).state == A_SIGNED_OUT
+    assert hear_all(AI_VIBE, ["{\"id\":3,\"result\":{\"status\":\"ready\",\"budget\":null}}"]).state == A_NO_PLAN
+}
+test "what Antigravity says" {
+    let u = Usage {}
+    let t = "{\"status\":\"SUCCESS\",\"command\":{\"name\":\"usage\",\"data\":{\"groups\":[{\"name\":\"Gemini Models\",\"buckets\":[{\"window\":\"5h\",\"remaining_fraction\":0.75,\"reset_time\":\"2026-12-29T18:00:00Z\"},{\"window\":\"weekly\",\"remaining_fraction\":1}]},{\"name\":\"Claude and GPT models\",\"buckets\":[{\"window\":\"weekly\",\"remaining_fraction\":0.5}]}]}}}"
+    assert aorta_ai_ended(2u32, std.bytes.of_str(t), 0i32, mut u) == A_TOLD && u.n == 3u32
+    assert u.limits[0].used == 25.0 && limit_name(u.limits[0]) == "5 hours, Gemini" && limit_name(u.limits[2]) == "Week, Claude, GPT" && u.limits[2].used == 50.0
+    let no = Usage {}
+    assert aorta_ai_ended(2u32, std.bytes.of_str("Error: please sign in"), 1i32, mut no) == A_SIGNED_OUT
+    assert aorta_ai_ended(2u32, std.bytes.of_str("error: unexpected argument 'usage' found"), 2i32, mut no) == A_OLD
+}
+test "what OpenCode Go says" {
+    let u = Usage {}
+    assert aorta_ai_ended(5u32, std.bytes.of_str("{\"usage\":{\"rolling\":{\"percent\":10,\"resetsAt\":\"2026-12-29T18:00:00Z\"},\"weekly\":{\"percent\":20.5,\"resetsAt\":1798714800},\"monthly\":{\"percent\":130,\"resetsAt\":1798714800000}}}"), 200i32, mut u) == A_TOLD
+    assert u.n == 3u32 && u.limits[1].resets == 1798714800 && u.limits[2].resets == 1798714800 && u.limits[2].used == 100.0
+    assert aorta_ai_ended(5u32, [], 401i32, mut u) == A_BAD_KEY && aorta_ai_ended(5u32, [], 403i32, mut u) == A_NO_PLAN && aorta_ai_ended(5u32, std.bytes.of_str("<html>"), 200i32, mut u) == A_SILENT
+    let key: [u8; 320] = [0u8; 320]
+    let n = aorta_ai_key(std.bytes.of_str("{\"openai\":{\"type\":\"oauth\"},\"opencode-go\":{\"type\":\"api\",\"key\":\"sk-abc_123456\"}}"), mut key)
+    assert std.text.from_utf8_lossy(key[0..n]) == "sk-abc_123456"
+    assert aorta_ai_key(std.bytes.of_str("{\"openai\":{}}"), mut key) == 0 && !good_key("sk-1\r\nHost: x") && !good_key("short")
+}
+test "when a limit resets" {
+    let l = Limit { resets: 100000, at: [2026u16, 12u16, 4u16, 31u16, 11u16, 0u16, 0u16, 0u16] }
+    assert resets_text(l, 100000 - 59, "11:00") == "resets in 1 min" && resets_text(l, 100000 - 7800, "11:00") == "resets in 2 h 10 min" && resets_text(l, 100000 - 7200, "11:00") == "resets in 2 h"
+    assert resets_text(l, 100000 - 90000, "11:00") == "resets Thu 11:00" && resets_text(l, 100000 - 900000, "11:00") == "resets 31 Dec" && resets_text(l, 100000, "") == "has just reset" && resets_text(Limit {}, 5, "") == ""
+    let u = Usage { n: 2u32 }
+    u.limits[0] = Limit { resets: 50, used: 90.0 }
+    u.limits[1] = Limit { resets: 200, used: 40.0 }
+    assert fullest(u, 10) == 0.9 && fullest(u, 60) == 0.4
+}

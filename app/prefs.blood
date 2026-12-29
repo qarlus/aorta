@@ -33,12 +33,15 @@ const P_NEWS: u32 = 25
 const P_DRIVES: u32 = 26
 /// Looks for a newer Aorta once a day.
 const P_UPDATES: u32 = 27
-const PREFS: u64 = 28
+/// The pill with what is used of AI plans, and the tools in it, in the order of `AI_CODEX` and so on.
+const P_AI: u32 = 28
+const P_CODEX: u32 = 29
+const PREFS: u64 = 35
 
 /// A setting: its name in the file, what it is at first, and the most it can be.
 struct Pref { name: str, first: u32, most: u32 }
 /// In the order of the constants above.
-const PREF: [Pref; 28] = [
+const PREF: [Pref; 35] = [
     Pref { name: "bar_at_bottom", first: 0u32, most: 1u32 },
     Pref { name: "hide_windows_taskbar", first: 1u32, most: 1u32 },
     Pref { name: "keep_windows_clear", first: 1u32, most: 1u32 },
@@ -67,11 +70,18 @@ const PREF: [Pref; 28] = [
     Pref { name: "show_new_notifications", first: 1u32, most: 1u32 },
     Pref { name: "search_all_drives", first: 1u32, most: 1u32 },
     Pref { name: "look_for_updates", first: 1u32, most: 1u32 },
+    Pref { name: "show_ai_usage", first: 1u32, most: 1u32 },
+    Pref { name: "ai_codex", first: 1u32, most: 1u32 },
+    Pref { name: "ai_claude", first: 1u32, most: 1u32 },
+    Pref { name: "ai_antigravity", first: 1u32, most: 1u32 },
+    Pref { name: "ai_mistral_vibe", first: 1u32, most: 1u32 },
+    Pref { name: "ai_grok", first: 1u32, most: 1u32 },
+    Pref { name: "ai_opencode_go", first: 1u32, most: 1u32 },
 ]
 
 /// The settings in `text`: a line each, `name = number`. What isn't there, or makes no sense, is as it was at first.
-fn prefs_in(text: str) -> [u32; 28] {
-    let out: [u32; 28] = [0u32; 28]
+fn prefs_in(text: str) -> [u32; 35] {
+    let out: [u32; 35] = [0u32; 35]
     for i in 0..PREFS { out[i] = PREF[i].first }
     for l in text.lines() {
         let at = l.find("=") catch { _ => continue }
@@ -111,23 +121,29 @@ const B_CLOCK: u64 = 2
 const B_MUSIC: u64 = 3
 const B_TRAY: u64 = 4
 const B_HOME: u64 = 5
+const B_AI: u64 = 6
 /// How many there are; as one of them, none.
-const PILLS: u64 = 6
+const PILLS: u64 = 7
 /// Their names in order.txt.
-const PILL_KEYS: [str; 6] = ["start", "apps", "clock", "music", "programs", "home"]
+const PILL_KEYS: [str; 7] = ["start", "apps", "clock", "music", "programs", "home", "ai"]
 
-fn order_at_first() -> Vec<u64> { [B_START, B_APPS, B_HOME, B_MUSIC, B_TRAY, B_CLOCK] }
+fn order_at_first() -> Vec<u64> { [B_START, B_APPS, B_HOME, B_MUSIC, B_TRAY, B_AI, B_CLOCK] }
 
-/// The names in `text`, each once; what isn't named comes last, but Home, which older files don't have, after the apps.
+/// The names in `text`, each once; what isn't named comes last. Older files don't have Home, which goes after the apps, nor AI, which goes before the clock.
 fn order_of(text: str) -> Vec<u64> {
     let out: Vec<u64> = []
     for word in text.split(" ") { for k in 0..PILLS { if word.trim() == PILL_KEYS[k] && place_in(out, k) == out.len() { out.push(k) } } }
     if out.len() == 0 { return order_at_first() }
-    for k in 0..PILLS { if k != B_HOME && place_in(out, k) == out.len() { out.push(k) } }
+    for k in 0..PILLS { if k != B_HOME && k != B_AI && place_in(out, k) == out.len() { out.push(k) } }
     if place_in(out, B_HOME) == out.len() {
         out.push(B_HOME)
         let i = out.len() - 1
         while i > place_in(out, B_APPS) + 1 { out.swap(i, i - 1); i -= 1 }
+    }
+    if place_in(out, B_AI) == out.len() {
+        out.push(B_AI)
+        let i = out.len() - 1
+        while i > place_in(out, B_CLOCK) { out.swap(i, i - 1); i -= 1 }
     }
     out
 }
@@ -138,7 +154,7 @@ fn place_in(order: Vec<u64>, k: u64) -> u64 {
 
 test "an order reads back, and forgets nothing" {
     assert order_of("") == order_at_first()
-    assert order_of("bell clock clock nonsense") == [B_CLOCK, B_START, B_APPS, B_HOME, B_MUSIC, B_TRAY]
-    assert order_of("start apps music bell programs controls clock") == [B_START, B_APPS, B_HOME, B_MUSIC, B_TRAY, B_CLOCK]
-    assert order_of("home start") == [B_HOME, B_START, B_APPS, B_CLOCK, B_MUSIC, B_TRAY]
+    assert order_of("bell clock clock nonsense") == [B_AI, B_CLOCK, B_START, B_APPS, B_HOME, B_MUSIC, B_TRAY]
+    assert order_of("start apps music bell programs controls clock") == [B_START, B_APPS, B_HOME, B_MUSIC, B_TRAY, B_AI, B_CLOCK]
+    assert order_of("home start") == [B_HOME, B_START, B_APPS, B_AI, B_CLOCK, B_MUSIC, B_TRAY]
 }

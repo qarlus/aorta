@@ -90,7 +90,7 @@ static int tailscale(const char *method, const char *path, const char *body, cha
 
 // Runs a program without a window and waits for it, but not forever. Its exit code, or -1.
 // `extra`: one more NAME=value for its environment. Never for ours, which every app started from the bar gets too.
-static wchar_t *with(const wchar_t *extra) {
+wchar_t *bar_env_with(const wchar_t *extra) {
     wchar_t *all = GetEnvironmentStringsW(), *out = NULL;
     size_t n = 0, k = wcslen(extra) + 1;
     if (!all) return NULL;
@@ -103,7 +103,7 @@ static wchar_t *with(const wchar_t *extra) {
 // Somebody who talks for as long as we listen. `heard` takes what it wants out of the text: -1 to hang up, 1 if there was something.
 typedef struct Talk { const char *say; int (*heard)(struct Talk *, Text *); BarVitals v; } Talk;
 static int run_with(wchar_t *line, const wchar_t *dir, const wchar_t *extra, DWORD ms, char **out, char **err, Talk *talk) {
-    wchar_t *env = extra ? with(extra) : NULL;
+    wchar_t *env = extra ? bar_env_with(extra) : NULL;
     Text t[2] = { 0 };
     HANDLE r[2] = { 0 }, w[3] = { 0 }, say = NULL;
     SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };

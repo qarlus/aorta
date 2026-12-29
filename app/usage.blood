@@ -1,0 +1,264 @@
+/// AI usage: the pill with a ring for each tool, its panel with what is left of every plan, and its page in the settings.
+namespace aorta
+
+pub extern service Ai {
+    /// 0 nobody looks, 1 only the bar, 2 the panel is open. `which`: a bit for each tool.
+    fn want(what: u32, which: u32) = "bar_ai_want"
+    fn again() = "bar_ai_again"
+    fn rev() -> u32 = "bar_ai_rev"
+    /// Gives a bit for each that is being asked right now.
+    fn read(k: u32, mut out: Usage) -> u32 = "bar_ai_read"
+    fn now() -> i64 = "bar_ai_now"
+    /// Keeps the key for OpenCode Go, or forgets it for an empty one. 0: that isn't one.
+    fn key(text: [u8]) -> u32 = "bar_ai_key"
+    fn has_key() -> u32 = "bar_ai_has_key"
+}
+
+const AI_NAMES: [str; 6] = ["Codex", "Claude", "Antigravity", "Mistral Vibe", "Grok", "OpenCode Go"]
+/// The logos of OpenAI, Claude, Antigravity, Mistral, Grok and OpenCode, after LobeHub's icons (MIT): the corners of their outlines, two bytes
+/// each in tenths of a 24 x 24 square, and ff between one outline and the next.
+const LOGOS: [str; 6] = [
+    "5c575c405e3c921fa11caa1db21fba23c62dcd3bcf42d04dcf4f9e339b339834ffc6afc679c574c271864e9a439e43cc5dd262dc6edf75e17de285e18ddf94dc9bd8a1cdabff4e7f3b743972386f383b39333b2b3e2448194e1456115e0f660e6d0f74117b14811852334f364e3aff78975c885c66785794669488ff8ae083df7cdd75da6fd69ebba1b8a2b4a26fb67ab87cb8b3b7bbb5c3b2caaed0a2da9add92dfff52ab1e8c14800f710e690f61115a14531d472a3f2a762b7a2e7d6a9f56abff4fd246d13ecf30c726bb23b421ac20a2219f50ba54bb58ba949794ae92b25ecfff8aee99eca0eaade3b7d9bcd3c2c5c4beccbcd9b4e4a9ec9bee94f085ee75eb6de765dc58de49dc39d62bcc1fc016b210a20e9c0e960f9011800673016d005f005004430b3915341b2e282c302432173a113f0c450453025a0069027905810e8f149512a414b51ac324cf30d83ede4ee054e05ade60dd70e877ebff",
+    "2fa05e855f835e8254810b7e057d00760172056f1b7143735f7660741843143e1234192d242e40445d595e5741233a193813380f370b3f0143004d01510561297551795c7a5c811285088c049206970d8a558c55a930b91fbe1bc91bd026cd32c23fba4bad5ca569a66ae65eee62ef66ec6e9e809f81c582e385eb8af090ef95e39b9d8b9d8ca897d6c0d7c6d4cbd0cababab2b29ea29da29da4a2aab9cdbad8b8dcb2deacdd90b484a083a17cea79ed72f06ceb69e473b37799769952ca40dd3cde35db36d43ace6992699029ba1ebb19b61aaf2f9fff",
+    "dfe5e4e7e9e7ede5efe3f0dfeed9dfc8d7bccda7c797c58fc287c07fbd77b75eb047aa39a832a22697179313890d7e0a720a6d0c680d5e13561c4f264639444041473f4f3c56366f33772f872997279f21ae1abc0dce02da00df01e303e607e70ce712e51fdd2bd13abe50995c8b668571817f818b85958ba199bbc4cbd7d2ddff",
+    "2222452245446744676789678944ab44ab22ce22ceabf0abf0cd89cd89ab67ab6789458945ab67ab67cd00cd00ab22abff89abababab898989ff",
+    "5d99ac5eb35db861bc6fbd77bd7ebc86b49caaa8a4ae96b68fb981bb71bb62b647c34fc85ecf6dd375d37dd48cd29bcea8c8b5bfc1b3caa5ce9dd195d38dd57dd575cf4ad13bd333de1ff005ff4ca746a13e933b8b397c39743d6543584d4b5942673c6e3a7d388d3a953db031a72b96248e227e2076206e215e25562848303c3a36402d4e246422742284238c25942ba42bac2ab325c01ccc00ebff",
+    "a03c503c50b4a0b4ffc8dc28dc2814c814ff",
+]
+const LOGO_SIDE: u64 = 48
+
+/// A logo in white, as pixels.
+fn logo_pixels(k: u64) -> Vec<u8> {
+    let t = std.bytes.of_str(LOGOS[k])
+    // From one corner to the next, all the way round.
+    let lines: Vec<[f32; 4]> = []
+    let first: Vec<f32> = []
+    let last: [f32; 2] = [0.0, 0.0]
+    let i: u64 = 0
+    let half: Vec<f32> = []
+    while i + 1 < t.len() {
+        let v = (hex_digit(t[i]) ?? 0u8).to_u32() * 16u32 + (hex_digit(t[i + 1]) ?? 0u8).to_u32()
+        i += 2
+        if v == 255u32 {
+            if first.len() == 2 { lines.push([last[0], last[1], first[0], first[1]]) }
+            first = []
+            half = []
+            continue
+        }
+        half.push(v.to_f32() / 5.0)
+        if half.len() < 2 { continue }
+        if first.len() == 0 { first = [half[0], half[1]] } else { lines.push([last[0], last[1], half[0], half[1]]) }
+        last = [half[0], half[1]]
+        half = []
+    }
+    // Each pixel is as strong as the part of its 4 x 4 spots that lies inside.
+    let out: Vec<u8> = Vec.filled(LOGO_SIDE * LOGO_SIDE * 4, 255u8)
+    let hits: Vec<u32> = Vec.filled(LOGO_SIDE * LOGO_SIDE, 0u32)
+    for r in 0..LOGO_SIDE * 4 {
+        let y = (r.to_f32() + 0.5) / 4.0
+        // Where the outlines cross this line of spots.
+        let cuts: Vec<f32> = []
+        for l in lines { if (l[1] > y) != (l[3] > y) { cuts.push(l[0] + (y - l[1]) / (l[3] - l[1]) * (l[2] - l[0])) } }
+        for c in 0..LOGO_SIDE * 4 {
+            let x = (c.to_f32() + 0.5) / 4.0
+            let inside = false
+            for q in cuts { if q < x { inside = !inside } }
+            if inside { hits[r / 4 * LOGO_SIDE + c / 4] += 1u32 }
+        }
+    }
+    for p in 0..hits.len() { out[p * 4 + 3] = (hits[p] * 255u32 / 16u32).to_u8() }
+    out
+}
+
+fn sync_ai(mut s: State) needs { Ai } {
+    s.ai_rev = Ai.rev()
+    for k in 0..AIS { s.ai_busy = Ai.read(k.to_u32(), mut s.ai[k]) }
+    s.ai_now = Ai.now()
+    s.go_key = Ai.has_key() != 0u32
+}
+
+fn ai_on(s: State, k: u64) -> bool { has(s, P_CODEX + k.to_u32()) }
+/// Those that are switched on, as bits.
+fn ai_which(s: State) -> u32 {
+    let bits: u32 = 0
+    for k in 0..AIS { if ai_on(s, k) { bits = bits | (1u32 << k.to_u32()) } }
+    bits
+}
+/// One that isn't on this PC is only in the settings.
+fn ai_shown(s: State, k: u64) -> bool { ai_on(s, k) && s.ai[k].state != 0u32 && s.ai[k].state != A_MISSING && s.ai[k].state != A_NO_KEY }
+fn ai_count(s: State) -> u64 {
+    let n: u64 = 0
+    for k in 0..AIS { if ai_shown(s, k) { n += 1 } }
+    n
+}
+/// Orange when it gets tight, red when there is next to nothing left.
+fn ai_color(s: State, level: f32) -> ui.Color { if level >= 0.95 { ui.Color.srgb(255u8, 92u8, 84u8, 1.0) } else if level >= 0.8 { orange() } else { accent(s) } }
+fn logo(mut v: ui.View<Msg>, s: State, k: u64, size: f32, a: f32) {
+    if !s.logos[k].is_none() { v.image_styled("logo", ui.Size { w: size, h: size }, s.logos[k], v.style(ui.Style { opacity: a })) }
+}
+
+// ---- In the bar ----
+
+fn ai_width(s: State) -> f32 {
+    let n = std.num.max<u64>(ai_count(s), 1).to_f32()
+    n * even(s, 24.0) + (n - 1.0) * z(s, 6.0) + 2.0 * z(s, 9.0)
+}
+fn ai_pill(mut v: ui.View<Msg>, s: State) {
+    v.row("rings", ui.Box { w: .Hug, h: .Fixed(pill_high(s)), gap: z(s, 6.0), align: .Center }) { mut v =>
+        for k in 0..AIS {
+            if !ai_shown(s, k) { continue }
+            let u = s.ai[k]
+            let level = v.spring("ai.ring${k}", ui.clamp01(fullest(u, s.ai_now)), motion.REFLOW)
+            let d = even(s, 24.0)
+            v.stack_ix(k, ui.Box { w: .Fixed(d), h: .Fixed(d) }) { mut v =>
+                ring(mut v, "r", d, 2.0, level, if u.state == A_TOLD { ai_color(s, fullest(u, s.ai_now)) } else { white(0.6) })
+                v.row("c", ui.Box { w: .Fixed(d), h: .Fixed(d), align: .Center, justify: .Center }) { mut v => logo(mut v, s, k, even(s, 13.0), if u.state == A_TOLD { 0.95 } else { 0.4 }) }
+            }
+        }
+    }
+}
+
+// ---- The panel ----
+
+const AI_W: f32 = 400.0
+const AI_IN: f32 = AI_W - 28.0
+const AI_LINE: f32 = 36.0
+/// As much as fits in the window.
+const AI_MOST: f32 = 740.0
+fn ai_card_height(u: Usage) -> f32 {
+    if u.state != A_TOLD { return 58.0 }
+    10.0 + 30.0 + u.n.to_f32() * AI_LINE + (if u.tokens > 0u32 { 26.0 } else { 0.0 }) + 10.0
+}
+fn ai_list_height(s: State) -> f32 {
+    let h: f32 = -8.0
+    for k in 0..AIS { if ai_shown(s, k) { h += ai_card_height(s.ai[k]) + 8.0 } }
+    if h < 0.0 { 150.0 } else { h }
+}
+fn ai_height(s: State) -> f32 { std.num.min<f32>(12.0 + 40.0 + 8.0 + ai_list_height(s) + 14.0, AI_MOST) }
+
+/// What is the matter, and what helps.
+fn ai_trouble(k: u64, state: u32) -> str {
+    if state == A_SIGNED_OUT { "Signed out. Sign in with its own program" } else if state == A_OLD { "This version doesn't tell its limits. Update it" } else if state == A_NO_PLAN { if k == AI_GO { "This key has no Go plan" } else { "No plan with limits" } } else if state == A_BAD_KEY { "The key isn't valid" } else if state == A_NO_KEY { "Needs your key" } else if state == A_MISSING { "Not on this PC" } else if state == A_SILENT { "Didn't answer" } else { "" }
+}
+fn clock_at(s: State, at: [u16; 8]) -> str { time_text(s, at[4].to_i64() * 60 + at[5].to_i64()) }
+
+fn limit_row(mut v: ui.View<Msg>, s: State, k: u64, i: u64, a: f32) {
+    let l = s.ai[k].limits[i]
+    let past = l.resets != 0 && l.resets <= s.ai_now
+    let level = if past { 0.0 } else { l.used / 100.0 }
+    let w = AI_IN - 28.0
+    v.col_ix(i, ui.Box { w: .Fixed(w), h: .Fixed(AI_LINE), justify: .Center, gap: 5.0 }) { mut v =>
+        v.row("t", ui.Box { w: .Fixed(w), h: .Fixed(17.0), gap: 8.0, align: .Center }) { mut v =>
+            line(mut v, "n", limit_name(l), 12.5, ui.FACE_MEDIUM, white(0.85))
+            line(mut v, "r", resets_text(l, s.ai_now, clock_at(s, l.at)), 11.5, 0u8, white(0.45))
+            v.space()
+            line(mut v, "p", if level > 0.0 && level < 0.01 { "under 1%" } else { percent(level) }, 12.5, ui.FACE_SEMIBOLD, if level >= 0.8 { ai_color(s, level) } else { white(0.95) })
+        }
+        v.row("bar", ui.Box { w: .Fixed(w), h: .Fixed(6.0), style: v.style(ui.Style { radius: 3.0, bg: .Some(grey(54u8)), clip_children: true }) }) { mut v =>
+            // Fills up as the panel opens.
+            let to = v.spring("ai.bar${k}.${i}", if s.open == .Ai { ui.clamp01(level) } else { 0.0 }, motion.REFLOW) * ui.clamp01(a * 1.2)
+            v.rect("on", ui.Box { w: .Fixed(ui.clamp01(to) * w), h: .Fixed(6.0), style: v.style(ui.Style { radius: 3.0, bg: .Some(ai_color(s, level)) }) })
+        }
+    }
+}
+fn ai_card(mut v: ui.View<Msg>, s: State, k: u64, a: f32) {
+    let u = s.ai[k]
+    let w = AI_IN - 28.0
+    let ok = u.state == A_TOLD
+    let slip = v.style(ui.Style { opacity: a, radius: 18.0, corners: .Squircle, bg: .Some(card_color()) })
+    v.col_at("ai", k, ui.Box { w: .Fixed(AI_IN), h: .Fixed(ai_card_height(u)), pad: ui.Insets.xy(14.0, 10.0), style: slip }) { mut v =>
+        v.row("head", ui.Box { w: .Fixed(w), h: .Fixed(if ok { 30.0 } else { 38.0 }), gap: 9.0, align: .Center }) { mut v =>
+            logo(mut v, s, k, 17.0, if ok { 1.0 } else { 0.5 })
+            line(mut v, "n", AI_NAMES[k], 14.0, ui.FACE_SEMIBOLD, white(0.97))
+            line(mut v, "p", name_of(u.plan), 12.0, 0u8, white(0.45))
+            v.space()
+            if !ok { line(mut v, "x", ai_trouble(k, u.state), 12.0, 0u8, if u.state == A_SILENT || u.state == A_NO_PLAN { white(0.5) } else { orange() }) } else if s.ai_now - u.asked > 1800 && u.asked > 0 {
+                // It hasn't answered since.
+                line(mut v, "old", "${long_ago(((s.ai_now - u.asked) / 60).to_u32())}", 11.5, 0u8, orange())
+            }
+        }
+        if ok {
+            for i in 0..u.n.to_u64() { limit_row(mut v, s, k, i, a) }
+            if u.tokens > 0u32 {
+                v.row("tokens", ui.Box { w: .Fixed(w), h: .Fixed(26.0), gap: 7.0, align: .Center }) { mut v =>
+                    sign(mut v, "i", "arrow.counterclockwise", 11.0, green())
+                    line(mut v, "t", tokens_text(u), 12.0, ui.FACE_MEDIUM, green())
+                    v.space()
+                    if u.until > 0 { line(mut v, "u", "until ${date_of(u.until_at)}", 11.5, 0u8, white(0.45)) }
+                }
+            }
+        }
+    }
+}
+/// "Updated just now", for the one that was asked last.
+fn ai_when(s: State) -> str {
+    if s.ai_busy & ai_which(s) != 0u32 { return "Asking…" }
+    let last: i64 = 0
+    for k in 0..AIS { if ai_shown(s, k) { last = std.num.max<i64>(last, s.ai[k].asked) } }
+    if last == 0 { "" } else if s.ai_now - last < 60 { "Updated just now" } else { "Updated ${(s.ai_now - last) / 60} min ago" }
+}
+fn ai_panel(mut v: ui.View<Msg>, s: State, q: f32) {
+    let n = ai_count(s)
+    v.col("in", ui.Box { w: .Fixed(AI_W), gap: 8.0, pad: ui.Insets { left: 14.0, right: 14.0, top: 12.0, bottom: 14.0 } }) { mut v =>
+        v.row("head", ui.Box { w: .Fixed(AI_IN), h: .Fixed(40.0), gap: 4.0, align: .Center, pad: ui.Insets { left: 6.0, right: 0.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: part(s, q, 0, n + 1) }) }) { mut v =>
+            line(mut v, "t", "AI Usage", 19.0, ui.FACE_SEMIBOLD, white(1.0))
+            v.space()
+            line(mut v, "w", ai_when(s), 12.0, 0u8, white(0.45))
+            v.row("gap", ui.Box { w: .Fixed(2.0) }) { mut _v => }
+            glyph(mut v, "again", "arrow.clockwise", "Ask again", 30.0, 13.0, 0.8, .AiAgain)
+            glyph(mut v, "cog", "gear", "Choose what is here", 30.0, 14.0, 0.8, .SetUp { page: PAGE_AI })
+        }
+        let h = ai_height(s) - 74.0
+        v.scroll("list", ui.Box { w: .Fixed(AI_IN), h: .Fixed(h), gap: 8.0 }) { mut v =>
+            let i: u64 = 0
+            for k in 0..AIS {
+                if !ai_shown(s, k) { continue }
+                i += 1
+                ai_card(mut v, s, k, part(s, q, i, n + 1))
+            }
+            if n == 0 { nothing(mut v, "timer", if s.ai_busy != 0u32 { "Asking…" } else { "Nothing to show" }, if s.ai_busy != 0u32 { "This takes a moment the first time" } else { "Choose your tools with the cog above" }, AI_IN, h) }
+        }
+    }
+}
+
+// ---- The settings ----
+
+const PAGE_AI: u64 = 2
+fn ai_row(mut v: ui.View<Msg>, s: State, k: u64) {
+    let which = P_CODEX + k.to_u32()
+    let on = has(s, which)
+    let u = s.ai[k]
+    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, hover_bg: .Some(white(0.025)), pressed_bg: .Some(white(0.05)) })
+    v.row_at("ai", k, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(44.0), gap: 11.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: look }) { mut v =>
+        v.on_click(.Set { which, to: if on { 0u32 } else { 1u32 } })
+        v.describe_click_label("${AI_NAMES[k]}: ${if on { "on" } else { "off" }}")
+        logo(mut v, s, k, 18.0, if on { 1.0 } else { 0.5 })
+        let does = if !on { "Not asked" } else if u.state == 0u32 { if has(s, P_AI) { "Asking…" } else { "" } } else if u.state == A_TOLD { used_text(name_of(u.plan), fullest(u, s.ai_now)) } else { ai_trouble(k, u.state) }
+        about(mut v, AI_NAMES[k], does, 330.0)
+        v.space()
+        switch(mut v, s, "ai${k}", on)
+    }
+}
+/// "Plus, up to 46% used"
+fn used_text(plan: str, level: f32) -> str {
+    let t = if level < 0.005 { "nothing used yet" } else { "up to ${percent(level)} used" }
+    if plan.len() > 0 { "${plan}, ${t}" } else { "${std.text.upper(t[0..1])}${t[1..t.len()]}" }
+}
+fn ai_page(mut v: ui.View<Msg>, s: State) {
+    flip(mut v, s, "ai", "AI usage in the bar", "How much of your plans is used. Click the rings for all limits", P_AI)
+    for k in 0..AIS { ai_row(mut v, s, k) }
+    if ai_on(s, AI_GO) {
+        v.row("key", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(44.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            if s.go_key {
+                line(mut v, "t", "Your OpenCode Go key is kept encrypted on this PC", 12.0, 0u8, white(0.55))
+                v.space()
+                words_button(mut v, "drop", "Forget it", false, .AiKeyDrop)
+            } else {
+                let bad = s.pass.len() > 0 && !good_key(s.pass.trim())
+                pass_field(mut v, s, "OpenCode Go key, if opencode isn't signed in", PAGE_W - 24.0 - 78.0)
+                v.space()
+                words_button(mut v, "save", "Save", s.pass.len() > 0 && !bad, .PassGo)
+            }
+        }
+    }
+}

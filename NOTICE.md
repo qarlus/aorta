@@ -21,6 +21,10 @@ The home panel (`app/home.blood`) and the window previews (`app/win/peek_win.c`)
 
 What the messages in `app/dial.blood` mean was worked out and published by [nova-chatmix-linux](https://git.dymstro.nl/Dymstro/nova-chatmix-linux) and [GGWP](https://github.com/hughes/GGWP). None of their code is used.
 
+## The logos of the AI tools
+
+The outlines in `app/usage.blood` are made from [LobeHub's icons](https://github.com/lobehub/lobe-icons), Copyright (c) 2023 LobeHub, under the MIT licence, whose text is below. The logos belong to their companies.
+
 ## Blood
 
 `patches/blood-0.0.25.patch` changes files of [Blood](https://github.com/anomalyco/blood), and a built `Aorta.exe` contains Blood's runtime, standard library and UI. Blood is under this licence:

@@ -54,7 +54,7 @@ void bar_starts_look(void);
 uint32_t bar_bottom(void);
 
 // The settings, see settings.blood. Same order as the P_ constants in settings.blood.
-enum { P_BOTTOM, P_REPLACE, P_ROOM, P_HIDE, P_WIN, P_KEYS, P_MIDDLE, P_MUSIC, P_TRAY, P_CONTROLS, P_BELL, P_ICONS, P_H12, P_SECONDS, P_DATE, P_SUNDAY, P_ACCENT, P_SHADE, P_FOCUS, P_CLIPS, P_PEEK, P_CENTER, P_FAR, P_HOME, P_SIZE, P_NEWS, P_DRIVES, P_UPDATES, P_N };
+enum { P_BOTTOM, P_REPLACE, P_ROOM, P_HIDE, P_WIN, P_KEYS, P_MIDDLE, P_MUSIC, P_TRAY, P_CONTROLS, P_BELL, P_ICONS, P_H12, P_SECONDS, P_DATE, P_SUNDAY, P_ACCENT, P_SHADE, P_FOCUS, P_CLIPS, P_PEEK, P_CENTER, P_FAR, P_HOME, P_SIZE, P_NEWS, P_DRIVES, P_UPDATES, P_AI, P_CODEX, P_CLAUDE, P_AGY, P_VIBE, P_GROK, P_GO, P_N };
 uint32_t bar_pref(uint32_t i);
 int bar_room(void);                               // Points from the edge that belong to the bar.
 void bar_desk_prefs(void);                        // Settings have changed: put the bar and the taskbar where they say.
@@ -147,3 +147,12 @@ size_t aorta_dial_say(int32_t to, uint8_t *out, size_t cap);
 int32_t aorta_dial_at(float volume);
 float aorta_dial_volume(int32_t at);
 size_t aorta_smooth_pins(const uint8_t *toml, size_t toml_n, uint8_t *out, size_t cap);
+// Same layout as `aorta.Limit` and `aorta.Usage`, see ai.blood: what is left of the plan of an AI tool.
+typedef struct BarLimit { int64_t resets; float used; uint32_t mins; uint16_t at[8]; char name[24]; } BarLimit;
+typedef struct BarUsage { int64_t asked, until; uint32_t state, n, tokens; uint16_t until_at[8]; char plan[24], token[24]; BarLimit limits[6]; } BarUsage;
+size_t aorta_ai_first(uint32_t k, uint8_t *out, size_t cap);
+size_t aorta_ai_heard(uint32_t k, const uint8_t *text, size_t text_n, const uint8_t *dir, size_t dir_n, BarUsage *u, uint8_t *out, size_t cap);
+uint32_t aorta_ai_ended(uint32_t k, const uint8_t *text, size_t text_n, int32_t code, BarUsage *u);
+uint32_t aorta_ai_tokens(const uint8_t *text, size_t text_n, int64_t now, BarUsage *u);
+size_t aorta_ai_key(const uint8_t *text, size_t text_n, uint8_t *out, size_t cap);
+wchar_t *bar_env_with(const wchar_t *extra);      // Our environment and one more NAME=value, to be freed.
