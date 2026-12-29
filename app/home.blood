@@ -166,18 +166,20 @@ fn clip_row(mut v: ui.View<Msg>, s: State, i: u64) {
     let c = s.clips[i].info
     let id = c.id
     let on = s.clip_paste && i == s.clip_at
-    let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(if on { white(0.13) } else { ui.Color.clear() }), hover_bg: .Some(white(0.08)), pressed_bg: .Some(white(0.14)) })
+    let row = v.id_at("clip", id.to_u64())
+    let over = v.hover_within(row)
+    let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(if on { grey(52u8) } else if over { grey(34u8) } else { ui.Color.clear() }), pressed_bg: .Some(grey(46u8)) })
     v.row_at("clip", id.to_u64(), ui.Box { w: .Fixed(LEFT_W), h: .Fixed(CLIP_ROW), gap: 8.0, align: .Center, pad: ui.Insets { left: 8.0, right: 5.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
         v.on_click(.ClipUse { id })
         v.describe_click_label("Copy: ${s.clips[i].text}")
         if !s.clips[i].image.is_none() { v.image_styled("p", ui.Size { w: 36.0, h: 36.0 }, s.clips[i].image, v.style(ui.Style { radius: 8.0 })) } else {
             v.row("i", ui.Box { w: .Fixed(36.0), h: .Fixed(36.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(white(0.07)) }) }) { mut v => sign(mut v, "s", if c.kind == 2u32 { "folder" } else { "doc.on.doc" }, 14.0, white(0.6)) }
         }
-        v.row("t", ui.Box { w: .Fixed(196.0) }) { mut v => line(mut v, "l", s.clips[i].text, 13.0, 0u8, white(0.95)) }
+        v.row("t", ui.Box { w: .Fixed(192.0) }) { mut v => line(mut v, "l", s.clips[i].text, 13.0, 0u8, white(0.95)) }
         v.space()
         v.row("w", ui.Box { w: .Fixed(38.0), justify: .End }) { mut v => line(mut v, "l", ago(c.minutes), 11.0, 0u8, white(0.4)) }
         glyph_in(mut v, "pin", if c.pinned != 0u32 { "pin.fill" } else { "pin" }, if c.pinned != 0u32 { "Unpin" } else { "Keep it" }, 24.0, 11.0, if c.pinned != 0u32 { 1.0 } else { 0.45 }, if c.pinned != 0u32 { accent(s) } else { white(1.0) }, .Clip { id, what: 2u32 })
-        glyph(mut v, "x", "xmark", "Remove", 24.0, 9.0, 0.45, .Clip { id, what: 3u32 })
+        remove(mut v, over || on, .Clip { id, what: 3u32 })
     }
 }
 
@@ -204,11 +206,13 @@ fn todo(mut v: ui.View<Msg>, s: State, w: f32, a: f32) {
                     if theirs && (i == 0 || s.todo[i - 1].from != t.from) {
                         v.row_at("of", i, ui.Box { w: .Fixed(w), h: .Fixed(if i == 0 { 24.0 } else { 32.0 }), align: .End, pad: ui.Insets { left: 9.0, right: 9.0, top: 0.0, bottom: 5.0 } }) { mut v => v.row("t", ui.Box { w: .Fixed(w - 18.0) }) { mut v => line(mut v, "t", if t.from.len() > 0 { t.place } else { "Your own" }, 11.5, ui.FACE_SEMIBOLD, if t.from.len() > 0 { accent(s) } else { white(0.5) }) } }
                     }
-                    let look = v.style(ui.Style { radius: 10.0, corners: .Squircle, hover_bg: .Some(white(0.07)), pressed_bg: .Some(white(0.12)) })
-                    let room = w - 80.0
-                    // What a thread asks for may take two lines.
+                    let row = v.id_at("item", i)
+                    let over = v.hover_within(row)
+                    let look = v.style(ui.Style { radius: 10.0, corners: .Squircle, bg: .Some(if over { grey(34u8) } else { ui.Color.clear() }), pressed_bg: .Some(grey(46u8)) })
+                    let room = w - 96.0
+                    // What a thread asks for may take as many lines as it needs.
                     let long = t.from.len() > 0 && v.measure_text(t.text, ui.Font.sized(13.5, 0u8)) > room
-                    v.row_ix(i, ui.Box { w: .Fixed(w), h: .Fixed(if long { 54.0 } else { 38.0 }), gap: 11.0, align: .Center, pad: ui.Insets { left: 9.0, right: 6.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
+                    v.row_at("item", i, ui.Box { w: .Fixed(w), h: if long { .Hug } else { .Fixed(38.0) }, gap: 11.0, align: .Center, pad: ui.Insets { left: 9.0, right: 6.0, top: if long { 8.0 } else { 0.0 }, bottom: if long { 8.0 } else { 0.0 } }, style: look }) { mut v =>
                         v.on_click(if t.from.len() > 0 { Msg.TodoGo { ix: i } } else { Msg.TodoDone { ix: i } })
                         v.describe_click_label(if t.from.len() > 0 { "Open the thread: ${t.text}" } else { t.text })
                         let dot = v.style(ui.Style { corners: .Circle, bg: .Some(if done { accent(s) } else { ui.Color.clear() }), hover_bg: .Some(if done { accent(s) } else { white(0.2) }), border_w: if done { 0.0 } else { 1.5 }, border: .Some(white(0.45)) })
@@ -221,11 +225,11 @@ fn todo(mut v: ui.View<Msg>, s: State, w: f32, a: f32) {
                             let color = white(if done { 0.4 } else { 0.95 })
                             if long {
                                 let st = text_style(mut v, 13.5, 0u8, color)
-                                v.text_box("t", t.text, .Fixed(room), .Fixed(38.0), st)
+                                v.text_box("t", t.text, .Fixed(room), .Hug, st)
                             } else { line(mut v, "t", t.text, 13.5, 0u8, color) }
                         }
                         v.space()
-                        glyph(mut v, "x", "xmark", "Remove", 24.0, 9.0, 0.45, .TodoDrop { ix: i })
+                        remove(mut v, over, .TodoDrop { ix: i })
                     }
                 }
             }
@@ -306,7 +310,7 @@ fn plan(mut v: ui.View<Msg>, s: State, a: f32) {
                             v.row("w", ui.Box { w: .Fixed(if has(s, P_H12) { 62.0 } else { 48.0 }) }) { mut v => line(mut v, "t", if at < 0 { "All day" } else { time_text(s, at) }, 12.0, ui.FACE_SEMIBOLD, white(0.55)) }
                             v.row("t", ui.Box { w: .Fixed(if has(s, P_H12) { 186.0 } else { 200.0 }) }) { mut v => line(mut v, "t", s.events[i].text, 13.0, 0u8, white(if past { 0.5 } else { 0.95 })) }
                             v.space()
-                            glyph(mut v, "x", "xmark", "Remove", 22.0, 9.0, 0.45, .EventDrop { ix: i })
+                            glyph(mut v, "x", "xmark", "Remove", 24.0, 11.0, 0.5, .EventDrop { ix: i })
                         }
                     }
                 }
