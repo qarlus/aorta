@@ -182,6 +182,7 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
     } else if s.page == PAGE_SKY { sky_page(mut v, s) } else if s.page == 7 {
         flip(mut v, s, "win", "The Windows key opens Start here", "Ctrl+Esc too", P_WIN)
         flip(mut v, s, "keys", "Shortcuts", "Win+1 to 9: apps. Win+A, N, B, S: sound, notifications, icons, search", P_KEYS)
+        flip(mut v, s, "switch", "Alt+Tab", "Type to find a window, Del closes one. Off: Windows' own", P_SWITCH)
         flip(mut v, s, "clips", "Clipboard history", "Win+V. Forgotten when Aorta ends, except what you pin", P_CLIPS)
         flip(mut v, s, "drives", "Find files on every drive", "Aorta keeps a list of their names on this PC", P_DRIVES)
         flip(mut v, s, "recent", "Recent files in Start", "The ones Windows keeps a list of", P_RECENT)

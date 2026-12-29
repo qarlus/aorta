@@ -28,6 +28,7 @@ These follow the rules, and some of the code, of [Pilune](https://github.com/Jun
 | `app/news.blood` | `crates/core/src/pill.rs` |
 | `app/toast.blood`, `app/win/notes_win.c` (answers and buttons) | `crates/platform/src/notices/toast.rs` |
 | `app/win/voice_win.c` | `crates/platform/src/status.rs` |
+| `app/switch.blood`, `app/win/switch_win.c`, `app/win/keys_win.c` (Alt+Tab) | `crates/core/src/switch.rs`, `crates/platform/src/keys.rs` |
 
 ## The Arctis base station
 

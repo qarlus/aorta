@@ -50,12 +50,14 @@ const P_VOICE: u32 = 40
 const P_ALWAYS: u32 = 41
 /// Discord's messages show up in Home while Windows' notifications are off.
 const P_TALK: u32 = 42
-const PREFS: u64 = 43
+/// Alt+Tab shows Aorta's pictures of the windows, not Windows' own.
+const P_SWITCH: u32 = 43
+const PREFS: u64 = 44
 
 /// A setting: its name in the file, what it is at first, and the most it can be.
 struct Pref { name: str, first: u32, most: u32 }
 /// In the order of the constants above.
-const PREF: [Pref; 43] = [
+const PREF: [Pref; 44] = [
     Pref { name: "bar_at_bottom", first: 0u32, most: 1u32 },
     Pref { name: "hide_windows_taskbar", first: 1u32, most: 1u32 },
     Pref { name: "keep_windows_clear", first: 1u32, most: 1u32 },
@@ -99,11 +101,12 @@ const PREF: [Pref; 43] = [
     Pref { name: "show_voice", first: 1u32, most: 1u32 },
     Pref { name: "tell_during_do_not_disturb", first: 0u32, most: 1u32 },
     Pref { name: "discord_messages", first: 1u32, most: 1u32 },
+    Pref { name: "alt_tab", first: 1u32, most: 1u32 },
 ]
 
 /// The settings in `text`: a line each, `name = number`. What isn't there, or makes no sense, is as it was at first.
-fn prefs_in(text: str) -> [u32; 43] {
-    let out: [u32; 43] = [0u32; 43]
+fn prefs_in(text: str) -> [u32; 44] {
+    let out: [u32; 44] = [0u32; 44]
     for i in 0..PREFS { out[i] = PREF[i].first }
     for l in text.lines() {
         let at = l.find("=") catch { _ => continue }

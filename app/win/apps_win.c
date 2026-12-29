@@ -824,6 +824,34 @@ size_t bar_task_title(uint32_t id, uint64_t i, uint8_t *out, size_t cap) {
     return strlen((const char *)out);
 }
 
+bool bar_has_button(HWND h) { return on_taskbar(h); }
+static const Task *task_of(HWND h) {
+    for (uint32_t i = 0; i < g_count; i++) for (uint32_t k = 0; k < g_tasks[i].pub.windows; k++) if (g_tasks[i].win[k] == h) return &g_tasks[i];
+    return NULL;
+}
+uint8_t *bar_window_icon(HWND h, uint32_t *side, char name[96]) {
+    uint8_t *px = NULL;
+    AcquireSRWLockShared(&g_mu);
+    const Task *t = task_of(h);
+    if (t) {
+        size_t n = (size_t)t->pub.side * t->pub.side * 4;
+        memcpy(name, t->pub.name, NAME);
+        *side = t->pub.side;
+        if (t->px && (px = malloc(n)) != NULL) memcpy(px, t->px, n);
+    }
+    ReleaseSRWLockShared(&g_mu);
+    return px;
+}
+uint8_t *bar_window_big_icon(HWND h, uint32_t want, uint32_t *side) {
+    wchar_t key[KEY] = L"";
+    AcquireSRWLockShared(&g_mu);
+    const Task *t = task_of(h);
+    if (t) memcpy(key, t->key, sizeof key);
+    ReleaseSRWLockShared(&g_mu);
+    *side = want;
+    return key[0] ? item_icon(key, (int)want) : NULL;
+}
+
 // The name and icon of an app by its id, for its notifications. From a thread with COM.
 void bar_name_of(const wchar_t *id, char *out, int cap) {
     wchar_t name[256];
