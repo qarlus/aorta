@@ -60,7 +60,8 @@ bool bar_noted(const char *how, const uint8_t *what, size_t len);
 // Same layout as `aorta.Toast`: what is in a notification, from its XML. See toast.blood.
 typedef struct BarToast {
     uint32_t flags, open, count, how[3];
-    char title[128], body[256], hint[64], labels[3][40], field[128], send[1024], launch[1024], args[3][1024];
+    char title[128], body[256], hint[64], labels[3][40], field[128], send[1024], launch[1024], args[3][1024], picture[520];
+    uint32_t round;
 } BarToast;
 enum { T_CALL = 1, T_STAYS = 2, T_REPLY = 4 };
 enum { A_APP = 1, A_LINK };
@@ -74,7 +75,7 @@ void bar_voice_app(const wchar_t *path, wchar_t out[80]); // The id of the Disco
 // Same layout as `aorta.Call` and `aorta.Told`, see discord.blood.
 typedef struct BarPerson { uint32_t quiet, talks; char id[24], name[48], face[48]; } BarPerson;
 typedef struct BarCall { uint32_t step, known, inside, mute, deaf, n, more; char channel[24], me[24], name[72], place[72], code[128]; BarPerson people[24]; } BarCall;
-typedef struct BarTold { char channel[24], title[128], body[256]; } BarTold;
+typedef struct BarTold { char channel[24], title[128], body[256], who[24], face[48]; } BarTold;
 size_t aorta_discord_say(uint32_t what, const uint8_t *t, size_t t_n, uint8_t *out, size_t cap);
 size_t aorta_discord_heard(const uint8_t *text, size_t text_n, BarCall *c, BarTold *told, uint8_t *out, size_t cap);
 size_t aorta_discord_form(uint32_t first, const uint8_t *id, size_t id_n, const uint8_t *secret, size_t secret_n, const uint8_t *what, size_t what_n, uint8_t *out, size_t cap);
@@ -82,6 +83,7 @@ uint32_t aorta_discord_token(const uint8_t *text, size_t text_n, int64_t now, in
 void bar_discord_start(void);
 void bar_discord_news(void);                      // Something of what is shown of Discord is new
 void bar_faces_from(const char *site);            // Where the pictures come from, in a test
+void bar_circle(uint8_t *px, uint32_t side);      // Cuts a circle out of a square
 uint8_t *bar_square(const uint8_t *file, size_t len, uint32_t side); // The middle of a picture file as RGBA, to be freed; COM has to be there
 uint32_t bar_discord_inside(uint64_t *since, wchar_t app[80]); // 0 Discord doesn't say, 1 not in voice, 2 in voice, since when at least
 int bar_web(const char *method, const char *url, const char *head, const char *body, char **answer, size_t *len); // The number of the answer, 0 for none; the answer is to be freed

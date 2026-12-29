@@ -304,8 +304,8 @@ pub struct Shown { icon: Icon, image: ui.ImageId, tip: str }
 pub struct Task { info: TaskInfo, image: ui.ImageId, name: str }
 /// A row of Start. `app`: its place in `State.apps` and one, or 0. `side`: of its icon, once it is there.
 pub struct Row { app: u64, image: ui.ImageId, side: u32, name: str, place: str, big: bool = false }
-/// `color`: what its picture is mostly of, 0xRRGGBB. `since`: when it came, if it is from Discord itself, and its `channel` there.
-pub struct Note { info: NoteInfo, image: ui.ImageId, color: u32, app: str, title: str, body: str, hint: str, since: u64 = 0, channel: str = "" }
+/// `color`: what its picture is mostly of, 0xRRGGBB. `since`: when it came, if it is from Discord itself, its `channel` there and who it is from.
+pub struct Note { info: NoteInfo, image: ui.ImageId, color: u32, app: str, title: str, body: str, hint: str, since: u64 = 0, channel: str = "", from: Person = Person {} }
 pub struct Player { id: u32, active: bool, volume: f32, muted: bool, image: ui.ImageId, name: str }
 pub struct Clip { info: ClipInfo, image: ui.ImageId, text: str }
 /// `at`: minutes after midnight, or -1 for the whole day.
@@ -412,9 +412,10 @@ pub struct State {
     voice: u32 = 0
     /// The voice channel, how the connection to Discord is, how many messages it has told of, and the id that is typed in the settings.
     call: Call = Call {}
-    /// Pictures of who is there, and how wide those in the pill are.
+    /// Pictures of who is there and who wrote, for which width of the pill, and whether the user was in voice then.
     faces: Vec<Face> = []
     faces_at: u32 = 0
+    faces_in: bool = false
     talk: u32 = 0
     talk_rev: u32 = 0
     told: u32 = 0
@@ -524,7 +525,7 @@ pub struct State {
 }
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.6.26"
+const VERSION: str = "0.6.27"
 const WIDE: f32 = 2900.0
 /// Rows that fit in Start.
 const ROWS: u64 = 10
@@ -1771,7 +1772,7 @@ pub fn main() -> u8 {
                 r.invalidate(.Bar)
             }
             // The bar has another size now, or voice another beginning.
-            if connected(s) != (s.faces_at != 0u32) || (s.faces_at != 0u32 && s.faces_at != face_sizes(s)[0]) {
+            if connected(s) != s.faces_in || (s.faces.len() > 0 && s.faces_at != face_sizes(s)[0]) {
                 r.with_window(.Bar, |mut sh| sync_faces(mut s, mut sh))
                 r.invalidate(.Bar)
             }

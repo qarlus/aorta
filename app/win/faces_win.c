@@ -1,10 +1,10 @@
-// The pictures of the people in the voice channel, from Discord's website: anybody can get those there, so nothing about the user
+// The pictures of the people in the voice channel and of who wrote a message, from Discord's website: anybody can get those there, so nothing about the user
 // goes along. They stay in memory only. A thread fetches what is wanted and ends when there is nothing left.
 #include "bar_win.h"
 #include <objbase.h>
 #include <stdio.h>
 
-enum { FACES = 40, AT = 120, BIG = 512 * 1024, AGAIN_MS = 60000 };
+enum { FACES = 64, AT = 120, BIG = 512 * 1024, AGAIN_MS = 60000 };
 enum { F_EMPTY, F_WANTED, F_HERE, F_FAILED };
 typedef struct Face { uint32_t state; char at[AT]; uint8_t *file; size_t len; uint64_t when; } Face; // `when`: last asked for, or failed
 
@@ -41,8 +41,8 @@ static DWORD WINAPI fetch(void *arg) {
 }
 
 // Makes a circle of a square: how much of a pixel is left is counted at 8 x 8 places in it.
-static void rounded(uint8_t *px, int side) {
-    int r = side * 8;
+void bar_circle(uint8_t *px, uint32_t width) {
+    int side = (int)width, r = side * 8;
     for (int y = 0; y < side; y++) for (int x = 0; x < side; x++) {
         int in = 0;
         for (int k = 0; k < 64; k++) {
@@ -91,7 +91,7 @@ uint32_t bar_face(const uint8_t *at, size_t len, uint32_t points, uint8_t *px, s
     if (file) {
         HRESULT up = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         got = bar_square(file, n, side);
-        if (got) { rounded(got, (int)side); memcpy(px, got, (size_t)side * side * 4); }
+        if (got) { bar_circle(got, side); memcpy(px, got, (size_t)side * side * 4); }
         if (SUCCEEDED(up)) CoUninitialize();
     }
     free(file);

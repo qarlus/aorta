@@ -55,6 +55,8 @@ typedef struct Note {
     uint32_t open, how[3];                        // A_APP or A_LINK, what a click does and its buttons do
     char launch[1024], args[3][1024], field[128], send[1024];
     uint8_t *px;
+    char picture[520];                            // Where the app keeps the one of who wrote
+    bool round;
 } Note;
 static SRWLOCK g_mu = SRWLOCK_INIT;
 static Note g_notes[MAX_NOTES];
@@ -257,6 +259,8 @@ static bool read_note(void *db, uint32_t id, Note *o) {
         memcpy(o->pub.title, t.title, sizeof t.title);
         memcpy(o->pub.body, t.body, sizeof t.body);
         memcpy(o->pub.hint, t.hint, sizeof t.hint);
+        memcpy(o->picture, t.picture, sizeof t.picture);
+        o->round = t.round != 0 || StrStrIW(o->app, L"discord");
         memcpy(o->launch, t.launch, sizeof t.launch);
         memcpy(o->field, t.field, sizeof t.field);
         memcpy(o->send, t.send, sizeof t.send);
@@ -273,6 +277,47 @@ static bool read_note(void *db, uint32_t id, Note *o) {
     }
     (void)q.finalize(st);
     return ok;
+}
+
+// Where a picture is, if that is on a drive of this PC: asking a server for it would tell that server who asks.
+static bool path_of(const Note *n, wchar_t out[MAX_PATH]) {
+    wchar_t t[520], dir[MAX_PATH];
+    if (!MultiByteToWideChar(CP_UTF8, 0, n->picture, -1, t, ARRAYSIZE(t))) return false;
+    static const wchar_t k_data[] = L"ms-appdata:///";
+    size_t k = ARRAYSIZE(k_data) - 1;
+    if (_wcsnicmp(t, k_data, k) == 0) {           // The app's own folder: its name is the id up to the '!'.
+        bool local = _wcsnicmp(t + k, L"local/", 6) == 0;
+        size_t family = wcscspn(n->app, L"!");
+        if ((!local && _wcsnicmp(t + k, L"temp/", 5) != 0) || !n->app[family] || wcspbrk(n->app, L"\\/:") || wcsstr(t, L"..")) return false;
+        DWORD got = GetEnvironmentVariableW(L"LOCALAPPDATA", dir, MAX_PATH);
+        if (!got || got >= MAX_PATH || _snwprintf_s(out, MAX_PATH, _TRUNCATE, L"%s\\Packages\\%.*s\\%s\\%s", dir, (int)family, n->app, local ? L"LocalState" : L"TempState", t + k + (local ? 6 : 5)) < 0) return false;
+        if (FAILED(UrlUnescapeW(out, NULL, NULL, URL_UNESCAPE_INPLACE))) return false;
+        for (wchar_t *c = out; *c; c++) if (*c == L'/') *c = L'\\';
+    } else if (_wcsnicmp(t, L"file:", 5) == 0) {
+        DWORD len = MAX_PATH;
+        if (FAILED(PathCreateFromUrlW(t, out, &len, 0))) return false;
+    } else if (wcscpy_s(out, MAX_PATH, wcslen(t) < MAX_PATH ? t : L"") != 0) return false;
+    wchar_t root[4] = { out[0], L':', L'\\', 0 };
+    UINT kind = iswalpha(out[0]) && out[1] == L':' && (out[2] == L'\\' || out[2] == L'/') ? GetDriveTypeW(root) : DRIVE_UNKNOWN;
+    return kind == DRIVE_FIXED || kind == DRIVE_REMOVABLE || kind == DRIVE_RAMDISK;
+}
+static uint8_t *picture_of(const Note *n, uint32_t *side) {
+    enum { BIG = 4 << 20 };
+    wchar_t path[MAX_PATH];
+    LARGE_INTEGER size;
+    DWORD got = 0;
+    UINT dpi = GetDpiForSystem();
+    uint8_t *file = NULL, *px = NULL;
+    if (!n->picture[0] || !path_of(n, path)) return NULL;
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return NULL;
+    *side = min(64u, (uint32_t)MulDiv(28, (int)(dpi ? dpi : 96), 96));
+    if (GetFileType(f) == FILE_TYPE_DISK && GetFileSizeEx(f, &size) && size.QuadPart > 0 && size.QuadPart <= BIG && (file = malloc((size_t)size.QuadPart)) != NULL
+        && ReadFile(f, file, (DWORD)size.QuadPart, &got, NULL) && got == size.QuadPart) px = bar_square(file, got, *side);
+    if (px && n->round) bar_circle(px, *side);
+    free(file);
+    (void)CloseHandle(f);
+    return px;
 }
 
 static void *open_list(void) {
@@ -367,7 +412,8 @@ static bool refresh(const uint32_t *ids, uint32_t count) {
         } else {
             uint32_t side = 0;
             app_name(next[i].app, next[i].pub.app, sizeof next[i].pub.app);
-            next[i].px = bar_icon_of(next[i].app, &side);
+            next[i].px = picture_of(&next[i], &side);
+            if (!next[i].px) next[i].px = bar_icon_of(next[i].app, &side);
             next[i].pub.side = next[i].px ? side : 0;
         }
     }
@@ -545,7 +591,8 @@ uint32_t bar_quiet(void) {
     ULONG turn = 0, n = sizeof(uint32_t);
     uint32_t v = 0;
     DWORD on = 1, len = sizeof on;
-    if (pretend()) return 0;
+    wchar_t test[4];
+    if (pretend()) return GetEnvironmentVariableW(L"AORTA_NOTES", test, 4) == 3 && wcscmp(test, L"off") == 0 ? 2 : 0;
     if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications", L"ToastEnabled", RRF_RT_REG_DWORD, NULL, &on, &len) == ERROR_SUCCESS && on == 0) return 2;
     return q_state && q_state(&k_profile, NULL, NULL, &turn, &v, &n) >= 0 && n == sizeof v && v != 0;
 }

@@ -2,19 +2,23 @@
 namespace aorta
 
 const NOTE_H: f32 = 62.0
+const NOTE_FACE: f32 = 28.0
 
 fn ago(minutes: u32) -> str {
     if minutes < 1u32 { "now" } else if minutes < 60u32 { "${minutes} min" } else if minutes < 1440u32 { "${minutes / 60u32} h" } else { "${minutes / 1440u32} d" }
 }
 
-fn note_row(mut v: ui.View<Msg>, n: Note, w: f32) {
+/// What stands for it, so many points wide: the picture of who wrote it on Discord, or that of the program.
+fn note_image(s: State, n: Note, points: f32) -> ui.ImageId { if n.since != 0 { face_of(s, n.from, points.to_u32()) } else { n.image } }
+fn note_row(mut v: ui.View<Msg>, s: State, n: Note, w: f32) {
     let id = n.info.id
     let look = v.style(ui.Style { radius: 15.0, corners: .Squircle, bg: .Some(card_color()), hover_bg: .Some(lifted()), pressed_bg: .Some(rim()) })
     let room = w - 116.0
     v.row_at("note", id.to_u64(), ui.Box { w: .Fixed(w), h: .Fixed(NOTE_H), gap: 13.0, align: .Center, pad: ui.Insets { left: 14.0, right: 8.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
         v.on_click(note_press(n))
         v.describe_click_label(n.title)
-        if !n.image.is_none() { v.image("i", ui.Size { w: 28.0, h: 28.0 }, n.image) } else { v.row("i", ui.Box { w: .Fixed(28.0), justify: .Center }) { mut v => sign(mut v, "s", "bell", 18.0, white(0.7)) } }
+        let image = note_image(s, n, NOTE_FACE)
+        if !image.is_none() { v.image("i", ui.Size { w: NOTE_FACE, h: NOTE_FACE }, image) } else { v.row("i", ui.Box { w: .Fixed(28.0), justify: .Center }) { mut v => sign(mut v, "s", "bell", 18.0, white(0.7)) } }
         v.col("t", ui.Box { w: .Fixed(room), gap: 2.0 }) { mut v =>
             v.row("s", ui.Box { w: .Fixed(room), gap: 10.0, align: .Center }) { mut v =>
                 v.row("a", ui.Box { w: .Fixed(room - 190.0) }) { mut v => line(mut v, "t", n.title, 13.5, ui.FACE_SEMIBOLD, white(0.95)) }
@@ -36,7 +40,7 @@ fn notes_list(mut v: ui.View<Msg>, s: State, w: f32, h: f32, a: f32) {
                 words_button(mut v, "on", "Windows settings", false, .Act { what: 13u32 })
             }
         } else if s.notes.len() == 0 { nothing(mut v, "bell", "Nothing new", "What your programs tell you waits here", w, h) } else {
-            v.scroll("list", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 6.0 }) { mut v => for n in s.notes { note_row(mut v, n, w) } }
+            v.scroll("list", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 6.0 }) { mut v => for n in s.notes { note_row(mut v, s, n, w) } }
         }
     }
 }
@@ -130,7 +134,7 @@ fn news_width(mut v: ui.View<Msg>, s: State) -> f32 {
 fn news(mut v: ui.View<Msg>, s: State, p: Place) {
     let n = s.news[0]
     let w = news_parts(mut v, s)
-    let image = if note_with(s, n.id) is .Some(note) { note.image } else { ui.ImageId.none() }
+    let image = if note_with(s, n.id) is .Some(note) { note_image(s, note, even(s, 18.0)) } else { ui.ImageId.none() }
     let press = news_press(s, n)
     let (chip, does) = news_chip(s, n)
     let pad = ui.Insets { left: z(s, 14.0), right: 0.0, top: 0.0, bottom: 0.0 }

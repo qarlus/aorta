@@ -20,6 +20,9 @@ pub struct Toast {
     launch: [u8; 1024] = [0u8; 1024]
     /// Three of 1024.
     args: [u8; 3072] = [0u8; 3072]
+    /// Where the picture is that takes the place of the app's own, mostly of who wrote, and whether it is to be a circle.
+    picture: [u8; 520] = [0u8; 520]
+    round: u32 = 0
 }
 /// `Toast.flags`, and those of a notification. Same numbers as in `win/bar_win.h`.
 const T_CALL: u32 = 1
@@ -154,6 +157,7 @@ fn toast_in(b: [u8]) -> Toast {
     let acts: Vec<Act> = []
     // Buttons and fields come after the visible part.
     let seen = true
+    let old = false
     let i = place_of(b, 0, "<")
     while i < b.len() {
         if i + 4 <= b.len() && b[i + 1] == '!' && b[i + 2] == '-' { i = place_of(b, place_of(b, i, "-->"), "<"); continue }
@@ -182,6 +186,14 @@ fn toast_in(b: [u8]) -> Toast {
             let words = if raw { one_line(std.text.from_utf8_lossy(b[a + 9..z - 3])) } else { xml_words(b, a, z, true) }
             if title.len() == 0 { title = move words } else if words.len() > 0 { body.push("${if body.len() > 0 { " " } else { "" }}${words}") }
             i = to
+        } else if name == "binding" {
+            // The kinds from before Windows 10 have one picture and don't say what for.
+            old = std.text.ascii_lower_str(xml_value(b, n, end, "template") ?? "").contains("toastimageandtext")
+        } else if name == "image" && seen {
+            let what = std.text.ascii_lower_str(xml_value(b, n, end, "placement") ?? "")
+            if t.picture[0] == 0u8 && (what == "applogooverride" || (old && what.len() == 0)) && whole(mut t.picture, xml_value(b, n, end, "src") ?? "") {
+                t.round = if std.text.ascii_lower_str(xml_value(b, n, end, "hint-crop") ?? "") == "circle" { 1u32 } else { 0u32 }
+            }
         } else if name == "input" {
             if field.len() == 0 && (xml_value(b, n, end, "type") ?? "") == "text" {
                 field = xml_value(b, n, end, "id") ?? ""
@@ -249,6 +261,12 @@ test "where a click leads" {
     for bad in ["file:///c:/x.exe", "C:\\x.exe", "SHELL:startup", "javascript:x", "a b:c", "https:", "", ":x", "x:y"] { assert leads("<toast activationType=\"protocol\" launch=\"${bad}\">") == "0 " }
     assert leads("<toast launch='say  &quot;hi&quot;'>") == "1 say  \"hi\"" && leads("<toast>") == "1 "
     assert leads("<toast x=\" launch='https://e.f'\" activationType='protocol'>") == "0 "
+}
+test "the picture of who wrote" {
+    let t = toast_of("<toast><visual><binding template='ToastGeneric'><image src='C:\\big.png'/><image placement='appLogoOverride' hint-crop='circle' src='file:///C:/a%20b.png'/><image placement='appLogoOverride' src='C:\\two.png'/>")
+    assert name_of(t.picture) == "file:///C:/a%20b.png" && t.round == 1u32
+    assert name_of(toast_of("<toast><visual><binding template='ToastImageAndText02'><image id='1' src='C:\\a.png'/>").picture) == "C:\\a.png"
+    assert toast_of("<toast><visual><binding template='ToastGeneric'><image placement='hero' src='C:\\a.png'/>").picture[0] == 0u8
 }
 test "answers and buttons" {
     let t = toast_of("<toast scenario=\"incomingCall\" launch=\"chat\"><actions><input type=\"text\" id=\"msg\" placeHolderContent=\"Reply to\nAnn\"/><input type=\"selection\" id=\"c\"><selection id=\"b\" content=\"Blue\"/></input><action content=\"Mute\" placement=\"contextMenu\" arguments=\"bad\"/><action content=\"Send\" hint-inputId=\"msg\" activationType=\"background\" arguments=\"send&amp;1\"/><action content=\"Open\" activationType=\"protocol\" arguments=\"chatapp:1\"/><action content=\"Bad\" activationType=\"protocol\" arguments=\"FILE:bad\"/><action content=\"Later\" activationType=\"system\" arguments=\"snooze\"/><action content=\"Mark as read\" arguments=\"read\"/><action arguments=\"no name\"/></actions></toast>")

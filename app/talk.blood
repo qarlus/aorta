@@ -46,7 +46,7 @@ fn sync_talk(mut s: State) needs { Talk, Desk, User32 } {
         // With Windows' notifications on, Discord's come that way, and can be answered.
         if !has(s, P_TALK) || !has(s, P_BELL) || Desk.quiet() != 2u32 { continue }
         s.told += 1u32
-        let n = Note { info: NoteInfo { id: TOLD_FIRST + s.told % 1000000u32 }, image: ui.ImageId.none(), color: DISCORD_BLUE, app: "Discord", title: name_of(t.title), body: name_of(t.body), hint: "", since: User32.ticks(), channel: name_of(t.channel) }
+        let n = Note { info: NoteInfo { id: TOLD_FIRST + s.told % 1000000u32 }, image: ui.ImageId.none(), color: DISCORD_BLUE, app: "Discord", title: name_of(t.title), body: name_of(t.body), hint: "", since: User32.ticks(), channel: name_of(t.channel), from: Person { id: t.who, face: t.face } }
         if n.title.len() == 0 { n.title = "Discord" }
         let (kind, code) = kind_of(n)
         tell(mut s, News { kind, id: n.info.id, color: n.color, title: n.title.clone(), body: n.body.clone(), code })
@@ -105,7 +105,7 @@ fn company(s: State) -> u64 {
     n
 }
 
-/// A picture of somebody in the channel, `points` wide.
+/// A picture of somebody in the channel, or who wrote a message, `points` wide.
 pub struct Face { who: [u8; 24], face: [u8; 48], points: u32, image: ui.ImageId }
 fn face_edge(size: f32) -> f32 { std.num.max<f32>(1.5, std.f32.round(size / 14.0)) }
 fn face_points(size: f32) -> u32 { (size - 2.0 * face_edge(size)).to_u32() }
@@ -115,15 +115,16 @@ fn face_of(s: State, p: Person, points: u32) -> ui.ImageId {
     for f in s.faces { if f.points == points && f.who == p.id && f.face == p.face { return f.image } }
     ui.ImageId.none()
 }
-/// The pictures of who is there now; those of others go.
+/// The pictures of who is there now or has written; those of others go.
 fn sync_faces(mut s: State, mut sh: ui.Window) needs { Talk, ui.WindowHost } {
     let next: Vec<Face> = []
     let sizes = face_sizes(s)
-    let n: u64 = if connected(s) { s.call.n.to_u64() } else { 0 }
     let px: Vec<u8> = []
-    for i in 0..n {
-        let p = s.call.people[i]
-        for points in sizes {
+    let wanted: Vec<(Person, u32)> = []
+    if connected(s) { for i in 0..s.call.n.to_u64() { for points in sizes { wanted.push((s.call.people[i], points)) } } }
+    for n in s.notes { if n.since != 0 && n.from.id[0] != 0u8 { for points in [NOTE_FACE.to_u32(), even(s, 18.0).to_u32()] { wanted.push((n.from, points)) } } }
+    for (p, points) in wanted {
+        if !next.any({ f => f.points == points && f.who == p.id && f.face == p.face }) {
             let image = face_of(s, p, points)
             if image.is_none() {
                 if px.len() == 0 { px = Vec.filled(128 * 128 * 4, 0u8) }
@@ -139,7 +140,8 @@ fn sync_faces(mut s: State, mut sh: ui.Window) needs { Talk, ui.WindowHost } {
         if !kept { sh.release_image(o.image) }
     }
     s.faces = move next
-    s.faces_at = if connected(s) { sizes[0] } else { 0u32 }
+    s.faces_at = sizes[0]
+    s.faces_in = connected(s)
 }
 
 /// Somebody as a circle: their picture, or their first letter until it is here, and a green ring while they talk.

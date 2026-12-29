@@ -14,9 +14,9 @@ pub struct Call {
     channel: [u8; 24] = [0u8; 24], me: [u8; 24] = [0u8; 24], name: [u8; 72] = [0u8; 72], place: [u8; 72] = [0u8; 72], code: [u8; 128] = [0u8; 128]
     people: [Person; 24] = [Person {}; 24]
 }
-/// Same layout as `BarTold`: a message to the user, and the channel it is in.
+/// Same layout as `BarTold`: a message to the user, the channel it is in, and who it is from with their picture.
 @repr(C) @derive(Copy)
-pub struct Told { channel: [u8; 24] = [0u8; 24], title: [u8; 128] = [0u8; 128], body: [u8; 256] = [0u8; 256] }
+pub struct Told { channel: [u8; 24] = [0u8; 24], title: [u8; 128] = [0u8; 128], body: [u8; 256] = [0u8; 256], who: [u8; 24] = [0u8; 24], face: [u8; 48] = [0u8; 48] }
 
 /// `Call.step`. Same numbers as in `win/discord_win.c`.
 const C_READY: u32 = 1
@@ -86,6 +86,27 @@ fn face_at(p: Person) -> str {
         n = n * 10 + d
     }
     "/embed/avatars/${(n >> 22) % 6}.png"
+}
+
+/// Who a message is from: it says so itself, or else the address of the picture that comes with it does.
+fn sender(mut t: Told, d: std.json.Cursor) {
+    if part_of(d, "message") is .Some(m) {
+        if part_of(m, "author") is .Some(a) {
+            let id = text_in(a, "id")
+            let face = text_in(a, "avatar")
+            if discord_id(id) {
+                put(mut t.who, id)
+                if face_word(face) { put(mut t.face, face) }
+                return
+            }
+        }
+    }
+    let parts: Vec<str> = []
+    for p in text_in(d, "icon_url").split("/") { parts.push("${p}") }
+    if parts.len() < 3 || parts[parts.len() - 3] != "avatars" || !discord_id(parts[parts.len() - 2]) { return }
+    let face = ""
+    for p in parts[parts.len() - 1].split(".") { face = "${p}"; break }
+    if face_word(face) { put(mut t.who, parts[parts.len() - 2]); put(mut t.face, face) }
 }
 
 fn person_in(d: std.json.Cursor) -> Person {
@@ -205,6 +226,7 @@ fn talk_heard(mut c: Call, mut told: Told, text: [u8]) -> str {
         put(mut told.channel, text_in(d, "channel_id"))
         put(mut told.title, one_line(text_in(d, "title")))
         put(mut told.body, one_line(text_in(d, "body")))
+        sender(mut told, d)
         if told.title[0] != 0u8 || told.body[0] != 0u8 { c.step = C_MESSAGE }
         return ""
     }
@@ -330,6 +352,18 @@ test "what else Discord says" {
     let m = Told {}
     let _ = talk_heard(mut c, mut m, std.bytes.of_str(dispatch("NOTIFICATION_CREATE", "{\"channel_id\":\"5\",\"title\":\"Kim\",\"body\":\"two\\nlines\"}")))
     assert c.step == C_MESSAGE && name_of(m.title) == "Kim" && name_of(m.body) == "two lines" && name_of(m.channel) == "5"
+}
+test "who a message is from" {
+    let c = Call {}
+    let m = Told {}
+    let _ = talk_heard(mut c, mut m, std.bytes.of_str(dispatch("NOTIFICATION_CREATE", "{\"title\":\"Kim\",\"message\":{\"author\":{\"id\":\"100000000000000001\",\"avatar\":\"09fe\"}},\"icon_url\":\"\"}")))
+    assert name_of(m.who) == "100000000000000001" && name_of(m.face) == "09fe"
+    let _ = talk_heard(mut c, mut m, std.bytes.of_str(dispatch("NOTIFICATION_CREATE", "{\"title\":\"Kim\",\"message\":{},\"icon_url\":\"https://cdn.discordapp.com/avatars/100000000000000002/a_12.webp?size=64\"}")))
+    assert name_of(m.who) == "100000000000000002" && name_of(m.face) == "a_12"
+    for u in ["", "/", "https://x/icons/100000000000000002/a.png", "avatars/1/a.png", "https://x/avatars/100000000000000002/"] {
+        let _ = talk_heard(mut c, mut m, std.bytes.of_str(dispatch("NOTIFICATION_CREATE", "{\"title\":\"Kim\",\"icon_url\":\"${u}\"}")))
+        assert m.who[0] == 0u8 && m.face[0] == 0u8
+    }
 }
 test "what Discord is told" {
     assert talk_say(SAY_MUTE, "") == "{\"cmd\":\"SET_VOICE_SETTINGS\",\"nonce\":\"SET_VOICE_SETTINGS\",\"args\":{\"mute\":true}}"
