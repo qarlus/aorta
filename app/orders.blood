@@ -94,7 +94,7 @@ fn json_text(t: str) -> str {
 /// Name, what it is for, its one field, what that is, and whether it is needed.
 const TOOLS: [[str; 4]; 7] = [
     ["todo_list", "Read the user's to-do list in Aorta, the bar on their Windows desktop.", "", ""],
-    ["todo_add", "Write something on the user's to-do list, where they see it in their bar. For things the user has to do themselves, not for your own plan.", "text", "One short line"],
+    ["todo_add", "Write something on the user's to-do list, where they see it in their bar. Only for what the user themselves must decide, approve, test or do for their projects: never your own plan or progress. Look at todo_list first, so nothing is there twice.", "text", "One short line"],
     ["todo_done", "Tick a to-do off.", "item", "Its number in the list, or its text"],
     ["todo_remove", "Remove a to-do from the list.", "item", "Its number in the list, or its text"],
     ["focus_status", "How long the user's focus timer still runs.", "", ""],

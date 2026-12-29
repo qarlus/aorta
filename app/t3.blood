@@ -14,6 +14,8 @@ pub extern service T3 {
     fn pair(link: [u8]) -> u32 = "bar_t3_pair"
     fn paired() -> u32 = "bar_t3_paired"
     fn drop(site: u32) = "bar_t3_drop"
+    /// The next to-do list a thread has written for the user. One more than its length, or 0 if there is none.
+    fn tasks(mut from: TaskSource, mut out: [u8]) -> u64 = "bar_t3_tasks"
 }
 /// `State.pairing`. Same numbers as in `win/t3_win.c`, but for the last one.
 const PAIR_BUSY: u32 = 1
@@ -26,7 +28,7 @@ const PAIR_NONSENSE: u32 = 7
 const PAIR_NOBODY: u32 = 8
 const PAIR_MANY: u32 = 9
 
-fn sync_t3(mut s: State) needs { T3 } {
+fn sync_t3(mut s: State) needs { T3, Sys } {
     s.t3_rev = T3.rev()
     s.pairing = T3.paired()
     let sites: Vec<Site> = []
@@ -41,6 +43,17 @@ fn sync_t3(mut s: State) needs { T3 } {
     g_sort(mut all)
     s.sites = move sites
     s.agents = move all
+    let from = TaskSource {}
+    let buf: Vec<u8> = Vec.filled(8192, 0u8)
+    let news = false
+    loop {
+        let n = T3.tasks(mut from, mut buf)
+        if n == 0 { break }
+        let items: Vec<str> = []
+        for l in std.text.from_utf8_lossy(buf[0..n - 1]).lines() { if l.trim().len() > 0 { items.push(l.trim().clone()) } }
+        if take_over_list(mut s.todo, mut s.gone, "${name_of(from.env)}/${name_of(from.id)}", name_of(from.title), items) { news = true }
+    }
+    if news { save(s) }
 }
 
 /// How many wait for the user, work, and have ended since the user looked.

@@ -169,6 +169,12 @@ size_t aorta_ai_key(const uint8_t *text, size_t text_n, uint8_t *out, size_t cap
 typedef struct BarAgent { int64_t since; uint32_t site, phase, fresh, helpers; uint32_t maker; char id[96], title[120], project[48], model[40]; } BarAgent;
 typedef struct BarSite { uint32_t state, n; char id[64], name[48]; } BarSite;
 size_t aorta_t3_ask(uint8_t *out, size_t cap);
+// Same layout as `aorta.TaskSource` and `aorta.Result`, see tasks.blood: whose to-do list it is, and a thread whose work is over.
+typedef struct BarTasks { char env[64], id[96], title[120]; } BarTasks;
+typedef struct BarResult { int64_t ended; char id[96], title[120]; } BarResult;
+size_t aorta_t3_results(const uint8_t *text, size_t text_n, int64_t now, BarResult *rows, size_t rows_n);
+size_t aorta_t3_tasks(const uint8_t *text, size_t text_n, uint8_t *out, size_t cap);
+size_t aorta_t3_thread_path(const uint8_t *id, size_t id_n, uint8_t *out, size_t cap);
 size_t aorta_t3_threads(const uint8_t *text, size_t text_n, int64_t now, uint32_t site, BarAgent *rows, size_t rows_n);
 size_t aorta_t3_link(const uint8_t *env, size_t env_n, const uint8_t *id, size_t id_n, uint8_t *out, size_t cap);
 uint32_t aorta_t3_pairing(const uint8_t *link, size_t link_n, uint8_t *address, size_t address_n, uint8_t *code, size_t code_n);

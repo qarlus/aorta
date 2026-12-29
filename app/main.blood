@@ -253,6 +253,8 @@ pub enum Msg {
     TodoAdd
     TodoDone { ix: u64 }
     TodoDrop { ix: u64 }
+    /// Opens the thread that asks for it.
+    TodoGo { ix: u64 }
 }
 pub struct Shown { icon: Icon, image: ui.ImageId, tip: str }
 pub struct Task { info: TaskInfo, image: ui.ImageId, name: str }
@@ -260,7 +262,6 @@ pub struct Task { info: TaskInfo, image: ui.ImageId, name: str }
 pub struct Row { app: u64, image: ui.ImageId, side: u32, name: str, place: str }
 pub struct Note { info: NoteInfo, image: ui.ImageId, app: str, title: str, body: str }
 pub struct Player { id: u32, active: bool, volume: f32, muted: bool, image: ui.ImageId, name: str }
-pub struct Todo { text: str, done: bool }
 pub struct Clip { info: ClipInfo, image: ui.ImageId, text: str }
 /// `at`: minutes after midnight, or -1 for the whole day.
 pub struct Event { day: i64, at: i64, text: str }
@@ -302,6 +303,8 @@ pub struct State {
     left: u64 = 1500000
     ends: u64 = 0
     todo: Vec<Todo> = []
+    /// What threads still ask for and the user has removed.
+    gone: Vec<Todo> = []
     draft: str = ""
     /// How wide the window is, in points.
     wide: f32 = 1720.0
@@ -429,7 +432,7 @@ pub struct State {
 }
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.6.18"
+const VERSION: str = "0.6.19"
 const WIDE: f32 = 2900.0
 /// Rows that fit in Start.
 const ROWS: u64 = 8
@@ -729,21 +732,25 @@ fn load(mut s: State) needs { Sys } {
     for l in std.text.from_utf8_lossy(buf[0..days]).lines() { if read_event(l.trim()) is .Some(e) { add_event(mut s, move e) } }
     let n = Sys.load(0u32, mut buf)
     for l in std.text.from_utf8_lossy(buf[0..n]).lines() {
-        let l = l.trim()
-        let text = if l.starts_with("[x]") || l.starts_with("[ ]") { l[3..l.len()].trim() } else { l }
-        if text.len() > 0 { s.todo.push(Todo { text: text.clone(), done: l.starts_with("[x]") }) }
+        let (t, gone) = todo_in(l) ?? continue
+        if gone { s.gone.push(move t) } else { s.todo.push(move t) }
     }
+}
+fn drop_todo(mut s: State, i: u64) {
+    if s.todo[i].from.len() > 0 { s.gone.push(s.todo[i].clone()) }
+    let _ = try s.todo.remove(i)
 }
 fn save(s: State) needs { Sys } {
     let out = ""
-    for t in s.todo { out.push("${if t.done { "[x]" } else { "[ ]" }} ${t.text}\r\n") }
+    for t in s.todo { out.push(todo_line(t, false)) }
+    for t in s.gone { out.push(todo_line(t, true)) }
     Sys.save(0u32, std.bytes.of_str(out))
 }
 /// Does what a terminal or an agent asks for, see `orders.blood`. 0 and what to say, or 1 and what is wrong.
 fn obey(mut s: State, w: Wish) -> (u32, str) needs { Sys, User32 } {
     if w.what == O_LIST {
         let out = ""
-        for i in 0..s.todo.len() { out.push("${if i > 0 { "\n" } else { "" }}${i + 1}. [${if s.todo[i].done { "x" } else { " " }}] ${s.todo[i].text}") }
+        for i in 0..s.todo.len() { out.push("${if i > 0 { "\n" } else { "" }}${i + 1}. [${if s.todo[i].done { "x" } else { " " }}] ${s.todo[i].text}${if s.todo[i].place.len() > 0 { " (${s.todo[i].place})" } else { "" }}") }
         return (0u32, if out.len() > 0 { out } else { "Nothing to do" })
     }
     if w.what == O_ADD {
@@ -757,7 +764,7 @@ fn obey(mut s: State, w: Wish) -> (u32, str) needs { Sys, User32 } {
         for t in s.todo { all.push(t.text.clone()) }
         let (found, why) = which_todo(all, w.text)
         let i = found ?? return (1u32, why)
-        if w.what == O_REMOVE { let _ = try s.todo.remove(i) } else { s.todo[i].done = w.what == O_DONE }
+        if w.what == O_REMOVE { drop_todo(mut s, i) } else { s.todo[i].done = w.what == O_DONE }
         save(s)
         return (0u32, "${if w.what == O_REMOVE { "Removed" } else if w.what == O_DONE { "Done" } else { "To do again" }}: ${all[i]}")
     }
@@ -911,7 +918,15 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
             T3.open(std.bytes.of_str(name_of(s.agents[ix].id)), s.agents[ix].site)
             s.open = .None
         }
-        .T3Drop { site } => T3.drop(site)
+        .T3Drop { site } => {
+            if site.to_u64() < s.sites.len() {
+                let mark = "${name_of(s.sites[site.to_u64()].id)}/"
+                s.todo = s.todo.filter({ t => !t.from.starts_with(mark) })
+                s.gone = s.gone.filter({ t => !t.from.starts_with(mark) })
+                save(s)
+            }
+            T3.drop(site)
+        }
         .AiKeyDrop => { let _ = Ai.key([]); s.go_key = false }
         .Drag { id, by, done } => {
             let at = s.tasks.len()
@@ -1177,8 +1192,12 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
             save(s)
         }
         .TodoDrop { ix } => if ix < s.todo.len() {
-            let _ = try s.todo.remove(ix)
+            drop_todo(mut s, ix)
             save(s)
+        }
+        .TodoGo { ix } => if ix < s.todo.len() {
+            let (env, id) = cut(s.todo[ix].from, "/")
+            for i in 0..s.sites.len() { if name_of(s.sites[i].id) == env { T3.open(std.bytes.of_str(id), i.to_u32()); s.open = .None } }
         }
     }
 }

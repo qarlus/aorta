@@ -1,0 +1,230 @@
+/// The to-do list: what the user writes down, and what agents of T3 Code on a server need from them. An agent says so with a
+/// list under the heading "Your to-do list" in its reply. The latest such list of a thread is the one that counts: what isn't on
+/// it any more is gone here too. Ticks and removals stay on this PC.
+namespace aorta
+
+/// `from`: "server/thread", or "" for what the user wrote. `place`: the title of that thread.
+@derive(Eq) pub struct Todo { text: str, done: bool, from: str = "", place: str = "" }
+/// Same layout as `BarTasks` in `win/bar_win.h`: whose list it is.
+@repr(C) @derive(Copy)
+pub struct TaskSource { env: [u8; 64] = [0u8; 64], id: [u8; 96] = [0u8; 96], title: [u8; 120] = [0u8; 120] }
+/// Same layout as `BarResult`: a thread whose work is over, and since when.
+@repr(C) @derive(Copy)
+pub struct Result { ended: i64 = 0, id: [u8; 96] = [0u8; 96], title: [u8; 120] = [0u8; 120] }
+
+/// From one thread, and how long one may be.
+const ASKED_MOST: u64 = 30
+const ASKED_LONGEST: u64 = 240
+/// How far back a thread may have ended for its list to be read.
+const ASKED_KEPT: i64 = 1209600
+
+// ---- In a reply ----
+
+/// Without the marks for bold and code, and with only the words of a link.
+fn plain_words(t: str) -> str {
+    let b = std.bytes.of_str(t)
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < b.len() {
+        if b[i] == '`' || (b[i] == '*' && i + 1 < b.len() && b[i + 1] == '*') { i += if b[i] == '`' { 1u64 } else { 2u64 }; continue }
+        if b[i] == '[' {
+            let mid = i + 1
+            while mid + 1 < b.len() && !(b[mid] == ']' && b[mid + 1] == '(') { mid += 1 }
+            let end = mid
+            while end < b.len() && b[end] != ')' { end += 1 }
+            if mid + 1 < b.len() && end < b.len() {
+                for k in i + 1..mid { if b[k] != '`' && b[k] != '*' { out.push(b[k]) } }
+                i = end + 1
+                continue
+            }
+        }
+        out.push(b[i])
+        i += 1
+    }
+    std.text.from_utf8_lossy(out).trim().clone()
+}
+/// Whether a line is a heading, and whether it is ours.
+fn heading_of(line: str) -> (bool, bool) {
+    let l = line.trim()
+    let marked = l.starts_with("#") || (l.starts_with("**") && (l.ends_with("**") || l.ends_with("**:")))
+    let only = ""
+    for b in std.bytes.of_str(std.text.ascii_lower_str(l)) { if b >= 'a' && b <= 'z' { only.push_byte(b) } }
+    (marked, marked && (only == "yourtodolist" || only == "yourtodos" || only == "yourtodo"))
+}
+/// What a line of a list says, "" for one that is ticked, or nothing if it isn't of a list.
+fn item_of(line: str) -> Option<str> {
+    let l = line.trim()
+    let b = std.bytes.of_str(l)
+    let from: u64 = 0
+    if l.starts_with("- ") || l.starts_with("* ") || l.starts_with("+ ") { from = 2 } else {
+        let (_n, end) = digits(b, 0)
+        if end == 0 || end > 3 || end + 1 >= b.len() || (b[end] != '.' && b[end] != ')') || b[end + 1] != ' ' { return .None }
+        from = end + 2
+    }
+    let t = l[from..l.len()].trim()
+    if t.starts_with("[x]") || t.starts_with("[X]") { return .Some("") }
+    if t.starts_with("[ ]") { t = t[3..t.len()].trim() }
+    .Some(plain_words(t))
+}
+/// The list in a reply. Nothing if there is no such heading, which says nothing about an earlier list; an empty one clears it.
+fn asked_in(text: str) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    let found = false
+    let on = false
+    let code = false
+    for l in text.split("\n") {
+        if l.trim().starts_with("```") { code = !code; on = false; continue }
+        if code { continue }
+        let (heading, ours) = heading_of(l)
+        if ours { found = true; on = true; out = []; continue }
+        if !on || l.trim().len() == 0 { continue }
+        // What is set in belongs to the item above.
+        if l.starts_with("  ") || l.starts_with("\t") { continue }
+        if heading { on = false; continue }
+        let t = item_of(l) ?? { on = false; continue }
+        let low = std.text.ascii_lower_str(t)
+        if t.len() == 0 || low == "none" || low == "none." || low == "nothing" || low == "nothing." || out.len() >= ASKED_MOST { continue }
+        let kept: [u8; 241] = [0u8; 241]
+        put(mut kept, one_line(t))
+        let short = name_of(kept)
+        if !out.any({ o => o == short }) { out.push(move short) }
+    }
+    if found { .Some(out) } else { .None }
+}
+/// The latest list among the messages of a thread.
+fn tasks_in(thread: [u8]) -> Option<Vec<str>> {
+    let c = std.json.Cursor.new(thread)
+    let p = part_of(c, "projection") ?? return .None
+    let all = part_of(p, "messages") ?? return .None
+    let best: Option<Vec<str>> = .None
+    let at: i64 = -1
+    loop {
+        let m = (all.next_elem() catch { _ => .None }) ?? break
+        if text_in(m, "role") != "assistant" { continue }
+        let when = std.num.max<i64>(time_in(m, "createdAt"), 0)
+        if when < at { continue }
+        if asked_in(text_in(m, "text")) is .Some(v) { best = .Some(v); at = when }
+    }
+    best
+}
+/// The items, one per line. 0: there is no list. One more than the length otherwise, as an empty list says something too.
+@export("aorta_t3_tasks")
+pub fn aorta_t3_tasks(thread: [u8], mut out: [u8]) -> u64 {
+    let v = tasks_in(thread) ?? return 0
+    let t = ""
+    for i in v { if t.len() + i.len() + 1 <= out.len() { t.push(i); t.push("\n") } }
+    hand(mut out, t) + 1
+}
+/// Where a server has the last messages of a thread, after its address.
+@export("aorta_t3_thread_path")
+pub fn aorta_t3_thread_path(id: [u8], mut out: [u8]) -> u64 { hand(mut out, "api/orchestration/threads/${escaped(std.text.from_utf8_lossy(id))}/bounded") }
+/// The threads the user has started whose work is over, the latest first: any of them can have a list.
+fn results_in(text: [u8], now: i64) -> Vec<Result> {
+    let c = std.json.Cursor.new(text)
+    let out: Vec<Result> = []
+    let ts = part_of(c, "threads") ?? return out
+    loop {
+        let t = (ts.next_elem() catch { _ => .None }) ?? break
+        let id = text_in(t, "id")
+        let ended = time_in(t, "latestRunCompletedAt")
+        if id.len() == 0 || id.len() > 90 || ended <= 0 || now - ended > ASKED_KEPT || text_in(t, "archivedAt").len() > 0 || text_in(t, "deletedAt").len() > 0 { continue }
+        if part_of(t, "lineage") is .Some(l) { if text_in(l, "relationshipToParent") == "subagent" { continue } }
+        let r = Result { ended }
+        put(mut r.id, id)
+        put(mut r.title, one_line(text_in(t, "title")))
+        let k = out.len()
+        out.push(r)
+        while k > 0 && out[k].ended > out[k - 1].ended { out.swap(k, k - 1); k -= 1 }
+    }
+    out
+}
+@export("aorta_t3_results")
+pub fn aorta_t3_results(text: [u8], now: i64, mut rows: [Result]) -> u64 {
+    let all = results_in(text, now)
+    let n = std.num.min<u64>(all.len(), rows.len())
+    for i in 0..n { rows[i] = all[i] }
+    n
+}
+
+// ---- The list ----
+
+/// Takes over the list of one thread. `gone`: what the user removed, which stays away for as long as the thread repeats it.
+/// Whether anything is different now.
+fn take_over_list(mut todo: Vec<Todo>, mut gone: Vec<Todo>, from: str, place: str, items: Vec<str>) -> bool {
+    let was = todo.clone()
+    let had = gone.len()
+    gone = gone.filter({ g => g.from != from || items.any({ i => i == g.text }) })
+    let mine: Vec<Todo> = []
+    for i in items {
+        if gone.any({ g => g.from == from && g.text == i }) { continue }
+        let done = todo.any({ t => t.from == from && t.text == i && t.done })
+        mine.push(Todo { text: i.clone(), done, from: from.clone(), place: place.clone() })
+    }
+    // Where the thread was, or else before what is the user's own.
+    let known = todo.any({ t => t.from == from })
+    let out: Vec<Todo> = []
+    let put_in = false
+    for t in todo {
+        if !put_in && (if known { t.from == from } else { t.from.len() == 0 }) { for m in mine { out.push(m.clone()) }; put_in = true }
+        if t.from != from { out.push(t.clone()) }
+    }
+    if !put_in { for m in mine { out.push(m.clone()) } }
+    todo = move out
+    todo != was || gone.len() != had
+}
+/// Lines of the file: `[ ] text`, and after tabs whose it is. `[-]` is one that was removed.
+fn todo_line(t: Todo, gone: bool) -> str {
+    let mark = if gone { "[-]" } else if t.done { "[x]" } else { "[ ]" }
+    if t.from.len() == 0 { "${mark} ${t.text}\r\n" } else { "${mark} ${t.text.replace("\t", " ")}\t${t.from}\t${t.place.replace("\t", " ")}\r\n" }
+}
+fn todo_in(line: str) -> Option<(Todo, bool)> {
+    let l = line.trim()
+    let mark = if l.len() >= 3 && (l.starts_with("[x]") || l.starts_with("[ ]") || l.starts_with("[-]")) { l[0..3].clone() } else { "" }
+    let parts: Vec<str> = []
+    let rest = l[mark.len()..l.len()].clone()
+    for p in rest.split("\t") { parts.push(p.trim().clone()) }
+    if parts[0].len() == 0 { return .None }
+    let theirs = parts.len() >= 3 && parts[parts.len() - 2].contains("/")
+    if !theirs { return if mark == "[-]" { .None } else { .Some((Todo { text: rest.trim().clone(), done: mark == "[x]" }, false)) } }
+    .Some((Todo { text: parts[0].clone(), done: mark == "[x]", from: parts[1].clone(), place: parts[2].clone() }, mark == "[-]"))
+}
+
+// ---- Tests ----
+
+test "a list for the user" {
+    let v = asked_in("Done.\n\n## Your to-do list\n- [ ] **Approve** the `Scribo` price\n- [x] Old one\n* Read [the plan](https://a.b/c)\n  more about it\n1. Send it to Ada\n\n## Next\n- not this") ?? ["none"]
+    assert v.len() == 3 && v[0] == "Approve the Scribo price" && v[1] == "Read the plan" && v[2] == "Send it to Ada"
+    assert asked_in("## Next\n- a").is_none() && asked_in("your to-do list\n- a").is_none() && asked_in("```\n## Your to-do list\n- a\n```").is_none()
+    assert (asked_in("**Your to-dos:**\n- None") ?? ["x"]).len() == 0 && (asked_in("### Your to-do list\r\n\r\n- a\r\n- a\r\n- b\r\nThat is all.\n- c") ?? []).len() == 2
+    assert (asked_in("## Your to-do list") ?? ["x"]).len() == 0
+}
+test "the latest list of a thread" {
+    let one = "{\"projection\":{\"messages\":[{\"role\":\"assistant\",\"createdAt\":\"2026-12-26T10:00:00Z\",\"text\":\"## Your to-do list\\n- old\"},{\"role\":\"user\",\"createdAt\":\"2026-12-26T12:00:00Z\",\"text\":\"## Your to-do list\\n- mine\"},{\"role\":\"assistant\",\"createdAt\":\"2026-12-26T11:00:00Z\",\"text\":\"## Your to-do list\\n- new\"},{\"role\":\"assistant\",\"createdAt\":\"2026-12-26T13:00:00Z\",\"text\":\"Fine.\"}]}}"
+    let v = tasks_in(std.bytes.of_str(one)) ?? []
+    assert v.len() == 1 && v[0] == "new" && tasks_in(std.bytes.of_str("<html>")).is_none()
+}
+test "ticks and removals outlive a new list" {
+    let todo: Vec<Todo> = [Todo { text: "own", done: false }]
+    let gone: Vec<Todo> = []
+    assert take_over_list(mut todo, mut gone, "e/1", "Ideas", ["a", "b", "c"]) && todo.len() == 4 && todo[0].text == "a" && todo[3].text == "own"
+    assert !take_over_list(mut todo, mut gone, "e/1", "Ideas", ["a", "b", "c"])
+    todo[0].done = true
+    gone.push(todo[1].clone())
+    assert take_over_list(mut todo, mut gone, "e/1", "Ideas", ["b", "a", "d"]) && todo.len() == 3 && todo[0].text == "a" && todo[0].done && todo[1].text == "d" && gone.len() == 1
+    assert take_over_list(mut todo, mut gone, "e/2", "Plan", ["z"]) && todo[2].text == "z" && todo[3].text == "own"
+    assert take_over_list(mut todo, mut gone, "e/1", "Ideas", []) && todo.len() == 2 && gone.len() == 0
+}
+test "lines of the list" {
+    let t = Todo { text: "Approve it", done: true, from: "e/thread:1", place: "Ideas" }
+    let (a, gone) = todo_in(todo_line(t, false)) ?? (Todo { text: "", done: false }, true)
+    assert a == t && !gone
+    let (_b, away) = todo_in(todo_line(t, true)) ?? (Todo { text: "", done: false }, false)
+    assert away && todo_in("  ").is_none()
+    let (c, _g) = todo_in("[ ] Call Ada") ?? (Todo { text: "", done: true }, false)
+    let (d, _h) = todo_in("just words") ?? (Todo { text: "", done: true }, false)
+    assert c.text == "Call Ada" && c.from == "" && !c.done && d.text == "just words"
+}
+test "threads that can have a list" {
+    let v = results_in(std.bytes.of_str("{\"threads\":[{\"id\":\"a\",\"title\":\"A\",\"latestRunCompletedAt\":\"2026-12-25T10:00:00Z\"},{\"id\":\"b\",\"title\":\"B\",\"settledAt\":\"2026-12-26T10:00:00Z\",\"latestRunCompletedAt\":\"2026-12-26T10:00:00Z\"},{\"id\":\"c\"},{\"id\":\"d\",\"latestRunCompletedAt\":\"2026-11-25T10:00:00Z\"},{\"id\":\"e\",\"latestRunCompletedAt\":\"2026-12-26T10:00:00Z\",\"lineage\":{\"parentThreadId\":\"a\",\"relationshipToParent\":\"subagent\"}}]}"), T_NOW)
+    assert v.len() == 2 && name_of(v[0].id) == "b" && name_of(v[1].id) == "a"
+}

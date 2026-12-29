@@ -379,6 +379,79 @@ static uint32_t pair(void) {
     free(p);
     return did;
 }
+// ---- What threads need from the user ----
+
+enum { RESULTS = 64, AT_ONCE = 3, LIST = 8192 };
+typedef struct Asked { struct Asked *next; BarTasks from; size_t n; uint8_t text[]; } Asked;
+static Asked *g_asked, **g_asked_end = &g_asked;  // Lists the Blood side hasn't taken yet
+static BarResult g_over[RESULTS];                 // The threads of the server that was asked last
+static uint32_t g_overs;
+static BarResult g_read[PEERS][RESULTS];          // Those whose messages have been read, and how far
+
+static bool was_read(uint32_t peer, const BarResult *r) {
+    for (uint32_t i = 0; i < RESULTS; i++) if (g_read[peer][i].ended == r->ended && strcmp(g_read[peer][i].id, r->id) == 0) return true;
+    return false;
+}
+static void now_read(uint32_t peer, const BarResult *r) {
+    uint32_t at = 0;
+    for (uint32_t i = 0; i < RESULTS; i++) {
+        if (strcmp(g_read[peer][i].id, r->id) == 0) { at = i; break; }
+        if (g_read[peer][i].ended < g_read[peer][at].ended) at = i;
+    }
+    g_read[peer][at] = *r;
+}
+// Reads the last messages of threads that have ended since, a few at a time. Whether there are more.
+static bool read_lists(uint32_t peer) {
+    static char head[TOKEN + 4096];
+    static uint8_t list[LIST];
+    Peer *p = &g_peer[peer];
+    int did = 0;
+    for (uint32_t i = 0; i < g_overs; i++) {
+        BarResult *r = &g_over[i];
+        if (was_read(peer, r)) continue;
+        if (did++ == AT_ONCE) return true;
+        char url[700], full[720], path[400], *t = NULL;
+        size_t len = 0;
+        path[aorta_t3_thread_path(TEXT_OF(r->id), (uint8_t *)path, sizeof path - 1)] = 0;
+        (void)strcpy_s(head, sizeof head, "x-t3-orchestration-protocol: 2\r\n");
+        (void)_snprintf_s(url, sizeof url, _TRUNCATE, "%s%s", p->address, path);
+        (void)_snprintf_s(full, sizeof full, _TRUNCATE, "%s?deferWork=1", url);
+        int code = prove(p, "GET", url, p->token, head, sizeof head) ? call("GET", full, head, NULL, &t, &len) : 0;
+        SecureZeroMemory(head, sizeof head);
+        size_t n = code == 200 ? aorta_t3_tasks((const uint8_t *)t, len, list, sizeof list) : 0;
+        free(t);
+        // Later, when it is only out of reach. One that isn't there any more has nothing to say.
+        if (code != 200 && code != 404) return false;
+        now_read(peer, r);
+        Asked *a = n ? calloc(1, sizeof *a + n) : NULL;
+        if (!a) continue;
+        memcpy(a->from.env, p->id, sizeof a->from.env);
+        memcpy(a->from.id, r->id, sizeof a->from.id);
+        memcpy(a->from.title, r->title, sizeof a->from.title);
+        a->n = n - 1;
+        memcpy(a->text, list, n - 1);
+        AcquireSRWLockExclusive(&g_mu);
+        *g_asked_end = a;
+        g_asked_end = &a->next;
+        ReleaseSRWLockExclusive(&g_mu);
+        news();
+    }
+    return false;
+}
+// The next list, its items one per line. One more than its length, or 0 if there is none.
+size_t bar_t3_tasks(BarTasks *from, uint8_t *out, size_t cap) {
+    AcquireSRWLockExclusive(&g_mu);
+    Asked *a = g_asked;
+    if (a && !(g_asked = a->next)) g_asked_end = &g_asked;
+    ReleaseSRWLockExclusive(&g_mu);
+    if (!a) return 0;
+    size_t n = a->n < cap ? a->n : cap;
+    *from = a->from;
+    memcpy(out, a->text, n);
+    free(a);
+    return n + 1;
+}
+
 static uint32_t read_far(Peer *p, uint32_t site, BarAgent rows[ROWS], uint32_t *n) {
     bool fresh = false;
     for (int turn = 0; turn < 2; turn++) {
@@ -401,6 +474,7 @@ static uint32_t read_far(Peer *p, uint32_t site, BarAgent rows[ROWS], uint32_t *
         int code = prove(p, "GET", url, p->token, head, sizeof head) ? call("GET", full, head, NULL, &t, &len) : 0;
         SecureZeroMemory(head, sizeof head);
         size_t got = code == 200 ? aorta_t3_threads((const uint8_t *)t, len, now_s(), site, rows, ROWS) : 0;
+        g_overs = code == 200 && got <= ROWS ? (uint32_t)aorta_t3_results((const uint8_t *)t, len, now_s(), g_over, RESULTS) : 0;
         free(t);
         if (code == 200) { *n = got > ROWS ? 0 : (uint32_t)got; return got > ROWS ? T_NEW : T_TOLD; }
         // The clocks may differ about when the token runs out.
@@ -439,6 +513,7 @@ static DWORD WINAPI look_far(void *arg) {
         }
         LONG want = g_want;
         // Somebody looks now, or the list isn't the same any more.
+        if (drop[0] || link) memset(g_read, 0, sizeof g_read);
         if (drop[0] || link || want > was) { memset(due, 0, sizeof due); memset(failed, 0, sizeof failed); }
         was = want;
         ULONGLONG next = ~0ull;
@@ -450,7 +525,8 @@ static DWORD WINAPI look_far(void *arg) {
                 failed[i] = state == T_SILENT ? failed[i] + 1 : 0;
                 // Once may be a hiccup.
                 if (state != T_SILENT || failed[i] > 1 || g_site[i + 1].state == T_NONE) tell(i + 1, state, rows, n);
-                due[i] = GetTickCount64() + (state == T_TOLD ? want == 2 ? OPEN_MS : nobody() ? IDLE_FAR_MS : FAR_MS : state == T_SILENT ? failed[i] > 1 ? FAIL_MS : OPEN_MS : IDLE_MS);
+                bool more = state == T_TOLD && read_lists(i);
+                due[i] = GetTickCount64() + (more ? 1500 : state == T_TOLD ? want == 2 ? OPEN_MS : nobody() ? IDLE_FAR_MS : FAR_MS : state == T_SILENT ? failed[i] > 1 ? FAIL_MS : OPEN_MS : IDLE_MS);
             }
             if (due[i] < next) next = due[i];
         }

@@ -197,15 +197,33 @@ fn todo(mut v: ui.View<Msg>, s: State, w: f32, a: f32) {
     v.col("todo", ui.Box { w: .Fixed(w), h: .Fixed(TODO_H), style: fade }) { mut v =>
         if s.todo.len() == 0 { nothing(mut v, "checkmark", "All done", "Write down what you must not forget", w, TODO_H) } else {
             v.scroll("list", ui.Box { w: .Fixed(w), h: .Fixed(TODO_H) }) { mut v =>
+                let theirs = s.todo.any({ t => t.from.len() > 0 })
                 for i in 0..s.todo.len() {
-                    let done = s.todo[i].done
+                    let t = s.todo[i]
+                    let done = t.done
+                    if theirs && (i == 0 || s.todo[i - 1].from != t.from) {
+                        v.row_at("of", i, ui.Box { w: .Fixed(w), h: .Fixed(if i == 0 { 24.0 } else { 32.0 }), align: .End, pad: ui.Insets { left: 9.0, right: 9.0, top: 0.0, bottom: 5.0 } }) { mut v => v.row("t", ui.Box { w: .Fixed(w - 18.0) }) { mut v => line(mut v, "t", if t.from.len() > 0 { t.place } else { "Your own" }, 11.5, ui.FACE_SEMIBOLD, if t.from.len() > 0 { accent(s) } else { white(0.5) }) } }
+                    }
                     let look = v.style(ui.Style { radius: 10.0, corners: .Squircle, hover_bg: .Some(white(0.07)), pressed_bg: .Some(white(0.12)) })
-                    v.row_ix(i, ui.Box { w: .Fixed(w), h: .Fixed(38.0), gap: 11.0, align: .Center, pad: ui.Insets { left: 9.0, right: 6.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
-                        v.on_click(.TodoDone { ix: i })
-                        v.describe_click_label(s.todo[i].text)
-                        let dot = v.style(ui.Style { corners: .Circle, bg: .Some(if done { accent(s) } else { ui.Color.clear() }), border_w: if done { 0.0 } else { 1.5 }, border: .Some(white(0.45)) })
-                        v.row("dot", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center, style: dot }) { mut v => if done { sign(mut v, "c", "checkmark", 10.0, ink()) } }
-                        v.row("t", ui.Box { w: .Fixed(w - 80.0) }) { mut v => line(mut v, "t", s.todo[i].text, 13.5, 0u8, white(if done { 0.4 } else { 0.95 })) }
+                    let room = w - 80.0
+                    // What a thread asks for may take two lines.
+                    let long = t.from.len() > 0 && v.measure_text(t.text, ui.Font.sized(13.5, 0u8)) > room
+                    v.row_ix(i, ui.Box { w: .Fixed(w), h: .Fixed(if long { 54.0 } else { 38.0 }), gap: 11.0, align: .Center, pad: ui.Insets { left: 9.0, right: 6.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
+                        v.on_click(if t.from.len() > 0 { Msg.TodoGo { ix: i } } else { Msg.TodoDone { ix: i } })
+                        v.describe_click_label(if t.from.len() > 0 { "Open the thread: ${t.text}" } else { t.text })
+                        let dot = v.style(ui.Style { corners: .Circle, bg: .Some(if done { accent(s) } else { ui.Color.clear() }), hover_bg: .Some(if done { accent(s) } else { white(0.2) }), border_w: if done { 0.0 } else { 1.5 }, border: .Some(white(0.45)) })
+                        v.row("dot", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center, style: dot }) { mut v =>
+                            v.on_click(.TodoDone { ix: i })
+                            v.describe_click_label(if done { "To do again" } else { "Done" })
+                            if done { sign(mut v, "c", "checkmark", 10.0, ink()) }
+                        }
+                        v.row("t", ui.Box { w: .Fixed(room) }) { mut v =>
+                            let color = white(if done { 0.4 } else { 0.95 })
+                            if long {
+                                let st = text_style(mut v, 13.5, 0u8, color)
+                                v.text_box("t", t.text, .Fixed(room), .Fixed(38.0), st)
+                            } else { line(mut v, "t", t.text, 13.5, 0u8, color) }
+                        }
                         v.space()
                         glyph(mut v, "x", "xmark", "Remove", 24.0, 9.0, 0.45, .TodoDrop { ix: i })
                     }
