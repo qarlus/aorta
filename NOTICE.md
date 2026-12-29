@@ -15,7 +15,7 @@ These files follow the rules, and some of the code, of [Smooth](https://github.c
 | `app/win/notes_win.c` | `crates/platform/src/notify.rs`, `crates/platform/src/sqlite.rs`, `crates/core/src/toast.rs` |
 | `app/win/tray_win.c` | `crates/platform/src/tray.rs` |
 
-The home panel (`app/home.blood`) and the window previews (`app/win/peek_win.c`) follow its `views/home.rs` and `thumbs.rs`.
+The weather (`app/weather.blood`, `app/sky.blood`) follows its `feeds.rs` and `views/widgets.rs`. The home panel (`app/home.blood`) and the window previews (`app/win/peek_win.c`) follow its `views/home.rs` and `thumbs.rs`.
 
 ## The Arctis base station
 

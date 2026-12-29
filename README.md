@@ -15,6 +15,7 @@ Each pill grows into a panel when you click it:
   - *Network:* the cable, and Wi-Fi networks to join. With location switched off, Windows only tells of the saved ones; "All networks" opens its own list.
   - *Sound:* where it plays, with the other devices a click away, and how loud, also of each app. A click on an app's icon mutes it. An Arctis Nova Pro Wireless, whose volume Windows can't change, is turned at its base station over USB, by the slider and by the volume keys; it needs no SteelSeries program.
   - Bluetooth devices with their battery are behind the arrow; headphones and speakers connect from there.
+- **Weather:** a small picture and the temperature beside the clock. Click it for the next hours and seven days. It shows once you have picked a town under *Weather* in the settings, in °C or °F.
 - **AI usage:** one ring with a part for each AI tool you use, as full as its fullest limit, or a ring for each if you like. Behind it is what every plan has used of its 5 hours, week and month, when that resets, and the resets you can still spend. It knows Codex, Claude, Antigravity, Mistral Vibe, Grok and OpenCode Go; *AI Usage* in the settings says which to show.
 - **T3 Code:** the agents of [T3 Code](https://github.com/pingdotgg/t3code) on this PC and on your servers: how many wait for you (orange), work (blue) or have finished since you looked (green). Behind it is the list; click one to open its thread. This PC needs no setup. For a server, make a code or link for pairing there (*Settings, Sharing & access*) and paste it under *T3 Code* in the settings. With a bare code Aorta looks for the server in your Tailscale network; if there are several, write its name in front: `my-server ABC234DEF567`. Aorta may then read the list of threads on it and nothing else, and keeps that session encrypted on this PC.
 - **What agents need from you:** when a thread on a connected server ends its reply with a list under the heading `## Your to-do list`, those items appear in your to-do list under the name of the thread. The newest list of a thread replaces its last one; an empty one clears it. Click an item to open its thread; ticking or removing it stays on this PC. Tell your agents, for example in `AGENTS.md`: *End your reply with "## Your to-do list" and one short bullet for each thing only I can do. Always list everything still open.*
@@ -87,6 +88,8 @@ For the AI usage Aorta starts the tools you have, without a window, asks each fo
 
 *Start with Windows*, under *About*, makes a task in the Windows Task Scheduler that runs when you sign in. Programs that start the usual way wait for each other, and a bar can't be the last of twenty.
 
+The weather comes from [Open-Meteo](https://open-meteo.com) (CC BY 4.0), every twenty minutes. It is told what you type to find your town, and then where that is, to about a kilometre. Without a town nothing is asked.
+
 Once a day Aorta asks GitHub for the version of the latest release, and tells it nothing but that; a switch under *About* turns it off. Otherwise it sends nothing anywhere itself, but for what is said above about AI usage. The list of file names is `files.idx` in the folder above, made again when you open Start and it is over ten minutes old; it leaves out hidden folders and those of Windows and programs, and a switch under *Keys and mouse* deletes it. Tailscale is asked on this PC; the list of boxd machines comes from the `boxd` program, which asks its service, and only while the servers are on screen. A Wi-Fi password goes to Windows, which keeps it; Aorta forgets it at once. Notifications are read from Windows to show them, and never stored. What you copy is kept in memory until Aorta ends, 60 things at most; only what you pin is saved, encrypted for your Windows account. What a password manager marks as secret is left out, and a switch under *Keys and mouse* turns the history off. To answer the Windows key it sees which keys are pressed; it keeps none of them, and the two keyboard switches on the same page turn that off.
 
 ## How it is made
@@ -94,7 +97,7 @@ Once a day Aorta asks GitHub for the version of the latest release, and tells it
 | Folder | What is in it |
 |---|---|
 | `app/*.blood` | what you see, and what it does |
-| `app/servers.blood`, `vitals.blood`, `find.blood`, `prefs.blood`, `sums.blood`, `dial.blood`, `drives.blood`, `update.blood`, `ai.blood`, `agents.blood`, `ended.blood` | what the bar works out by itself; `tools\test.ps1` tests these in seconds |
+| `app/servers.blood`, `vitals.blood`, `find.blood`, `prefs.blood`, `sums.blood`, `dial.blood`, `drives.blood`, `update.blood`, `ai.blood`, `agents.blood`, `ended.blood`, `weather.blood` | what the bar works out by itself; `tools\test.ps1` tests these in seconds |
 | `app/win/*.c` | the parts that talk to Windows: one thread each, asleep until Windows reports something. They fetch, Blood decides what it means |
 | `patches` | our changes to Blood 0.0.25 |
 | `tools` | building, testing, and `release.ps1`, which publishes a version |

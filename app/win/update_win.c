@@ -39,7 +39,7 @@ static bool base(wchar_t out[300]) {
 }
 
 // Hands what is at `url` to `take`, piece by piece. False if it isn't there, or `take` says so.
-static bool fetch(const wchar_t *url, bool (*take)(void *, const uint8_t *, DWORD), void *who) {
+bool bar_fetch(const wchar_t *url, bool (*take)(void *, const uint8_t *, DWORD), void *who) {
     wchar_t host[200], path[600];
     URL_COMPONENTS u = { .dwStructSize = sizeof u, .lpszHostName = host, .dwHostNameLength = ARRAYSIZE(host), .lpszUrlPath = path, .dwUrlPathLength = ARRAYSIZE(path) };
     if (!WinHttpCrackUrl(url, 0, 0, &u)) return false;
@@ -51,7 +51,7 @@ static bool fetch(const wchar_t *url, bool (*take)(void *, const uint8_t *, DWOR
     if (c) r = WinHttpOpenRequest(c, L"GET", path, NULL, NULL, NULL, u.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0);
     if (r && WinHttpSendRequest(r, L"Cache-Control: no-cache", (DWORD)-1, NULL, 0, 0, 0) && WinHttpReceiveResponse(r, NULL)
         && WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, NULL, &code, &n, NULL) && code == 200) {
-        static uint8_t b[32768];                  // Only ever one of these at a time
+        uint8_t b[32768];
         DWORD got = 0;
         for (;;) {
             if (!WinHttpReadData(r, b, sizeof b, &got)) break;
@@ -80,7 +80,7 @@ static bool newest(Release *out) {
     Note o = { 0 };
     (void)base(at);
     (void)swprintf_s(url, ARRAYSIZE(url), L"%s/releases/latest/download/version.txt", at);
-    return fetch(url, take_note, &o) && aorta_release(o.t, o.n, (const uint8_t *)g_mine, strlen(g_mine), out);
+    return bar_fetch(url, take_note, &o) && aorta_release(o.t, o.n, (const uint8_t *)g_mine, strlen(g_mine), out);
 }
 static DWORD WINAPI look(void *arg) {
     bool asked = arg != NULL;
@@ -114,7 +114,7 @@ static uint32_t load(const wchar_t *to) {
     (void)base(at);
     (void)swprintf_s(url, ARRAYSIZE(url), L"%s/releases/download/v%hs/Aorta.exe", at, g_release.version);
     bool ok = BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, NULL, 0) == 0 && BCryptCreateHash(alg, &l.hash, NULL, 0, NULL, 0, 0) == 0;
-    bool came = ok && fetch(url, take_load, &l);
+    bool came = ok && bar_fetch(url, take_load, &l);
     ok = came && l.n == g_release.size && BCryptFinishHash(l.hash, sum, sizeof sum, 0) == 0 && memcmp(sum, g_release.sum, sizeof sum) == 0 && FlushFileBuffers(l.f);
     if (l.hash) (void)BCryptDestroyHash(l.hash);
     if (alg) (void)BCryptCloseAlgorithmProvider(alg, 0);

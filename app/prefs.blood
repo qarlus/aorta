@@ -39,12 +39,15 @@ const P_CODEX: u32 = 29
 /// The pill with the agents of T3 Code.
 const P_T3: u32 = 35
 const P_AI_EACH: u32 = 36
-const PREFS: u64 = 37
+/// The weather beside the clock, and what it is told in.
+const P_WEATHER: u32 = 37
+const P_UNITS: u32 = 38
+const PREFS: u64 = 39
 
 /// A setting: its name in the file, what it is at first, and the most it can be.
 struct Pref { name: str, first: u32, most: u32 }
 /// In the order of the constants above.
-const PREF: [Pref; 37] = [
+const PREF: [Pref; 39] = [
     Pref { name: "bar_at_bottom", first: 0u32, most: 1u32 },
     Pref { name: "hide_windows_taskbar", first: 1u32, most: 1u32 },
     Pref { name: "keep_windows_clear", first: 1u32, most: 1u32 },
@@ -82,11 +85,13 @@ const PREF: [Pref; 37] = [
     Pref { name: "ai_opencode_go", first: 1u32, most: 1u32 },
     Pref { name: "show_t3_code", first: 1u32, most: 1u32 },
     Pref { name: "ai_icons_apart", first: 0u32, most: 1u32 },
+    Pref { name: "show_weather", first: 1u32, most: 1u32 },
+    Pref { name: "weather_units", first: 0u32, most: 2u32 },
 ]
 
 /// The settings in `text`: a line each, `name = number`. What isn't there, or makes no sense, is as it was at first.
-fn prefs_in(text: str) -> [u32; 37] {
-    let out: [u32; 37] = [0u32; 37]
+fn prefs_in(text: str) -> [u32; 39] {
+    let out: [u32; 39] = [0u32; 39]
     for i in 0..PREFS { out[i] = PREF[i].first }
     for l in text.lines() {
         let at = l.find("=") catch { _ => continue }

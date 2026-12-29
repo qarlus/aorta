@@ -142,7 +142,7 @@ void bar_do(uint32_t what) {
 
 // ---- The files Blood reads and writes: text, so they can be read and changed without the bar. ----
 
-static const wchar_t *const k_files[] = { L"to-do.txt", L"calendar.txt", L"order.txt", L"settings.txt" };
+static const wchar_t *const k_files[] = { L"to-do.txt", L"calendar.txt", L"order.txt", L"settings.txt", L"weather.txt" };
 
 bool bar_data_path(const wchar_t *file, wchar_t out[MAX_PATH + 40], bool make) {
     // AORTA_DATA: another folder, for tests.

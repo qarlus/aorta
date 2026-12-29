@@ -1,0 +1,281 @@
+/// The weather: what Open-Meteo is asked, what its answers mean, and the small pictures of the sky. `win/sky_win.c` fetches.
+/// Which code is which sky follows Smooth's (GPL-3.0): crates/core/src/feeds.rs.
+namespace aorta
+
+const SKY_CLEAR: u64 = 0
+const SKY_PARTLY: u64 = 1
+const SKY_CLOUDY: u64 = 2
+const SKY_FOG: u64 = 3
+const SKY_RAIN: u64 = 4
+const SKY_SNOW: u64 = 5
+const SKY_STORM: u64 = 6
+const SKY_NAMES: [str; 7] = ["Clear", "Partly cloudy", "Cloudy", "Fog", "Rain", "Snow", "Thunderstorm"]
+/// The codes of the World Meteorological Organization.
+fn sky_of(code: i64) -> u64 {
+    if code == 0 || code == 1 { SKY_CLEAR } else if code == 2 { SKY_PARTLY } else if code == 45 || code == 48 { SKY_FOG } else if (code >= 51 && code <= 67) || (code >= 80 && code <= 82) { SKY_RAIN } else if (code >= 71 && code <= 77) || code == 85 || code == 86 { SKY_SNOW } else if code >= 95 { SKY_STORM } else { SKY_CLOUDY }
+}
+
+/// `lat`, `lon`: to about a kilometre, which is all that is ever sent.
+pub struct Town { name: str, area: str, lat: str, lon: str }
+/// `rain`: how likely, in percent. Always Celsius and km/h here.
+@derive(Copy) pub struct SkyHour { hour: i64, temp: f32, sky: u64, rain: f32, day: bool }
+@derive(Copy) pub struct SkyDay { day: i64, low: f32, high: f32, sky: u64, rain: f32 }
+pub struct Weather { temp: f32, feels: f32, wind: f32, humid: f32, sky: u64, day: bool, hours: Vec<SkyHour>, days: Vec<SkyDay> }
+
+// ---- Questions ----
+
+/// 51.5085 as "51.51".
+fn degree(x: f64) -> str {
+    let n = std.f64.round(std.f64.abs(x) * 100.0).to_u64()
+    let part = n % 100
+    "${if x < 0.0 && n > 0 { "-" } else { "" }}${n / 100}.${if part < 10 { "0" } else { "" }}${part}"
+}
+fn weather_path(t: Town) -> str {
+    "/v1/forecast?latitude=${t.lat}&longitude=${t.lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation_probability,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=7"
+}
+/// Nothing for less than two letters.
+fn town_path(name: str) -> str { if name.trim().len() < 2 { "" } else { "/v1/search?count=5&language=en&name=${escaped(name.trim())}" } }
+
+/// The town as a line of `weather.txt`, and back.
+fn town_line(t: Town) -> str { "${t.name}\t${t.area}\t${t.lat}\t${t.lon}\r\n" }
+fn is_degree(t: str) -> bool {
+    let b = std.bytes.of_str(t)
+    if b.len() == 0 || b.len() > 8 { return false }
+    for c in b { if !((c >= '0' && c <= '9') || c == '.' || c == '-') { return false } }
+    true
+}
+fn town_in(text: str) -> Option<Town> {
+    let (first, _rest) = cut(text, "\n")
+    let p: Vec<str> = []
+    for x in first.split("\t") { p.push(x.trim().clone()) }
+    if p.len() != 4 || p[0].len() == 0 || !is_degree(p[2]) || !is_degree(p[3]) { return .None }
+    .Some(Town { name: p[0].clone(), area: p[1].clone(), lat: p[2].clone(), lon: p[3].clone() })
+}
+
+// ---- Answers ----
+
+fn numbers_in(c: std.json.Cursor, name: str) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let list = part_of(c, name) ?? return out
+    loop {
+        let e = (list.next_elem() catch { _ => .None }) ?? break
+        out.push((e.as_f64() catch { _ => 0.0 }).to_f32())
+    }
+    out
+}
+fn texts_in(c: std.json.Cursor, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let list = part_of(c, name) ?? return out
+    loop {
+        let e = (list.next_elem() catch { _ => .None }) ?? break
+        out.push(e.as_str() catch { _ => "" })
+    }
+    out
+}
+fn nth(all: Vec<f32>, i: u64) -> f32 { if i < all.len() { all[i] } else { 0.0 } }
+fn small(x: Option<f64>) -> f32 { (x ?? 0.0).to_f32() }
+
+/// Every town of that name, so that the user can pick.
+fn towns_in(text: str) -> Vec<Town> {
+    let out: Vec<Town> = []
+    let list = part_of(std.json.Cursor.new(std.bytes.of_str(text)), "results") ?? return out
+    loop {
+        let t = (list.next_elem() catch { _ => .None }) ?? break
+        let lat = number_in(t, "latitude") ?? continue
+        let lon = number_in(t, "longitude") ?? continue
+        let name = one_line(text_in(t, "name"))
+        if name.len() == 0 { continue }
+        let part = one_line(text_in(t, "admin1"))
+        let land = one_line(text_in(t, "country"))
+        out.push(Town { name, area: "${part}${if part.len() > 0 && land.len() > 0 { ", " } else { "" }}${land}", lat: degree(lat), lon: degree(lon) })
+    }
+    out
+}
+
+/// "2026-12-28T13:45" as 20261228 and 13. Below zero for what isn't a time.
+fn day_and_hour(t: str) -> (i64, i64) {
+    let b = std.bytes.of_str(t)
+    if b.len() < 10 { return (-1, 0) }
+    let (y, a) = digits(b, 0)
+    let (m, e) = digits(b, 5)
+    let (d, f) = digits(b, 8)
+    if a != 4 || e != 7 || f != 10 || m < 1 || m > 12 || d < 1 || d > 31 { return (-1, 0) }
+    let hour: i64 = 0
+    if b.len() >= 13 {
+        let (h, g) = digits(b, 11)
+        if g != 13 || h > 23 { return (-1, 0) }
+        hour = h
+    }
+    (y * 10000 + m * 100 + d, hour)
+}
+
+/// Nothing if it isn't a whole answer. The hours start with the one it is there.
+fn weather_in(text: str) -> Option<Weather> {
+    let all = std.json.Cursor.new(std.bytes.of_str(text))
+    let now = part_of(all, "current") ?? return .None
+    let (today, hour) = day_and_hour(text_in(now, "time"))
+    let temp = number_in(now, "temperature_2m") ?? return .None
+    if today < 0 { return .None }
+    let hours: Vec<SkyHour> = []
+    if part_of(all, "hourly") is .Some(h) {
+        let when = texts_in(h, "time")
+        let temps = numbers_in(h, "temperature_2m")
+        let codes = numbers_in(h, "weather_code")
+        let rain = numbers_in(h, "precipitation_probability")
+        let light = numbers_in(h, "is_day")
+        for i in 0..std.num.min<u64>(when.len(), temps.len()) {
+            let (d, at) = day_and_hour(when[i])
+            if d < today || (d == today && at < hour) || hours.len() >= 24 { continue }
+            hours.push(SkyHour { hour: at, temp: temps[i], sky: sky_of(nth(codes, i).to_i64()), rain: nth(rain, i), day: nth(light, i) > 0.5 })
+        }
+    }
+    let days: Vec<SkyDay> = []
+    if part_of(all, "daily") is .Some(h) {
+        let when = texts_in(h, "time")
+        let low = numbers_in(h, "temperature_2m_min")
+        let high = numbers_in(h, "temperature_2m_max")
+        let codes = numbers_in(h, "weather_code")
+        let rain = numbers_in(h, "precipitation_probability_max")
+        for i in 0..std.num.min<u64>(when.len(), std.num.min<u64>(low.len(), high.len())) {
+            let (d, _h) = day_and_hour(when[i])
+            if d < today || days.len() >= 7 { continue }
+            days.push(SkyDay { day: d, low: low[i], high: high[i], sky: sky_of(nth(codes, i).to_i64()), rain: nth(rain, i) })
+        }
+    }
+    if hours.len() == 0 || days.len() == 0 { return .None }
+    .Some(Weather { temp: temp.to_f32(), feels: small(number_in(now, "apparent_temperature")), wind: small(number_in(now, "wind_speed_10m")), humid: small(number_in(now, "relative_humidity_2m")), sky: sky_of(small(number_in(now, "weather_code")).to_i64()), day: small(number_in(now, "is_day")) > 0.5, hours, days })
+}
+
+// ---- Units ----
+
+/// `units`: 0 Celsius and km/h, 1 Celsius and mph, 2 Fahrenheit and mph.
+fn temp_text(c: f32, units: u32) -> str {
+    let n = std.f32.round(if units == 2u32 { c * 1.8 + 32.0 } else { c }).to_i64()
+    "${n}°"
+}
+fn wind_text(kmh: f32, units: u32) -> str { if units == 0u32 { "${std.f32.round(kmh).to_i64()} km/h" } else { "${std.f32.round(kmh / 1.609344).to_i64()} mph" } }
+
+// ---- Pictures ----
+
+/// The seven skies by day, then a clear and a partly cloudy night.
+const SKY_PICS: u64 = 9
+fn sky_pic(sky: u64, day: bool) -> u64 { if day || sky > SKY_PARTLY { sky } else { 7 + sky } }
+
+/// How far (x, y) is from the line between two points.
+fn from_line(x: f32, y: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    let dx = bx - ax
+    let dy = by - ay
+    let all = dx * dx + dy * dy
+    let t = if all > 0.0 { std.num.clamp<f32>(((x - ax) * dx + (y - ay) * dy) / all, 0.0, 1.0) } else { 0.0 }
+    std.f32.sqrt((x - ax - t * dx) * (x - ax - t * dx) + (y - ay - t * dy) * (y - ay - t * dy))
+}
+fn from_sun(x: f32, y: f32, cx: f32, cy: f32, r: f32) -> f32 {
+    let d = from_line(x, y, cx, cy, cx, cy) - r
+    for i in 0..8u64 {
+        let a = i.to_f32() * 0.7853982
+        let c = std.f32.cos(a)
+        let s = std.f32.sin(a)
+        d = std.num.min<f32>(d, from_line(x, y, cx + c * r * 1.55, cy + s * r * 1.55, cx + c * r * 1.95, cy + s * r * 1.95) - r * 0.17)
+    }
+    d
+}
+/// `side`: 1 if the dark part is on the right, -1 on the left.
+fn from_moon(x: f32, y: f32, cx: f32, cy: f32, r: f32, side: f32) -> f32 {
+    let whole = from_line(x, y, cx, cy, cx, cy) - r
+    let bite = r * 0.8 - from_line(x, y, cx + side * r * 0.62, cy - r * 0.46, cx + side * r * 0.62, cy - r * 0.46)
+    std.num.max<f32>(whole, bite)
+}
+/// Two round heads on a flat bottom at `low`.
+fn from_cloud(x: f32, y: f32, low: f32) -> f32 {
+    let d = from_line(x, y, 6.6, low - 3.9, 17.6, low - 3.9) - 3.9
+    d = std.num.min<f32>(d, from_line(x, y, 10.4, low - 7.2, 10.4, low - 7.2) - 5.0)
+    std.num.min<f32>(d, from_line(x, y, 15.8, low - 5.6, 15.8, low - 5.6) - 3.9)
+}
+
+/// Picture `k`, `side` pixels wide, on a square of 24 by 24.
+fn sky_pixels(k: u64, side: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.filled(side * side * 4, 0u8)
+    let one = 24.0 / side.to_f32()
+    let gold: [f32; 3] = [255.0, 196.0, 58.0]
+    let pale: [f32; 3] = [214.0, 222.0, 255.0]
+    let cloud: [f32; 3] = [226.0, 231.0, 240.0]
+    let dark: [f32; 3] = [168.0, 177.0, 194.0]
+    let water: [f32; 3] = [92.0, 174.0, 255.0]
+    for r in 0..side {
+        for c in 0..side {
+            let x = (c.to_f32() + 0.5) * one
+            let y = (r.to_f32() + 0.5) * one
+            // From the back to the front: how far away each part is, and its colour.
+            let far: [f32; 3] = [99.0; 3]
+            let inks: [[f32; 3]; 3] = [gold, cloud, water]
+            if k == SKY_CLEAR { far[0] = from_sun(x, y, 12.0, 12.0, 5.2) } else if k == 7 { far[0] = from_moon(x, y, 11.6, 12.4, 8.0, 1.0); inks[0] = pale } else if k == SKY_PARTLY || k == 8 {
+                if k == 8 { far[0] = from_moon(x, y, 15.4, 8.8, 6.6, -1.0); inks[0] = pale } else { far[0] = from_sun(x, y, 15.6, 8.6, 3.7) }
+                far[1] = from_cloud(x, y, 20.0)
+                // A little air between the two.
+                far[0] = std.num.max<f32>(far[0], 1.1 - far[1])
+            } else if k == SKY_CLOUDY { far[1] = from_cloud(x, y, 18.6) } else if k == SKY_FOG {
+                far[1] = from_cloud(x, y, 14.6)
+                far[2] = std.num.min<f32>(from_line(x, y, 4.0, 17.8, 20.0, 17.8), from_line(x, y, 7.0, 21.2, 17.0, 21.2)) - 0.85
+                inks[2] = dark
+            } else {
+                far[1] = from_cloud(x, y, 15.0)
+                inks[1] = if k == SKY_STORM { dark } else { cloud }
+                if k == SKY_RAIN { for i in 0..3u64 { let at = 7.6 + i.to_f32() * 4.6; far[2] = std.num.min<f32>(far[2], from_line(x, y, at, 18.0, at - 1.3, 21.6) - 0.85) } }
+                if k == SKY_SNOW { for i in 0..3u64 { let at = 7.0 + i.to_f32() * 4.9; let down = if i == 1 { 21.4 } else { 18.8 }; far[2] = std.num.min<f32>(far[2], from_line(x, y, at, down, at, down) - 1.25) }; inks[2] = [255.0, 255.0, 255.0] }
+                if k == SKY_STORM {
+                    far[2] = std.num.min<f32>(from_line(x, y, 13.4, 12.6, 10.6, 17.2), std.num.min<f32>(from_line(x, y, 10.6, 17.2, 13.6, 17.2), from_line(x, y, 13.6, 17.2, 10.8, 22.0))) - 0.95
+                    far[1] = std.num.max<f32>(far[1], 1.0 - far[2])
+                    inks[2] = gold
+                }
+            }
+            let a: f32 = 0.0
+            let ink: [f32; 3] = [0.0; 3]
+            for i in 0..3u64 {
+                let on = std.num.clamp<f32>(0.5 - far[i] / one, 0.0, 1.0)
+                if on == 0.0 { continue }
+                let all = on + a * (1.0 - on)
+                for p in 0..3u64 { ink[p] = (inks[i][p] * on + ink[p] * a * (1.0 - on)) / all }
+                a = all
+            }
+            let at = (r * side + c) * 4
+            for p in 0..3u64 { out[at + p] = std.f32.round(ink[p]).to_u8() }
+            out[at + 3] = std.f32.round(a * 255.0).to_u8()
+        }
+    }
+    out
+}
+
+// ---- Tests ----
+
+const SKY_SAMPLE: str = "{\"latitude\":51.5,\"current\":{\"time\":\"2026-12-29T22:15\",\"interval\":900,\"temperature_2m\":-0.4,\"apparent_temperature\":-4.1,\"relative_humidity_2m\":81,\"wind_speed_10m\":16.1,\"weather_code\":2,\"is_day\":0},\"hourly\":{\"time\":[\"2026-12-29T21:00\",\"2026-12-29T22:00\",\"2026-12-29T23:00\",\"2026-12-30T00:00\"],\"temperature_2m\":[1.0,-0.4,-1.2,-2],\"weather_code\":[0,2,61,73],\"precipitation_probability\":[0,5,60,null],\"is_day\":[0,0,0,0]},\"daily\":{\"time\":[\"2026-12-29\",\"2026-12-30\"],\"weather_code\":[3,95],\"temperature_2m_max\":[6.2,4],\"temperature_2m_min\":[-2.6,-3],\"precipitation_probability_max\":[60,90]}}"
+test "a forecast" {
+    let w = weather_in(SKY_SAMPLE) ?? return assert false
+    assert w.sky == SKY_PARTLY && !w.day && w.humid == 81.0 && w.hours.len() == 3 && w.days.len() == 2
+    assert w.hours[0].hour == 22 && w.hours[1].sky == SKY_RAIN && w.hours[1].rain == 60.0 && w.hours[2].hour == 0 && w.hours[2].rain == 0.0
+    assert w.days[1].day == 20261230 && w.days[1].sky == SKY_STORM && w.days[0].high > 6.0
+    assert temp_text(w.temp, 0u32) == "0°" && temp_text(w.temp, 2u32) == "31°" && temp_text(-4.1, 1u32) == "-4°" && wind_text(w.wind, 0u32) == "16 km/h" && wind_text(w.wind, 1u32) == "10 mph"
+}
+test "answers that aren't a forecast" {
+    for t in ["", "nonsense", "{}", "{\"error\":true,\"reason\":\"x\"}", "{\"current\":{\"time\":\"x\",\"temperature_2m\":1}}", "{\"current\":{\"time\":\"2026-12-29T22:15\",\"temperature_2m\":1}}", SKY_SAMPLE[0..400]] { assert weather_in(t).is_none() }
+}
+test "towns to pick from" {
+    let t = towns_in("{\"results\":[{\"id\":1,\"name\":\"London\",\"latitude\":51.50853,\"longitude\":-0.12574,\"country\":\"United Kingdom\",\"admin1\":\"England\"},{\"name\":\"Nowhere\"},{\"name\":\"London\",\"latitude\":42.98339,\"longitude\":-81.23304,\"country\":\"Canada\"}]}")
+    assert t.len() == 2 && t[0].area == "England, United Kingdom" && t[0].lat == "51.51" && t[0].lon == "-0.13" && t[1].area == "Canada"
+    assert towns_in("{\"generationtime_ms\":0.4}").len() == 0
+    assert town_path(" São Paulo ") == "/v1/search?count=5&language=en&name=S%C3%A3o%20Paulo" && town_path("x") == ""
+    let back = town_in(town_line(t[0])) ?? return assert false
+    assert back.name == "London" && back.lon == "-0.13" && weather_path(back).contains("latitude=51.51&longitude=-0.13&")
+    for bad in ["", "London", "London\tx\t1&a=b\t2", "\tx\t1\t2"] { assert town_in(bad).is_none() }
+    assert degree(-0.001) == "0.00" && degree(-33.9) == "-33.90"
+}
+test "every sky has a picture" {
+    for k in 0..SKY_PICS {
+        let p = sky_pixels(k, 24)
+        let on: u64 = 0
+        for i in 0..24u64 * 24 { if p[i * 4 + 3] > 127u8 { on += 1 } }
+        assert on > 90 && on < 420
+        // Nothing is cut off at the edge.
+        for i in 0..24u64 { assert p[i * 4 + 3] < 128u8 && p[(23 * 24 + i) * 4 + 3] < 128u8 && p[i * 24 * 4 + 3] < 128u8 && p[(i * 24 + 23) * 4 + 3] < 128u8 }
+    }
+    assert sky_pic(SKY_CLEAR, false) == 7 && sky_pic(SKY_PARTLY, false) == 8 && sky_pic(SKY_RAIN, false) == SKY_RAIN && sky_of(3) == SKY_CLOUDY && sky_of(99) == SKY_STORM
+}

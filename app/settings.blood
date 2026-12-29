@@ -2,9 +2,10 @@
 namespace aorta
 
 const PAGE_W: f32 = HOME_W - 32.0 - 162.0 - 14.0
-const PAGES: [str; 8] = ["Bar", "Pills", "AI Usage", "T3 Code", "Look", "Clock", "Keys and mouse", "About"]
-const PAGE_ABOUT: u64 = 7
-const PAGE_ICONS: [str; 8] = ["display", "list.bullet", "chart.bar", "chevron.left.forwardslash.chevron.right", "circle.lefthalf.filled", "timer", "globe", "gear"]
+const PAGES: [str; 9] = ["Bar", "Pills", "AI Usage", "T3 Code", "Look", "Clock", "Weather", "Keys and mouse", "About"]
+const PAGE_SKY: u64 = 6
+const PAGE_ABOUT: u64 = 8
+const PAGE_ICONS: [str; 9] = ["display", "list.bullet", "chart.bar", "chevron.left.forwardslash.chevron.right", "circle.lefthalf.filled", "timer", "sun.max", "globe", "gear"]
 
 /// The C side has a copy of them, because its threads need some.
 fn load_prefs(mut s: State) needs { Sys, Desk } {
@@ -178,7 +179,7 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
         flip(mut v, s, "date", "Date beside the clock", "", P_DATE)
         choice(mut v, s, "week", "Weeks start on", "", P_SUNDAY, ["Monday", "Sunday"], 84.0)
         count(mut v, s, "focus", "Focus timer", "How long it runs", P_FOCUS, 5u32, 180u32, 5u32, " min")
-    } else if s.page == 6 {
+    } else if s.page == PAGE_SKY { sky_page(mut v, s) } else if s.page == 7 {
         flip(mut v, s, "win", "The Windows key opens Start here", "Ctrl+Esc too", P_WIN)
         flip(mut v, s, "keys", "Shortcuts", "Win+1 to 9: apps. Win+A, N, B, S: sound, notifications, icons, search", P_KEYS)
         flip(mut v, s, "clips", "Clipboard history", "Win+V. Forgotten when Aorta ends, except what you pin", P_CLIPS)
@@ -236,6 +237,7 @@ fn doing_now(s: State) -> str {
         .Days => "the calendar"
         .Tray => "background programs"
         .Ai => "AI Usage"
+        .Weather => "the weather"
         .T3 => "T3 Code"
     }
     "Aorta ${VERSION}, ${where} open"

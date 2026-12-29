@@ -32,7 +32,8 @@ fn rest_of(mut v: ui.View<Msg>, s: State, k: u64) -> f32 {
     if k == B_CLOCK {
         let (clock, date) = clock_widths(mut v, s)
         let n = signs(s)
-        let words = clock + date + z(s, 8.0)
+        let sky = sky_width(mut v, s)
+        let words = clock + date + z(s, 8.0) + (if sky > 0.0 { sky + z(s, 8.0) } else { 0.0 })
         return if n > 0 { n.to_f32() * (even(s, 26.0) + 1.0) - 1.0 + z(s, 8.0) + words + z(s, 5.0) + 2.0 * z(s, 9.0) } else { words + 2.0 * z(s, 15.0) }
     }
     if k == B_HOME && s.news != 0u32 {
@@ -63,7 +64,7 @@ fn size_of(s: State, k: u64) -> ui.Size {
     if k == B_AI { return ui.Size { w: AI_W, h: ai_height(s) } }
     if k == B_T3 { return ui.Size { w: T3_W, h: t3_height(s) } }
     if k == B_TRAY { return ui.Size { w: 320.0, h: tray_height(s) } }
-    if s.clock_is == .Controls { ui.Size { w: 360.0, h: controls_height(s) } } else { ui.Size { w: DAYS_W, h: DAYS_H } }
+    if s.clock_is == .Controls { ui.Size { w: 360.0, h: controls_height(s) } } else if s.clock_is == .Weather { ui.Size { w: SKY_W, h: SKY_H } } else { ui.Size { w: DAYS_W, h: DAYS_H } }
 }
 
 fn shape(mut v: ui.View<Msg>, s: State, k: u64, to: f32) -> Shape {
@@ -187,8 +188,9 @@ fn pill(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape) {
                     door(mut v, s, p, "more", "All controls", .Show { panel: .Controls }) { mut v => sign(mut v, "i", if s.bottom { "chevron.up" } else { "chevron.down" }, even(s, 10.0), white(0.8)) }
                 }
             }
+            if sky_width(mut v, s) > 0.0 { sky_door(mut v, s, p) }
             when(mut v, s)
-        }, { mut v, q => if s.clock_is == .Controls { controls_panel(mut v, s, q) } else { days_panel(mut v, s, q) } })
+        }, { mut v, q => if s.clock_is == .Controls { controls_panel(mut v, s, q) } else if s.clock_is == .Weather { sky_panel(mut v, s, q) } else { days_panel(mut v, s, q) } })
     } else {
         let (left, words) = home_widths(mut v, s)
         island(mut v, s, p, sh, base(s), { mut v =>
