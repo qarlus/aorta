@@ -1,6 +1,6 @@
 Package {
     name: "aorta"
-    version: "0.6.25"
+    version: "0.6.26"
     entry: "aorta.main"
     deps: [
         Dep { name: "motion" },
@@ -10,7 +10,7 @@ Package {
     ffi: Ffi {
         symbols: ["GetLocalTime", "GetSystemMetrics", "GetTickCount64", "MessageBeep", "LCMapStringEx", "bar_*", "aorta_*"]
         windows: Link {
-            c_sources: ["win/status_win.c", "win/tray_win.c", "win/panel_win.c", "win/apps_win.c", "win/notes_win.c", "win/desk_win.c", "win/keys_win.c", "win/clips_win.c", "win/peek_win.c", "win/net_win.c", "win/far_win.c", "win/dial_win.c", "win/start_win.c", "win/out_win.c", "win/files_win.c", "win/drives_win.c", "win/update_win.c", "win/ai_win.c", "win/t3_win.c", "win/ended_win.c", "win/cli_win.c", "win/sky_win.c", "win/voice_win.c", "win/discord_win.c"]
+            c_sources: ["win/status_win.c", "win/tray_win.c", "win/panel_win.c", "win/apps_win.c", "win/notes_win.c", "win/desk_win.c", "win/keys_win.c", "win/clips_win.c", "win/peek_win.c", "win/net_win.c", "win/far_win.c", "win/dial_win.c", "win/start_win.c", "win/out_win.c", "win/files_win.c", "win/drives_win.c", "win/update_win.c", "win/ai_win.c", "win/t3_win.c", "win/ended_win.c", "win/cli_win.c", "win/sky_win.c", "win/voice_win.c", "win/discord_win.c", "win/faces_win.c"]
             include_dirs: ["win"]
             c_flags: ["-std=c23", "-DUNICODE", "-D_UNICODE"]
             libs: ["user32", "kernel32", "gdi32", "ole32", "shell32", "runtimeobject", "delayimp", "advapi32", "version", "powrprof", "dwmapi", "propsys", "shlwapi", "crypt32", "wlanapi", "cfgmgr32", "oleaut32", "taskschd", "secur32", "winhttp", "bcrypt", "winsqlite3", "ws2_32"]

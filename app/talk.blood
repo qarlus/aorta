@@ -12,6 +12,8 @@ pub extern service Talk {
     /// With the id and secret of the user's app, or without: once more.
     fn connect(id: [u8], secret: [u8]) = "bar_discord_connect"
     fn drop() = "bar_discord_drop"
+    /// The picture at an address of Discord's website, so many points wide. Gives its side in pixels, or 0: not here yet.
+    fn face(at: [u8], points: u32, mut px: [u8]) -> u32 = "bar_face"
 }
 /// `State.talk`. Same numbers as in `win/discord_win.c`, but for the last one. 0: nothing has been set up.
 const TALK_AWAY: u32 = 1
@@ -103,18 +105,60 @@ fn company(s: State) -> u64 {
     n
 }
 
-/// Somebody as a circle with their first letter, and a green ring while they talk.
-fn face(mut v: ui.View<Msg>, key: u64, p: Person, size: f32, pt: f32, on: ui.Color) {
+/// A picture of somebody in the channel, `points` wide.
+pub struct Face { who: [u8; 24], face: [u8; 48], points: u32, image: ui.ImageId }
+fn face_edge(size: f32) -> f32 { std.num.max<f32>(1.5, std.f32.round(size / 14.0)) }
+fn face_points(size: f32) -> u32 { (size - 2.0 * face_edge(size)).to_u32() }
+/// The widths they are shown at: in the pill, and in the card.
+fn face_sizes(s: State) -> [u32; 2] { [face_points(even(s, 22.0)), face_points(34.0)] }
+fn face_of(s: State, p: Person, points: u32) -> ui.ImageId {
+    for f in s.faces { if f.points == points && f.who == p.id && f.face == p.face { return f.image } }
+    ui.ImageId.none()
+}
+/// The pictures of who is there now; those of others go.
+fn sync_faces(mut s: State, mut sh: ui.Window) needs { Talk, ui.WindowHost } {
+    let next: Vec<Face> = []
+    let sizes = face_sizes(s)
+    let n: u64 = if connected(s) { s.call.n.to_u64() } else { 0 }
+    let px: Vec<u8> = []
+    for i in 0..n {
+        let p = s.call.people[i]
+        for points in sizes {
+            let image = face_of(s, p, points)
+            if image.is_none() {
+                if px.len() == 0 { px = Vec.filled(128 * 128 * 4, 0u8) }
+                let side = Talk.face(std.bytes.of_str(face_at(p)), points, mut px).to_u64()
+                if side > 0 { image = sh.replace_image(image, px[0..side * side * 4], side, side) }
+            }
+            if !image.is_none() { next.push(Face { who: p.id, face: p.face, points, image }) }
+        }
+    }
+    for o in s.faces {
+        let kept = false
+        for f in next { if f.image == o.image { kept = true } }
+        if !kept { sh.release_image(o.image) }
+    }
+    s.faces = move next
+    s.faces_at = if connected(s) { sizes[0] } else { 0u32 }
+}
+
+/// Somebody as a circle: their picture, or their first letter until it is here, and a green ring while they talk.
+fn face(mut v: ui.View<Msg>, s: State, key: u64, p: Person, size: f32, pt: f32, on: ui.Color) {
     let sum: u32 = 0
     for b in p.id { sum = (sum * 31u32 + b.to_u32()) % 65521u32 }
     // Not green, which is for who talks.
     let hue = [0u32, 1u32, 3u32, 4u32, 5u32][(sum % 5u32).to_u64()]
     let name = name_of(p.name)
     let first = if name.len() > 0 { std.text.upper(letters_in(name, 1)) } else { "?" }
-    let edge = std.num.max<f32>(1.5, std.f32.round(size / 14.0))
+    let edge = face_edge(size)
+    let image = face_of(s, p, face_points(size))
     v.row_ix(key, ui.Box { w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center, style: v.style(ui.Style { corners: .Circle, border_w: edge, border: .Some(if p.talks != 0u32 { green() } else { on }) }) }) { mut v =>
         let shade = ui.Color.mix_srgb(accent_of(hue), ink(), if p.quiet != 0u32 { 0.6 } else { 0.3 })
         let inner = size - 2.0 * edge
+        if !image.is_none() {
+            v.image_styled("p", ui.Size { w: inner, h: inner }, image, v.style(ui.Style { opacity: if p.quiet != 0u32 { 0.5 } else { 1.0 } }))
+            return
+        }
         v.row("c", ui.Box { w: .Fixed(inner), h: .Fixed(inner), align: .Center, justify: .Center, style: v.style(ui.Style { corners: .Circle, bg: .Some(shade) }) }) { mut v => line(mut v, "t", first, pt, ui.FACE_SEMIBOLD, white(if p.quiet != 0u32 { 0.65 } else { 0.97 })) }
     }
 }
@@ -126,8 +170,13 @@ const FACES: u64 = 4
 fn voice_parts(mut v: ui.View<Msg>, s: State) -> [f32; 4] {
     let (name, time) = voice_widths(mut v, s)
     let n = company(s)
-    let faces: f32 = if !connected(s) || n == 0 { 0.0 } else { z(s, 6.0) + std.num.min<u64>(n, FACES).to_f32() * even(s, 22.0) + (if n > FACES { z(s, 4.0) + wide(mut v, s, "+${n - FACES}", 40.0) } else { 0.0 }) + 2.0 * z(s, 4.0) }
+    let faces: f32 = if !connected(s) || n == 0 { 0.0 } else { z(s, 10.0) + std.num.min<u64>(n, FACES).to_f32() * even(s, 22.0) + (if n > FACES { z(s, 4.0) + wide(mut v, s, "+${n - FACES}", 40.0) } else { 0.0 }) }
     [if connected(s) { even(s, 26.0) } else { even(s, 18.0) }, z(s, 6.0) + name, z(s, 8.0) + time, faces]
+}
+/// The microphone has room of its own around it, so there is a little more after the last of it.
+fn talk_width(mut v: ui.View<Msg>, s: State) -> f32 {
+    let w = voice_parts(mut v, s)
+    w[0] + w[1] + w[2] + w[3] + (if connected(s) { z(s, 4.0) + 2.0 * z(s, 8.0) } else { 2.0 * z(s, 14.0) })
 }
 fn voice_pill(mut v: ui.View<Msg>, s: State, p: Place) {
     let w = voice_parts(mut v, s)
@@ -138,21 +187,15 @@ fn voice_pill(mut v: ui.View<Msg>, s: State, p: Place) {
     v.row("n", ui.Box { w: .Fixed(w[1]), pad: ui.Insets { left: z(s, 6.0), right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v => line(mut v, "t", if connected(s) { call_name(s) } else { IN_VOICE }, type_pt(s), ui.FACE_SEMIBOLD, white(0.95)) }
     v.row("t", ui.Box { w: .Fixed(w[2]), pad: ui.Insets { left: z(s, 8.0), right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v => line(mut v, "t", long_text(s.voice - 1u32), type_pt(s), 0u8, white(0.6)) }
     if w[3] == 0.0 { return }
-    v.row("who", ui.Box { w: .Fixed(w[3]), h: .Fixed(even(s, 28.0)), pad: ui.Insets { left: z(s, 6.0), right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
-        let look = v.style(ui.Style { radius: even(s, 28.0) / 2.0, hover_bg: .Some(white(0.16)), pressed_bg: .Some(white(0.26)) })
-        v.row("in", ui.Box { w: .Fixed(w[3] - z(s, 6.0)), h: .Fixed(even(s, 28.0)), align: .Center, pad: ui.Insets.xy(z(s, 4.0), 0.0), style: look }) { mut v =>
-            v.on_click(.Show { panel: .Voice })
-            grab(mut v, s, p, .Show { panel: .Voice })
-            v.describe_click_label("Who is in the channel")
-            let k: u64 = 0
-            for i in 0..s.call.n.to_u64() {
-                if k == FACES || is_me(s, s.call.people[i]) { continue }
-                face(mut v, k, s.call.people[i], even(s, 22.0), type_pt(s) - 2.5, base(s))
-                k += 1
-            }
-            let n = company(s)
-            if n > FACES { v.row("more", ui.Box { w: .Hug, pad: ui.Insets { left: z(s, 4.0), right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v => line(mut v, "t", "+${n - FACES}", type_pt(s), ui.FACE_SEMIBOLD, white(0.6)) } }
+    v.row("who", ui.Box { w: .Fixed(w[3]), h: .Fixed(even(s, 28.0)), align: .Center, pad: ui.Insets { left: z(s, 10.0), right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+        let k: u64 = 0
+        for i in 0..s.call.n.to_u64() {
+            if k == FACES || is_me(s, s.call.people[i]) { continue }
+            face(mut v, s, k, s.call.people[i], even(s, 22.0), type_pt(s) - 2.5, base(s))
+            k += 1
         }
+        let n = company(s)
+        if n > FACES { v.row("more", ui.Box { w: .Hug, pad: ui.Insets { left: z(s, 4.0), right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v => line(mut v, "t", "+${n - FACES}", type_pt(s), ui.FACE_SEMIBOLD, white(0.6)) } }
     }
 }
 
@@ -191,7 +234,7 @@ fn voice_panel(mut v: ui.View<Msg>, s: State, q: f32) {
                 let me = is_me(s, p)
                 if me { p.quiet = my_quiet(s) }
                 v.row_ix(i, ui.Box { w: .Fixed(VOICE_IN), h: .Fixed(FACE_ROW), gap: 11.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-                    face(mut v, 0, p, 34.0, 13.0, base(s))
+                    face(mut v, s, 0, p, 34.0, 13.0, base(s))
                     v.row("n", ui.Box { w: .Fixed(VOICE_IN - 12.0 - 34.0 - 11.0 - 30.0) }) { mut v => line(mut v, "t", if me { "${name_of(p.name)} (you)" } else { name_of(p.name) }, 13.5, ui.FACE_MEDIUM, white(if p.quiet != 0u32 { 0.55 } else { 0.95 })) }
                     v.space()
                     if p.quiet != 0u32 { sign(mut v, "q", if p.quiet == 2u32 { "speaker.slash" } else { "mic.slash" }, 14.0, if me { orange() } else { white(0.45) }) }
@@ -217,7 +260,7 @@ fn talk_text(s: State) -> str {
     if t == TALK_AWAY { "Discord isn't running" } else if t == TALK_BUSY { "Connecting…" } else if t == TALK_ASKS { "Discord is asking you now: press Authorise there" } else if t == TALK_ON { "Connected" } else if t == TALK_NO { "You turned it down in Discord" } else if t == TALK_KEYS { "Discord doesn't know this ID and secret" } else if t == TALK_ADDRESS { "Save the redirect http://localhost in it first" } else if t == TALK_OLD { "Discord wants to ask you once more" } else if t == TALK_SILENT { "Discord's website doesn't answer" } else if t == TALK_NONSENSE { "The ID is a number, and both are needed" } else { "" }
 }
 fn talk_page(mut v: ui.View<Msg>, s: State) {
-    flip(mut v, s, "voice", "In voice on Discord", "Home says so, and for how long", P_VOICE)
+    flip(mut v, s, "voice", "Discord in the bar", "A pill of its own, only while you are in voice", P_VOICE)
     let there = s.talk != 0u32 && s.talk != TALK_KEYS && s.talk != TALK_NONSENSE
     if there {
         flip(mut v, s, "told", "Discord's messages in Home", "While Windows' notifications are off. Else they come from Windows", P_TALK)

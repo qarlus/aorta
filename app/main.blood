@@ -412,6 +412,9 @@ pub struct State {
     voice: u32 = 0
     /// The voice channel, how the connection to Discord is, how many messages it has told of, and the id that is typed in the settings.
     call: Call = Call {}
+    /// Pictures of who is there, and how wide those in the pill are.
+    faces: Vec<Face> = []
+    faces_at: u32 = 0
     talk: u32 = 0
     talk_rev: u32 = 0
     told: u32 = 0
@@ -487,8 +490,8 @@ pub struct State {
     ask: u32 = 0
     pass: str = ""
     pass_shown: bool = false
-    pull: u64 = 8
-    moved: u64 = 8
+    pull: u64 = 9
+    moved: u64 = 9
     held_from: f32 = 0.0
     held_x: f32 = 0.0
     focus: bool = false
@@ -521,7 +524,7 @@ pub struct State {
 }
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.6.25"
+const VERSION: str = "0.6.26"
 const WIDE: f32 = 2900.0
 /// Rows that fit in Start.
 const ROWS: u64 = 10
@@ -1550,7 +1553,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Sky, User32, Sys, 
 fn follow(mut s: State, host: u64) needs { Sys, Apps, Net, Far, Files, Ai, T3, Log, Cli } {
     // Home has it all; only what waits for the user is still there afterwards.
     if s.open == .Home && telling(s) { s.news = s.news.filter({ n => news_stays(n) }) }
-    if s.open == .Home || s.open == .Answer || s.open == .Voice { s.home_is = s.open }
+    if s.open == .Home || s.open == .Answer { s.home_is = s.open }
     if Sys.left() != 0u32 { s.open = .None }
     if s.open != s.was_open {
         if s.open != .None {
@@ -1685,7 +1688,11 @@ pub fn main() -> u8 {
                 }
             }
             let voice = Desk.voice()
-            if voice != s.voice { s.voice = voice; r.invalidate(.Bar) }
+            if voice != s.voice {
+                s.voice = voice
+                if voice == 0u32 && s.open == .Voice { s.open = .None }
+                r.invalidate(.Bar)
+            }
             if s.open == .Home && s.home_tab > 0 { s.quiet = Desk.quiet() }
             if s.open == .Home && s.home_tab == 2 {
                 s.replacing = Desk.replacing()
@@ -1760,6 +1767,12 @@ pub fn main() -> u8 {
             }
             if Talk.rev() != s.talk_rev {
                 sync_talk(mut s)
+                r.with_window(.Bar, |mut sh| sync_faces(mut s, mut sh))
+                r.invalidate(.Bar)
+            }
+            // The bar has another size now, or voice another beginning.
+            if connected(s) != (s.faces_at != 0u32) || (s.faces_at != 0u32 && s.faces_at != face_sizes(s)[0]) {
+                r.with_window(.Bar, |mut sh| sync_faces(mut s, mut sh))
                 r.invalidate(.Bar)
             }
             if T3.rev() != s.t3_rev {

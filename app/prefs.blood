@@ -145,23 +145,30 @@ const B_TRAY: u64 = 4
 const B_HOME: u64 = 5
 const B_AI: u64 = 6
 const B_T3: u64 = 7
+/// Only there while the user is in voice on Discord.
+const B_TALK: u64 = 8
 /// How many there are; as one of them, none.
-const PILLS: u64 = 8
+const PILLS: u64 = 9
 /// Their names in order.txt.
-const PILL_KEYS: [str; 8] = ["start", "apps", "clock", "music", "programs", "home", "ai", "t3"]
+const PILL_KEYS: [str; 9] = ["start", "apps", "clock", "music", "programs", "home", "ai", "t3", "discord"]
 
-fn order_at_first() -> Vec<u64> { [B_START, B_APPS, B_HOME, B_MUSIC, B_TRAY, B_T3, B_AI, B_CLOCK] }
+fn order_at_first() -> Vec<u64> { [B_START, B_APPS, B_HOME, B_TALK, B_MUSIC, B_TRAY, B_T3, B_AI, B_CLOCK] }
 
-/// The names in `text`, each once; what isn't named comes last. Older files don't have Home, which goes after the apps, nor AI and T3 Code, which go before the clock and AI.
+/// The names in `text`, each once; what isn't named comes last. Older files don't have Home, which goes after the apps, nor AI and T3 Code, which go before the clock and AI, nor Discord, which goes after Home.
 fn order_of(text: str) -> Vec<u64> {
     let out: Vec<u64> = []
     for word in text.split(" ") { for k in 0..PILLS { if word.trim() == PILL_KEYS[k] && place_in(out, k) == out.len() { out.push(k) } } }
     if out.len() == 0 { return order_at_first() }
-    for k in 0..PILLS { if k != B_HOME && k != B_AI && k != B_T3 && place_in(out, k) == out.len() { out.push(k) } }
+    for k in 0..PILLS { if k != B_HOME && k != B_AI && k != B_T3 && k != B_TALK && place_in(out, k) == out.len() { out.push(k) } }
     if place_in(out, B_HOME) == out.len() {
         out.push(B_HOME)
         let i = out.len() - 1
         while i > place_in(out, B_APPS) + 1 { out.swap(i, i - 1); i -= 1 }
+    }
+    if place_in(out, B_TALK) == out.len() {
+        out.push(B_TALK)
+        let i = out.len() - 1
+        while i > place_in(out, B_HOME) + 1 { out.swap(i, i - 1); i -= 1 }
     }
     for (k, next) in [(B_AI, B_CLOCK), (B_T3, B_AI)] {
         if place_in(out, k) < out.len() { continue }
@@ -178,8 +185,9 @@ fn place_in(order: Vec<u64>, k: u64) -> u64 {
 
 test "an order reads back, and forgets nothing" {
     assert order_of("") == order_at_first()
-    assert order_of("bell clock clock nonsense") == [B_T3, B_AI, B_CLOCK, B_START, B_APPS, B_HOME, B_MUSIC, B_TRAY]
-    assert order_of("start apps music bell programs controls clock") == [B_START, B_APPS, B_HOME, B_MUSIC, B_TRAY, B_T3, B_AI, B_CLOCK]
+    assert order_of("bell clock clock nonsense") == [B_T3, B_AI, B_CLOCK, B_START, B_APPS, B_HOME, B_TALK, B_MUSIC, B_TRAY]
+    assert order_of("start apps music bell programs controls clock") == [B_START, B_APPS, B_HOME, B_TALK, B_MUSIC, B_TRAY, B_T3, B_AI, B_CLOCK]
     assert order_of("start apps home music programs ai clock") == order_at_first()
-    assert order_of("home start") == [B_HOME, B_START, B_APPS, B_T3, B_AI, B_CLOCK, B_MUSIC, B_TRAY]
+    assert order_of("discord start apps home music programs ai clock")[0] == B_TALK
+    assert order_of("home start") == [B_HOME, B_TALK, B_START, B_APPS, B_T3, B_AI, B_CLOCK, B_MUSIC, B_TRAY]
 }

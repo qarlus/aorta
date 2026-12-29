@@ -58,19 +58,19 @@ static IWICBitmapFrameDecode *frame_of(IWICImagingFactory *f, const uint8_t *fil
     drop(d); drop(s);
     return frame;
 }
-// The middle of it, `SIDE` pixels square.
-static uint8_t *thumb_of(IWICImagingFactory *f, IWICBitmapFrameDecode *frame, UINT w, UINT h) {
+// The middle of it, `to` pixels square.
+static uint8_t *thumb_of(IWICImagingFactory *f, IWICBitmapFrameDecode *frame, UINT w, UINT h, UINT to) {
     IWICBitmapClipper *cut = NULL;
     IWICBitmapScaler *fit = NULL;
     IWICFormatConverter *rgba = NULL;
     INT side = (INT)(w < h ? w : h);
     WICRect r = { ((INT)w - side) / 2, ((INT)h - side) / 2, side, side };
-    uint8_t *px = malloc(SIDE * SIDE * 4);
+    uint8_t *px = malloc((size_t)to * to * 4);
     if (px && (FAILED(IWICImagingFactory_CreateBitmapClipper(f, &cut)) || FAILED(IWICImagingFactory_CreateBitmapScaler(f, &fit)) || FAILED(IWICImagingFactory_CreateFormatConverter(f, &rgba))
         || FAILED(IWICBitmapClipper_Initialize(cut, (IWICBitmapSource *)frame, &r))
-        || FAILED(IWICBitmapScaler_Initialize(fit, (IWICBitmapSource *)cut, SIDE, SIDE, WICBitmapInterpolationModeFant))
+        || FAILED(IWICBitmapScaler_Initialize(fit, (IWICBitmapSource *)cut, to, to, WICBitmapInterpolationModeFant))
         || FAILED(IWICFormatConverter_Initialize(rgba, (IWICBitmapSource *)fit, &GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, NULL, 0, WICBitmapPaletteTypeCustom))
-        || FAILED(IWICFormatConverter_CopyPixels(rgba, NULL, SIDE * 4, SIDE * SIDE * 4, px)))) { free(px); px = NULL; }
+        || FAILED(IWICFormatConverter_CopyPixels(rgba, NULL, to * 4, to * to * 4, px)))) { free(px); px = NULL; }
     drop(rgba); drop(fit); drop(cut);
     return px;
 }
@@ -92,11 +92,19 @@ static uint8_t *as_png(IWICImagingFactory *f, IWICBitmapFrameDecode *frame, size
     drop(out); drop(e); drop(s);
     return data;
 }
+uint8_t *bar_square(const uint8_t *file, size_t len, uint32_t side) {
+    UINT w, h;
+    IWICImagingFactory *f = factory();
+    IWICBitmapFrameDecode *frame = f ? frame_of(f, file, len, &w, &h) : NULL;
+    uint8_t *px = frame ? thumb_of(f, frame, w, h, side) : NULL;
+    drop(frame); drop(f);
+    return px;
+}
 // Fills in the size and the small picture of a clip whose data is a PNG file.
 static bool look_at(Clip *c) {
     IWICImagingFactory *f = factory();
     IWICBitmapFrameDecode *frame = f ? frame_of(f, c->data, c->len, &c->w, &c->h) : NULL;
-    if (frame) c->px = thumb_of(f, frame, c->w, c->h);
+    if (frame) c->px = thumb_of(f, frame, c->w, c->h, SIDE);
     drop(frame); drop(f);
     return c->px != NULL;
 }
@@ -115,7 +123,7 @@ static bool from_dib(Clip *c, const uint8_t *dib, size_t len) {
     memcpy(file + 14, dib, len);
     IWICImagingFactory *f = factory();
     IWICBitmapFrameDecode *frame = f ? frame_of(f, file, 14 + len, &c->w, &c->h) : NULL;
-    if (frame) { c->px = thumb_of(f, frame, c->w, c->h); c->data = as_png(f, frame, &c->len); }
+    if (frame) { c->px = thumb_of(f, frame, c->w, c->h, SIDE); c->data = as_png(f, frame, &c->len); }
     drop(frame); drop(f);
     free(file);
     return c->px && c->data;

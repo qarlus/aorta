@@ -130,11 +130,11 @@ fn button(mut v: ui.View<Msg>, key: str, label: str, body: |mut ui.View<Msg>| ->
 
 fn home_at_end(s: State) -> bool { !has(s, P_HOME) || s.order.len() > 0 && (s.order[0] == B_HOME || s.order[s.order.len() - 1] == B_HOME) }
 
-const PILL_NAMES: [str; 8] = ["Start", "Apps", "Status", "Music", "Background programs", "Home", "AI Usage", "T3 Code"]
+const PILL_NAMES: [str; 9] = ["Start", "Apps", "Status", "Music", "Background programs", "Home", "AI Usage", "T3 Code", "Discord, while in voice"]
 /// A pill in the settings: its place, and whether it is there at all. From left to right in the bar is from top to bottom here.
 fn pill_row(mut v: ui.View<Msg>, s: State, i: u64) {
     let k = s.order[i]
-    let which = if k == B_MUSIC { P_MUSIC } else if k == B_TRAY { P_TRAY } else if k == B_HOME { P_HOME } else if k == B_AI { P_AI } else if k == B_T3 { P_T3 } else { PREFS.to_u32() }
+    let which = if k == B_MUSIC { P_MUSIC } else if k == B_TRAY { P_TRAY } else if k == B_HOME { P_HOME } else if k == B_AI { P_AI } else if k == B_T3 { P_T3 } else if k == B_TALK { P_VOICE } else { PREFS.to_u32() }
     let up = if i > 0 { s.order[i - 1] } else { k }
     let down = if i + 1 < s.order.len() { s.order[i + 1] } else { k }
     v.row_at("pill", k, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(27.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>

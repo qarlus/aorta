@@ -355,8 +355,6 @@ fn home_cog(mut v: ui.View<Msg>, s: State) {
     }
 }
 
-/// Not so long that the tabs beside it have no room.
-fn cut_name(t: str) -> str { let c = letters_in(t, 20); if c.len() < t.len() { "${c}…" } else { c } }
 fn home_panel(mut v: ui.View<Msg>, s: State, q: f32) {
     let w = HOME_W - 32.0
     let clips = has(s, P_CLIPS)
@@ -374,16 +372,6 @@ fn home_panel(mut v: ui.View<Msg>, s: State, q: f32) {
     v.col("in", ui.Box { w: .Fixed(HOME_W), gap: 6.0, pad: ui.Insets { left: 16.0, right: 16.0, top: 12.0, bottom: 0.0 } }) { mut v =>
         v.row("head", ui.Box { w: .Fixed(w), h: .Fixed(46.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { opacity: part(s, q, 0, 4) }) }) { mut v =>
             line(mut v, "g", hello(s), 22.0, ui.FACE_SEMIBOLD, white(1.0))
-            if s.voice != 0u32 {
-                v.rect("gap", ui.Box { w: .Fixed(14.0), h: .Fixed(1.0) })
-                let look = v.style(ui.Style { radius: 13.0, bg: .Some(ui.Color.srgb(24u8, 58u8, 40u8, 1.0)), hover_bg: .Some(ui.Color.srgb(30u8, 74u8, 50u8, 1.0)) })
-                v.row("voice", ui.Box { w: .Hug, h: .Fixed(26.0), gap: 6.0, align: .Center, pad: ui.Insets { left: 9.0, right: 11.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
-                    v.on_click(if connected(s) { .Show { panel: .Voice } } else { .VoiceShow })
-                    v.describe_click_label(if connected(s) { "Who is in the channel" } else { "Open Discord" })
-                    sign(mut v, "i", "mic.fill", 12.0, green())
-                    line(mut v, "t", "${if connected(s) { cut_name(call_name(s)) } else { "In voice on Discord" }}  ·  ${long_text(s.voice - 1u32)}", 12.0, ui.FACE_MEDIUM, green())
-                }
-            }
             v.space()
             v.row("tabs", ui.Box { w: .Hug, h: .Fixed(32.0), gap: 4.0 }) { mut v =>
                 home_tab(mut v, s, "first", "Overview", "", 0)

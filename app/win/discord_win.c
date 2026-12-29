@@ -40,6 +40,7 @@ static void news(void) {
     ReleaseSRWLockExclusive(&g_mu);
     bar_changed();
 }
+void bar_discord_news(void) { news(); }
 static void is(uint32_t state) {
     AcquireSRWLockExclusive(&g_mu);
     bool same = g_state == state;
@@ -297,6 +298,7 @@ void bar_discord_start(void) {
             (void)swprintf_s(g_pipe, ARRAYSIZE(g_pipe), L"\\\\.\\pipe\\%s-", t);
             n = GetEnvironmentVariableA("AORTA_DISCORD_WEB", g_web, sizeof g_web);
             if (n == 0 || n >= sizeof g_web) (void)strcpy_s(g_web, sizeof g_web, "http://127.0.0.1:9");
+            bar_faces_from(g_web);
         }
     }
     g_go = CreateEventW(NULL, FALSE, FALSE, NULL);

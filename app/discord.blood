@@ -3,9 +3,9 @@
 namespace aorta
 
 const CALL_MOST: u64 = 24
-/// `quiet`: 1 muted, 2 deaf too.
+/// `quiet`: 1 muted, 2 deaf too. `face`: what Discord calls their picture, nothing if they have none.
 @repr(C) @derive(Copy)
-pub struct Person { quiet: u32 = 0, talks: u32 = 0, id: [u8; 24] = [0u8; 24], name: [u8; 48] = [0u8; 48] }
+pub struct Person { quiet: u32 = 0, talks: u32 = 0, id: [u8; 24] = [0u8; 24], name: [u8; 48] = [0u8; 48], face: [u8; 48] = [0u8; 48] }
 /// Same layout as `BarCall`. `known`: Discord has said whether the user is in a channel; `inside`: they are. `more`: people there is no
 /// room for. `step`: what the last message was, for the C side, with the `code` of the first one after the user agreed.
 @repr(C) @derive(Copy)
@@ -69,6 +69,25 @@ fn talk_say(what: u32, t: str) -> str {
     ""
 }
 
+/// Letters, digits and `_`: it becomes part of an address.
+fn face_word(t: str) -> bool {
+    for b in std.bytes.of_str(t) { if !(b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b == '_') { return false } }
+    t.len() > 0 && t.len() < 48
+}
+/// Where somebody's picture is on Discord's website. Who has none gets one of its six, by their id.
+fn face_at(p: Person) -> str {
+    let id = name_of(p.id)
+    if !discord_id(id) { return "" }
+    if p.face[0] != 0u8 { return "/avatars/${id}/${name_of(p.face)}.png?size=128" }
+    let n: u64 = 0
+    for b in std.bytes.of_str(id) {
+        let d = (b - '0').to_u64()
+        if n > (18446744073709551615 - d) / 10 { return "" }
+        n = n * 10 + d
+    }
+    "/embed/avatars/${(n >> 22) % 6}.png"
+}
+
 fn person_in(d: std.json.Cursor) -> Person {
     let p = Person {}
     let u = part_of(d, "user") ?? return p
@@ -77,6 +96,8 @@ fn person_in(d: std.json.Cursor) -> Person {
     if name.trim().len() == 0 { name = text_in(u, "global_name") }
     if name.trim().len() == 0 { name = text_in(u, "username") }
     put(mut p.name, one_line(name))
+    let face = text_in(u, "avatar")
+    if face_word(face) { put(mut p.face, face) }
     if part_of(d, "voice_state") is .Some(st) {
         if yes(st, "self_deaf") || yes(st, "deaf") { p.quiet = 2u32 } else if yes(st, "self_mute") || yes(st, "mute") || yes(st, "suppress") { p.quiet = 1u32 }
     }
@@ -277,6 +298,15 @@ test "a channel that is too full" {
     let _ = hears(mut c, dispatch("VOICE_STATE_DELETE", SAM.replace("0002", "0039")))
     assert c.n == 24u32 && c.more == 6u32
     assert hears(mut c, dispatch("VOICE_STATE_DELETE", KIM)).contains("GET_SELECTED_VOICE_CHANNEL") && c.n == 23u32
+}
+test "where a picture is" {
+    let c = Call {}
+    let _ = hears(mut c, channel_of(ROOM, "General", "${KIM.replace("\"username\"", "\"avatar\":\"a_09fe\",\"username\"")},${SAM.replace("\"username\"", "\"avatar\":null,\"username\"")}"))
+    assert face_at(c.people[0]) == "/avatars/100000000000000001/a_09fe.png?size=128"
+    assert face_at(c.people[1]) == "/embed/avatars/0.png"
+    assert !face_word("../x") && !face_word("a?b") && !face_word("") && face_at(Person {}) == ""
+    let _ = hears(mut c, dispatch("VOICE_STATE_UPDATE", KIM.replace("\"username\"", "\"avatar\":\"../../x\",\"username\"")))
+    assert c.people[0].face[0] == 0u8
 }
 test "what else Discord says" {
     let c = Call {}

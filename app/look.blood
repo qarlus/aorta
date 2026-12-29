@@ -180,8 +180,10 @@ fn island(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape, bg: ui.Color, pill
                     // A button takes left presses before the icons inside it, so the tray has one of its own. Beside the clock each sign has one too.
                     if which != .Tray {
                         let to: Panel = if p.pill == B_CLOCK { .Days } else if p.pill == B_HOME { .Home } else { which }
-                        v.on_click(.Show { panel: to })
-                        grab(mut v, s, p, .Show { panel: to })
+                        // Not connected to Discord, there is nobody to show.
+                        let press: Msg = if to == .Voice && !connected(s) { .VoiceShow } else { .Show { panel: to } }
+                        v.on_click(press.clone())
+                        grab(mut v, s, p, press.clone())
                     }
                     pill(mut v)
                 }
