@@ -48,6 +48,13 @@ static void app_of(const wchar_t *key, wchar_t out[80]) {
     const wchar_t *f = wcsrchr(t, L'#');
     if (f && _wcsnicmp(f + 1, L"Discord", 7) == 0) (void)swprintf_s(out, 80, L"com.squirrel.%.30s.%.30s", f + 1, f + 1);
 }
+void bar_voice_app(const wchar_t *path, wchar_t out[80]) {
+    wchar_t t[256];
+    out[0] = 0;
+    if (wcscpy_s(t, 256, path) != 0) return;
+    for (wchar_t *c = t; *c; c++) if (*c == L'\\') *c = L'#';
+    app_of(t, out);
+}
 static uint64_t since(HKEY all, wchar_t app[80]) {
     wchar_t name[256];
     uint64_t best = 0;
@@ -105,17 +112,22 @@ void bar_voice_prefs(void) { if (g_news) (void)SetEvent(g_news); }
 // The minutes the user has been in voice and one, or 0.
 uint32_t bar_voice(void) {
     AcquireSRWLockShared(&g_mu);
-    uint64_t from = g_since, t = now();
+    uint64_t from = g_since, t = now(), there = 0;
     ReleaseSRWLockShared(&g_mu);
+    // Discord itself knows better, once it is connected. The microphone still tells since when.
+    uint32_t in = bar_discord_inside(&there, NULL);
+    if (in == 1) from = 0; else if (in == 2 && !from) from = there;
     return !from || !bar_pref(P_VOICE) ? 0 : t < from ? 1u : (uint32_t)((t - from) / 600000000uLL) + 1u;
 }
 // Brings Discord to the front.
 void bar_voice_show(void) {
-    wchar_t app[80];
+    wchar_t app[80], other[80];
     char line[160];
     AcquireSRWLockShared(&g_mu);
     (void)wcscpy_s(app, 80, g_app);
     ReleaseSRWLockShared(&g_mu);
+    if (bar_discord_inside(NULL, other) && other[0]) (void)wcscpy_s(app, 80, other);
+    if (!app[0]) return;
     int n = snprintf(line, sizeof line, "%ls", app);
     if (n > 0 && !bar_noted("open", (const uint8_t *)line, (size_t)n)) bar_open(app, false);
 }

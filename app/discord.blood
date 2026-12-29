@@ -1,0 +1,309 @@
+/// What Discord tells programs on this PC: the voice channel the user is in, who else is there, who talks, and new messages.
+/// It is JSON, a message at a time, both ways. `win/discord_win.c` only carries it.
+namespace aorta
+
+const CALL_MOST: u64 = 24
+/// `quiet`: 1 muted, 2 deaf too.
+@repr(C) @derive(Copy)
+pub struct Person { quiet: u32 = 0, talks: u32 = 0, id: [u8; 24] = [0u8; 24], name: [u8; 48] = [0u8; 48] }
+/// Same layout as `BarCall`. `known`: Discord has said whether the user is in a channel; `inside`: they are. `more`: people there is no
+/// room for. `step`: what the last message was, for the C side, with the `code` of the first one after the user agreed.
+@repr(C) @derive(Copy)
+pub struct Call {
+    step: u32 = 0, known: u32 = 0, inside: u32 = 0, mute: u32 = 0, deaf: u32 = 0, n: u32 = 0, more: u32 = 0
+    channel: [u8; 24] = [0u8; 24], me: [u8; 24] = [0u8; 24], name: [u8; 72] = [0u8; 72], place: [u8; 72] = [0u8; 72], code: [u8; 128] = [0u8; 128]
+    people: [Person; 24] = [Person {}; 24]
+}
+/// Same layout as `BarTold`: a message to the user, and the channel it is in.
+@repr(C) @derive(Copy)
+pub struct Told { channel: [u8; 24] = [0u8; 24], title: [u8; 128] = [0u8; 128], body: [u8; 256] = [0u8; 256] }
+
+/// `Call.step`. Same numbers as in `win/discord_win.c`.
+const C_READY: u32 = 1
+const C_CODE: u32 = 2
+const C_IN: u32 = 3
+/// The user said no; the session has ended; the app has no return address; anything else that is wrong.
+const C_NO: u32 = 4
+const C_OLD: u32 = 5
+const C_ADDRESS: u32 = 6
+const C_ILL: u32 = 7
+const C_MESSAGE: u32 = 8
+
+/// What `aorta_discord_say` puts in words.
+const SAY_HELLO: u32 = 0
+const SAY_ASK: u32 = 1
+const SAY_TOKEN: u32 = 2
+const SAY_MUTE: u32 = 3
+const SAY_UNMUTE: u32 = 4
+const SAY_DEAF: u32 = 5
+const SAY_HEAR: u32 = 6
+const SAY_LEAVE: u32 = 7
+const SAY_SHOW: u32 = 8
+
+const TALK_EVENTS: [str; 5] = ["VOICE_STATE_CREATE", "VOICE_STATE_UPDATE", "VOICE_STATE_DELETE", "SPEAKING_START", "SPEAKING_STOP"]
+
+fn rpc(cmd: str, args: str, evt: str) -> str {
+    let e = if evt.len() > 0 { ",\"evt\":\"${evt}\"" } else { "" }
+    "{\"cmd\":\"${cmd}\",\"nonce\":\"${cmd}\",\"args\":{${args}}${e}}"
+}
+/// Nothing that would end a text in JSON.
+fn unquoted(t: str) -> bool {
+    for b in std.bytes.of_str(t) { if b <= ' ' || b > '~' || b == '"' || b == '\\' { return false } }
+    t.len() > 0
+}
+/// Discord's ids are numbers.
+fn discord_id(t: str) -> bool {
+    for b in std.bytes.of_str(t) { if b < '0' || b > '9' { return false } }
+    t.len() >= 15 && t.len() <= 20
+}
+/// `t`: the id of the user's app, a token, or a channel.
+fn talk_say(what: u32, t: str) -> str {
+    if what == SAY_MUTE || what == SAY_UNMUTE { return rpc("SET_VOICE_SETTINGS", "\"mute\":${what == SAY_MUTE}", "") }
+    if what == SAY_DEAF || what == SAY_HEAR { return rpc("SET_VOICE_SETTINGS", "\"deaf\":${what == SAY_DEAF}", "") }
+    if what == SAY_LEAVE { return rpc("SELECT_VOICE_CHANNEL", "\"channel_id\":null,\"force\":true", "") }
+    if !unquoted(t) { return "" }
+    if what == SAY_HELLO { return "{\"v\":1,\"client_id\":\"${t}\"}" }
+    if what == SAY_ASK { return rpc("AUTHORIZE", "\"client_id\":\"${t}\",\"scopes\":[\"rpc\",\"rpc.voice.read\",\"rpc.voice.write\",\"rpc.notifications.read\",\"identify\"]", "") }
+    if what == SAY_TOKEN { return rpc("AUTHENTICATE", "\"access_token\":\"${t}\"", "") }
+    if what == SAY_SHOW && discord_id(t) { return rpc("SELECT_TEXT_CHANNEL", "\"channel_id\":\"${t}\"", "") }
+    ""
+}
+
+fn person_in(d: std.json.Cursor) -> Person {
+    let p = Person {}
+    let u = part_of(d, "user") ?? return p
+    put(mut p.id, text_in(u, "id"))
+    let name = text_in(d, "nick")
+    if name.trim().len() == 0 { name = text_in(u, "global_name") }
+    if name.trim().len() == 0 { name = text_in(u, "username") }
+    put(mut p.name, one_line(name))
+    if part_of(d, "voice_state") is .Some(st) {
+        if yes(st, "self_deaf") || yes(st, "deaf") { p.quiet = 2u32 } else if yes(st, "self_mute") || yes(st, "mute") || yes(st, "suppress") { p.quiet = 1u32 }
+    }
+    p
+}
+fn person_at(c: Call, id: str) -> u64 {
+    for i in 0..c.n.to_u64() { if name_of(c.people[i].id) == id { return i } }
+    CALL_MOST
+}
+/// Somebody came, or is no longer as they were.
+fn seat(mut c: Call, p: Person, new: bool) {
+    if p.id[0] == 0u8 { return }
+    let i = person_at(c, name_of(p.id))
+    if i < CALL_MOST {
+        let talks = c.people[i].talks
+        c.people[i] = p
+        c.people[i].talks = if p.quiet == 0u32 { talks } else { 0u32 }
+    } else if c.n.to_u64() < CALL_MOST {
+        c.people[c.n.to_u64()] = p
+        c.n += 1u32
+    } else if new { c.more += 1u32 }
+}
+/// Whose messages about a channel are wanted, or no longer.
+fn follow_channel(id: str, on: bool) -> str {
+    let out = ""
+    if discord_id(id) { for e in TALK_EVENTS { out.push("${rpc(if on { "SUBSCRIBE" } else { "UNSUBSCRIBE" }, "\"channel_id\":\"${id}\"", e)}\n") } }
+    out
+}
+/// The channel the user is in now. What Discord has to be asked next, a line each.
+fn enter(mut c: Call, data: Option<std.json.Cursor>) -> str {
+    let was = name_of(c.channel)
+    let id = if data is .Some(d) { text_in(d, "id") } else { "" }
+    let next = Call { step: c.step, known: 1u32, mute: c.mute, deaf: c.deaf, me: c.me }
+    let out = ""
+    if id != was { out.push(follow_channel(was, false)) }
+    if data is .Some(d) {
+        if id.len() > 0 {
+            next.inside = 1u32
+            put(mut next.channel, id)
+            put(mut next.name, one_line(text_in(d, "name")))
+            if id == was { next.place = c.place } else {
+                out.push(follow_channel(id, true))
+                let guild = text_in(d, "guild_id")
+                if discord_id(guild) { out.push("${rpc("GET_GUILD", "\"guild_id\":\"${guild}\"", "")}\n") }
+            }
+            if part_of(d, "voice_states") is .Some(found) {
+                let all = found
+                loop {
+                    let e = (all.next_elem() catch { _ => .None }) ?? break
+                    let p = person_in(e)
+                    let i = person_at(c, name_of(p.id))
+                    if id == was && i < CALL_MOST { p.talks = c.people[i].talks }
+                    seat(mut next, p, true)
+                }
+            }
+        }
+    }
+    c = next
+    out
+}
+
+const ASK_CHANNEL: str = "GET_SELECTED_VOICE_CHANNEL"
+/// Takes in a message of Discord's. Gives what to say to it, a line each.
+fn talk_heard(mut c: Call, mut told: Told, text: [u8]) -> str {
+    let all = std.json.Cursor.new(text)
+    let cmd = text_in(all, "cmd")
+    let evt = text_in(all, "evt")
+    let data = part_of(all, "data")
+    c.step = 0u32
+    if evt == "ERROR" {
+        let why = if data is .Some(d) { std.text.lower(text_in(d, "message")) } else { "" }
+        if cmd == "AUTHORIZE" { c.step = if why.contains("redirect") { C_ADDRESS } else if why.contains("denied") || why.contains("cancel") { C_NO } else { C_ILL } } else if cmd == "AUTHENTICATE" { c.step = C_OLD }
+        return ""
+    }
+    if cmd == ASK_CHANNEL {
+        // Outside of any there is nothing in it.
+        let there = if data is .Some(d) { text_in(d, "id").len() > 0 } else { false }
+        return enter(mut c, if there { data } else { .None })
+    }
+    let d = data ?? return ""
+    if cmd == "AUTHORIZE" {
+        let code = text_in(d, "code")
+        if unquoted(code) && code.len() < 128 { put(mut c.code, code); c.step = C_CODE } else { c.step = C_ILL }
+        return ""
+    }
+    if cmd == "AUTHENTICATE" {
+        if part_of(d, "user") is .Some(u) { put(mut c.me, text_in(u, "id")) }
+        c.step = C_IN
+        return "${rpc("GET_VOICE_SETTINGS", "", "")}\n${rpc(ASK_CHANNEL, "", "")}\n${rpc("SUBSCRIBE", "", "VOICE_CHANNEL_SELECT")}\n${rpc("SUBSCRIBE", "", "VOICE_SETTINGS_UPDATE")}\n${rpc("SUBSCRIBE", "", "NOTIFICATION_CREATE")}\n"
+    }
+    if cmd == "GET_GUILD" { put(mut c.place, one_line(text_in(d, "name"))); return "" }
+    if cmd == "GET_VOICE_SETTINGS" || evt == "VOICE_SETTINGS_UPDATE" {
+        if (d.opt_bool("mute") catch { _ => .None }) is .Some(on) { c.mute = if on { 1u32 } else { 0u32 } }
+        if (d.opt_bool("deaf") catch { _ => .None }) is .Some(on) { c.deaf = if on { 1u32 } else { 0u32 } }
+        return ""
+    }
+    if cmd != "DISPATCH" { return "" }
+    if evt == "READY" { c.step = C_READY; return "" }
+    if evt == "VOICE_CHANNEL_SELECT" {
+        if text_in(d, "channel_id").len() == 0 { return enter(mut c, .None) }
+        return "${rpc(ASK_CHANNEL, "", "")}\n"
+    }
+    if evt == "NOTIFICATION_CREATE" {
+        told = Told {}
+        put(mut told.channel, text_in(d, "channel_id"))
+        put(mut told.title, one_line(text_in(d, "title")))
+        put(mut told.body, one_line(text_in(d, "body")))
+        if told.title[0] != 0u8 || told.body[0] != 0u8 { c.step = C_MESSAGE }
+        return ""
+    }
+    if c.inside == 0u32 { return "" }
+    if evt == "SPEAKING_START" || evt == "SPEAKING_STOP" {
+        let channel = text_in(d, "channel_id")
+        let i = person_at(c, text_in(d, "user_id"))
+        if i < CALL_MOST && (channel.len() == 0 || channel == name_of(c.channel)) { c.people[i].talks = if evt == "SPEAKING_START" { 1u32 } else { 0u32 } }
+        return ""
+    }
+    if evt == "VOICE_STATE_CREATE" || evt == "VOICE_STATE_UPDATE" { seat(mut c, person_in(d), evt == "VOICE_STATE_CREATE"); return "" }
+    if evt == "VOICE_STATE_DELETE" {
+        let i = person_at(c, name_of(person_in(d).id))
+        if i >= CALL_MOST { if c.more > 0u32 { c.more -= 1u32 }; return "" }
+        c.n -= 1u32
+        for k in i..c.n.to_u64() { c.people[k] = c.people[k + 1] }
+        // One of those there was no room for has some now.
+        if c.more > 0u32 { return "${rpc(ASK_CHANNEL, "", "")}\n" }
+    }
+    ""
+}
+
+/// What is sent for a token: with the code of the user's consent, or with what the last token came with.
+fn talk_form(first: bool, id: str, secret: str, what: str) -> str {
+    let how = if first { "authorization_code&redirect_uri=http%3A%2F%2Flocalhost&code=" } else { "refresh_token&refresh_token=" }
+    "client_id=${escaped(id)}&client_secret=${escaped(secret)}&grant_type=${how}${escaped(what)}"
+}
+
+@export("aorta_discord_say")
+pub fn aorta_discord_say(what: u32, t: [u8], mut out: [u8]) -> u64 { hand(mut out, talk_say(what, std.text.from_utf8_lossy(t))) }
+@export("aorta_discord_heard")
+pub fn aorta_discord_heard(text: [u8], mut c: Call, mut told: Told, mut out: [u8]) -> u64 { hand(mut out, talk_heard(mut c, mut told, text)) }
+@export("aorta_discord_form")
+pub fn aorta_discord_form(first: u32, id: [u8], secret: [u8], what: [u8], mut out: [u8]) -> u64 {
+    hand(mut out, talk_form(first != 0u32, std.text.from_utf8_lossy(id), std.text.from_utf8_lossy(secret), std.text.from_utf8_lossy(what)))
+}
+/// 1: there was a token in it.
+@export("aorta_discord_token")
+pub fn aorta_discord_token(text: [u8], now: i64, mut until: i64, mut token: [u8], mut again: [u8]) -> u32 {
+    let c = std.json.Cursor.new(text)
+    let t = text_in(c, "access_token")
+    let a = text_in(c, "refresh_token")
+    if !unquoted(t) || !unquoted(a) || t.len() >= token.len() || a.len() >= again.len() { return 0u32 }
+    put(mut token, t)
+    put(mut again, a)
+    until = now + (number_in(c, "expires_in") ?? 0.0).to_i64()
+    1u32
+}
+
+// ---- Tests ----
+
+fn hears(mut c: Call, t: str) -> str {
+    let m = Told {}
+    talk_heard(mut c, mut m, std.bytes.of_str(t))
+}
+const KIM: str = "{\"nick\":\"Kim\",\"voice_state\":{\"self_mute\":false},\"user\":{\"id\":\"100000000000000001\",\"username\":\"kim_\"}}"
+const SAM: str = "{\"nick\":\"\",\"voice_state\":{\"self_mute\":true},\"user\":{\"id\":\"100000000000000002\",\"username\":\"sam_\",\"global_name\":\"Sam\"}}"
+fn dispatch(evt: str, data: str) -> str { "{\"cmd\":\"DISPATCH\",\"evt\":\"${evt}\",\"data\":${data}}" }
+fn channel_of(id: str, name: str, people: str) -> str { "{\"cmd\":\"GET_SELECTED_VOICE_CHANNEL\",\"evt\":null,\"data\":{\"id\":\"${id}\",\"name\":\"${name}\",\"guild_id\":\"300000000000000001\",\"voice_states\":[${people}]}}" }
+const ROOM: str = "200000000000000001"
+
+test "who is in the channel" {
+    let c = Call {}
+    let said = hears(mut c, "{\"cmd\":\"AUTHENTICATE\",\"evt\":null,\"data\":{\"user\":{\"id\":\"100000000000000001\"}}}")
+    assert c.step == C_IN && name_of(c.me) == "100000000000000001" && said.contains("GET_SELECTED_VOICE_CHANNEL") && c.known == 0u32
+    said = hears(mut c, channel_of(ROOM, "General", "${KIM},${SAM}"))
+    assert c.known == 1u32 && c.inside == 1u32 && name_of(c.name) == "General" && c.n == 2u32 && said.contains("GET_GUILD") && said.contains("\"evt\":\"SPEAKING_START\"") && !said.contains("UNSUBSCRIBE")
+    assert name_of(c.people[1].name) == "Sam" && c.people[1].quiet == 1u32 && c.people[0].quiet == 0u32
+    let _ = hears(mut c, "{\"cmd\":\"GET_GUILD\",\"data\":{\"id\":\"3\",\"name\":\"Friends\"}}")
+    let _ = hears(mut c, dispatch("SPEAKING_START", "{\"channel_id\":\"${ROOM}\",\"user_id\":\"100000000000000001\"}"))
+    assert name_of(c.place) == "Friends" && c.people[0].talks == 1u32 && c.people[1].talks == 0u32
+    // The same again asks for nothing twice, and forgets nothing.
+    assert hears(mut c, channel_of(ROOM, "General", "${KIM},${SAM}")) == "" && c.people[0].talks == 1u32 && name_of(c.place) == "Friends"
+    let _ = hears(mut c, dispatch("VOICE_STATE_UPDATE", KIM.replace("false", "true")))
+    assert c.people[0].quiet == 1u32 && c.people[0].talks == 0u32 && c.n == 2u32
+    let _ = hears(mut c, dispatch("VOICE_STATE_DELETE", KIM))
+    assert c.n == 1u32 && name_of(c.people[0].name) == "Sam"
+    let _ = hears(mut c, dispatch("VOICE_STATE_CREATE", KIM))
+    assert c.n == 2u32
+    said = hears(mut c, channel_of("200000000000000002", "Two", KIM))
+    assert said.contains("UNSUBSCRIBE") && c.n == 1u32 && c.place[0] == 0u8
+    said = hears(mut c, dispatch("VOICE_CHANNEL_SELECT", "{\"channel_id\":null}"))
+    assert said.contains("UNSUBSCRIBE") && c.known == 1u32 && c.inside == 0u32 && c.n == 0u32 && name_of(c.me) == "100000000000000001"
+}
+test "a channel that is too full" {
+    let all = KIM
+    for i in 10..40u64 { all.push(",${SAM.replace("0002", "00${i}")}") }
+    let c = Call {}
+    let _ = hears(mut c, channel_of(ROOM, "Full", all))
+    assert c.n == 24u32 && c.more == 7u32
+    let _ = hears(mut c, dispatch("VOICE_STATE_DELETE", SAM.replace("0002", "0039")))
+    assert c.n == 24u32 && c.more == 6u32
+    assert hears(mut c, dispatch("VOICE_STATE_DELETE", KIM)).contains("GET_SELECTED_VOICE_CHANNEL") && c.n == 23u32
+}
+test "what else Discord says" {
+    let c = Call {}
+    let _ = hears(mut c, dispatch("READY", "{\"v\":1}"))
+    assert c.step == C_READY
+    let _ = hears(mut c, "{\"cmd\":\"AUTHORIZE\",\"evt\":\"ERROR\",\"data\":{\"code\":5000,\"message\":\"OAuth2 Error: invalid_request: Missing \\\"redirect_uri\\\" in request.\"}}")
+    assert c.step == C_ADDRESS
+    let _ = hears(mut c, "{\"cmd\":\"AUTHORIZE\",\"evt\":\"ERROR\",\"data\":{\"code\":5000,\"message\":\"OAuth2 Error: access_denied: The resource owner denied the request\"}}")
+    assert c.step == C_NO
+    let _ = hears(mut c, "{\"cmd\":\"AUTHORIZE\",\"evt\":null,\"data\":{\"code\":\"aB3\"}}")
+    assert c.step == C_CODE && name_of(c.code) == "aB3"
+    let _ = hears(mut c, "{\"cmd\":\"AUTHENTICATE\",\"evt\":\"ERROR\",\"data\":{\"code\":4009}}")
+    assert c.step == C_OLD
+    let _ = hears(mut c, dispatch("VOICE_SETTINGS_UPDATE", "{\"deaf\":true,\"mute\":false}"))
+    assert c.deaf == 1u32 && c.mute == 0u32
+    let _ = hears(mut c, dispatch("VOICE_SETTINGS_UPDATE", "{\"mute\":true}"))
+    assert c.deaf == 1u32 && c.mute == 1u32
+    let _ = hears(mut c, "{\"cmd\":\"GET_SELECTED_VOICE_CHANNEL\",\"evt\":null,\"data\":null}")
+    assert c.known == 1u32 && c.inside == 0u32 && c.mute == 1u32
+    for t in ["", "x", "{", "[]", "{\"cmd\":1}", "null"] { let _ = hears(mut c, t); assert c.step == 0u32 }
+    let m = Told {}
+    let _ = talk_heard(mut c, mut m, std.bytes.of_str(dispatch("NOTIFICATION_CREATE", "{\"channel_id\":\"5\",\"title\":\"Kim\",\"body\":\"two\\nlines\"}")))
+    assert c.step == C_MESSAGE && name_of(m.title) == "Kim" && name_of(m.body) == "two lines" && name_of(m.channel) == "5"
+}
+test "what Discord is told" {
+    assert talk_say(SAY_MUTE, "") == "{\"cmd\":\"SET_VOICE_SETTINGS\",\"nonce\":\"SET_VOICE_SETTINGS\",\"args\":{\"mute\":true}}"
+    assert talk_say(SAY_HELLO, "123") == "{\"v\":1,\"client_id\":\"123\"}"
+    assert talk_say(SAY_TOKEN, "a\"b") == "" && talk_say(SAY_SHOW, "abc") == "" && talk_say(SAY_SHOW, ROOM).contains(ROOM)
+    assert talk_form(false, "1", "s&", "r") == "client_id=1&client_secret=s%26&grant_type=refresh_token&refresh_token=r"
+}

@@ -186,7 +186,7 @@ pub extern service Sys {
 
 @derive(Copy, Eq) pub enum Win { Bar }
 /// The island that is open as a panel, if any.
-@derive(Copy, Eq) pub enum Panel { None, Answer, Start, Menu, Controls, Music, Home, Days, Tray, Ai, T3, Weather }
+@derive(Copy, Eq) pub enum Panel { None, Answer, Voice, Start, Menu, Controls, Music, Home, Days, Tray, Ai, T3, Weather }
 pub enum Msg {
     None, Tick, Song, Press, Mute, Close, Shrink
     Show { panel: Panel }
@@ -234,6 +234,10 @@ pub enum Msg {
     NewsOff, NewsCopy
     /// Discord, where the user is in voice.
     VoiceShow
+    /// In voice: `DO_MUTE` and so on. And in the settings: the id of the user's app, off it goes, never again, and where to make one.
+    Talk { what: u32 }
+    TalkId { text: str }
+    TalkGo, TalkDrop, TalkSite
     /// Home, with its notifications in front, or away again. And one of its tabs.
     Bell
     HomeTab { to: u64 }
@@ -300,8 +304,8 @@ pub struct Shown { icon: Icon, image: ui.ImageId, tip: str }
 pub struct Task { info: TaskInfo, image: ui.ImageId, name: str }
 /// A row of Start. `app`: its place in `State.apps` and one, or 0. `side`: of its icon, once it is there.
 pub struct Row { app: u64, image: ui.ImageId, side: u32, name: str, place: str, big: bool = false }
-/// `color`: what its picture is mostly of, 0xRRGGBB.
-pub struct Note { info: NoteInfo, image: ui.ImageId, color: u32, app: str, title: str, body: str, hint: str }
+/// `color`: what its picture is mostly of, 0xRRGGBB. `since`: when it came, if it is from Discord itself, and its `channel` there.
+pub struct Note { info: NoteInfo, image: ui.ImageId, color: u32, app: str, title: str, body: str, hint: str, since: u64 = 0, channel: str = "" }
 pub struct Player { id: u32, active: bool, volume: f32, muted: bool, image: ui.ImageId, name: str }
 pub struct Clip { info: ClipInfo, image: ui.ImageId, text: str }
 /// `at`: minutes after midnight, or -1 for the whole day.
@@ -406,11 +410,17 @@ pub struct State {
     sent: u32 = 0
     /// What `Desk.voice` says.
     voice: u32 = 0
+    /// The voice channel, how the connection to Discord is, how many messages it has told of, and the id that is typed in the settings.
+    call: Call = Call {}
+    talk: u32 = 0
+    talk_rev: u32 = 0
+    told: u32 = 0
+    talk_id: str = ""
     /// Home shows: 0 the overview, 1 the notifications, 2 the settings.
     home_tab: u64 = 0
     /// What `Desk.quiet` says, while the notifications are on screen.
     quiet: u32 = 0
-    set: [u32; 42] = [0u32; 42]
+    set: [u32; 43] = [0u32; 43]
     page: u64 = 0
     /// What the island of the clock holds: the calendar, or the controls.
     clock_is: Panel = .Days
@@ -511,7 +521,7 @@ pub struct State {
 }
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.6.24"
+const VERSION: str = "0.6.25"
 const WIDE: f32 = 2900.0
 /// Rows that fit in Start.
 const ROWS: u64 = 10
@@ -604,7 +614,9 @@ fn sync_notes(mut s: State, mut sh: ui.Window) needs { Desk, User32, ui.WindowHo
         for n in next { if n.info.id == o.info.id { kept = true } }
         if !kept { sh.release_image(o.image) }
     }
+    for n in s.notes { if n.since != 0 { next.push(n.clone()) } }
     s.notes = move next
+    place_told(mut s.notes)
     let there: Vec<u32> = [0u32]
     for n in s.notes { there.push(n.info.id) }
     s.news = s.news.filter({ n => there.any({ i => i == n.id }) })
@@ -1014,7 +1026,7 @@ fn pressed(s: State, key: u32) -> Msg {
     .None
 }
 
-fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Sky, User32, Sys, Apps, Desk, Clips, Net, Far, Files, Update, Ai, T3, Log, Cli } {
+fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Sky, User32, Sys, Apps, Desk, Clips, Net, Far, Files, Update, Ai, T3, Talk, Log, Cli } {
     match m {
         .None => {}
         .Step { way } => {
@@ -1183,7 +1195,27 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Sky, User32, Sys, 
             // Back to typing.
             s.focus = true
         }
-        .PassGo => if s.open == .Home && s.page == PAGE_T3 {
+        .Talk { what } => {
+            if what == DO_MUTE {
+                s.call.mute = if s.call.mute == 0u32 { 1u32 } else { 0u32 }
+                Talk.act(if s.call.mute != 0u32 { SAY_MUTE } else { SAY_UNMUTE }, [])
+            } else if what == DO_DEAF {
+                s.call.deaf = if s.call.deaf == 0u32 { 1u32 } else { 0u32 }
+                Talk.act(if s.call.deaf != 0u32 { SAY_DEAF } else { SAY_HEAR }, [])
+            } else {
+                Talk.act(SAY_LEAVE, [])
+                s.open = .None
+            }
+        }
+        .TalkId { text } => { s.talk_id = move text }
+        .TalkGo => talk_go(mut s)
+        .TalkDrop => {
+            Talk.drop()
+            s.talk_id = ""
+            s.pass = ""
+        }
+        .TalkSite => Log.link(std.bytes.of_str("https://discord.com/developers/applications"))
+        .PassGo => if s.open == .Home && s.page == PAGE_TALK { talk_go(mut s) } else if s.open == .Home && s.page == PAGE_T3 {
             if T3.pair(std.bytes.of_str(s.pass.trim())) != 0u32 { s.pass = ""; s.pairing = PAIR_BUSY } else if s.pass.trim().len() > 0 { s.pairing = PAIR_NONSENSE }
         } else if s.open == .Home {
             if good_key(s.pass.trim()) && Ai.key(std.bytes.of_str(s.pass.trim())) != 0u32 { s.go_key = true }
@@ -1210,6 +1242,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Sky, User32, Sys, 
         .Tick => {
             look(mut s)
             look_ahead(mut s)
+            let _ = age_told(mut s)
             Sys.make_way()
             if has(s, P_AI) || has(s, P_T3) { s.ai_now = Ai.now() }
             if has(s, P_UPDATES) { Update.look(std.bytes.of_str(VERSION), 0u32) }
@@ -1388,7 +1421,8 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Sky, User32, Sys, 
         }
         .MonthMove { by } => { s.month += by }
         .Note { id, what } => {
-            Desk.note(id, what, [])
+            if id >= TOLD_FIRST { told_do(mut s, id, what) } else { Desk.note(id, what, []) }
+            if id == 0u32 && what == 2u32 { s.notes = s.notes.filter({ n => n.since == 0 }) }
             if what == 0u32 || what >= 10u32 || s.open == .Answer { s.open = .None }
             s.news = s.news.filter({ n => n.id != id || n.id == 0u32 })
         }
@@ -1516,7 +1550,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Sky, User32, Sys, 
 fn follow(mut s: State, host: u64) needs { Sys, Apps, Net, Far, Files, Ai, T3, Log, Cli } {
     // Home has it all; only what waits for the user is still there afterwards.
     if s.open == .Home && telling(s) { s.news = s.news.filter({ n => news_stays(n) }) }
-    if s.open == .Home || s.open == .Answer { s.home_is = s.open }
+    if s.open == .Home || s.open == .Answer || s.open == .Voice { s.home_is = s.open }
     if Sys.left() != 0u32 { s.open = .None }
     if s.open != s.was_open {
         if s.open != .None {
@@ -1554,7 +1588,7 @@ fn follow(mut s: State, host: u64) needs { Sys, Apps, Net, Far, Files, Ai, T3, L
 }
 
 pub fn main() -> u8 {
-    provide { Sky, ui.WindowHost, User32, Sys, Apps, Desk, Clips, Net, Far, Order, Files, Update, Ai, T3, Log, Cli } {
+    provide { Sky, ui.WindowHost, User32, Sys, Apps, Desk, Clips, Net, Far, Order, Files, Update, Ai, T3, Talk, Log, Cli } {
         if Desk.helper() != 0u32 { return 0u8 }
         let r = ui.app.Runner.open<Win, Msg>()
         defer r.close()
@@ -1722,6 +1756,10 @@ pub fn main() -> u8 {
             }
             if s.skies_big[0].is_none() && s.open == .Weather {
                 r.with_window(.Bar, |mut sh| { for k in 0..SKY_PICS { s.skies_big[k] = sh.replace_image(s.skies_big[k], sky_pixels(k, SKY_LARGE), SKY_LARGE, SKY_LARGE) } })
+                r.invalidate(.Bar)
+            }
+            if Talk.rev() != s.talk_rev {
+                sync_talk(mut s)
                 r.invalidate(.Bar)
             }
             if T3.rev() != s.t3_rev {

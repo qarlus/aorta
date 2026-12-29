@@ -33,6 +33,20 @@ fn put(mut out: [u8], s: str) {
     for i in n..out.len() { out[i] = 0u8 }
 }
 
+/// The first `n` characters of `t`.
+fn letters_in(t: str, n: u64) -> str {
+    let b = std.bytes.of_str(t)
+    let at: u64 = 0
+    let k: u64 = 0
+    while at < b.len() && k < n {
+        at += 1
+        while at < b.len() && (b[at] & 192u8) == 128u8 { at += 1 }
+        k += 1
+    }
+    t[0..at].clone()
+}
+test "the first letters" { assert letters_in("Élise", 1) == "É" && letters_in("ab", 5) == "ab" && letters_in("", 1) == "" && letters_in("😀x", 1) == "😀" }
+
 /// What to call somebody: "karl-" and "KARL Smith" are both Karl. Nothing for a name without letters.
 fn first_name(full: str) -> str {
     for word in full.split(" ") {

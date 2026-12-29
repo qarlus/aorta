@@ -2,11 +2,12 @@
 namespace aorta
 
 const PAGE_W: f32 = HOME_W - 32.0 - 162.0 - 14.0
-const PAGES: [str; 10] = ["Bar", "Pills", "AI Usage", "T3 Code", "Look", "Clock", "Weather", "Keys and mouse", "Notifications", "About"]
+const PAGES: [str; 11] = ["Bar", "Pills", "AI Usage", "T3 Code", "Look", "Clock", "Weather", "Keys and mouse", "Notifications", "Discord", "About"]
 const PAGE_SKY: u64 = 6
 const PAGE_NOTES: u64 = 8
-const PAGE_ABOUT: u64 = 9
-const PAGE_ICONS: [str; 10] = ["display", "list.bullet", "chart.bar", "chevron.left.forwardslash.chevron.right", "circle.lefthalf.filled", "timer", "sun.max", "globe", "bell", "gear"]
+const PAGE_TALK: u64 = 9
+const PAGE_ABOUT: u64 = 10
+const PAGE_ICONS: [str; 11] = ["display", "list.bullet", "chart.bar", "chevron.left.forwardslash.chevron.right", "circle.lefthalf.filled", "timer", "sun.max", "globe", "bell", "mic", "gear"]
 
 /// The C side has a copy of them, because its threads need some.
 fn load_prefs(mut s: State) needs { Sys, Desk } {
@@ -197,8 +198,7 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
         flip(mut v, s, "bell", "Notifications in Home", "A tab of its own, and a bell in the pill while some wait", P_BELL)
         flip(mut v, s, "news", "Home tells what happens", "New messages, agents that need you, a timer that is over", P_NEWS)
         if has(s, P_NEWS) { flip(mut v, s, "always", "During do not disturb too", "Then Windows' own pop-ups stay away, and Home still tells", P_ALWAYS) }
-        flip(mut v, s, "voice", "In voice on Discord", "Home says so, and for how long", P_VOICE)
-    } else {
+    } else if s.page == PAGE_TALK { talk_page(mut v, s) } else {
         v.row("name", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), gap: 4.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
             about(mut v, "Aorta ${VERSION}", update_words(s), 270.0)
             v.space()
@@ -247,6 +247,7 @@ fn doing_now(s: State) -> str {
         .Music => "music"
         .Home => if s.home_tab == 2 { "settings (${PAGES[s.page]})" } else { "Home (tab ${s.home_tab})" }
         .Answer => "a notification"
+        .Voice => "the voice channel"
         .Days => "the calendar"
         .Tray => "background programs"
         .Ai => "AI Usage"

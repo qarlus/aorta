@@ -17,11 +17,11 @@ const GAP: f32 = 8.0
 }
 
 fn panel_of(s: State, k: u64) -> Panel {
-    if k == B_START { .Start } else if k == B_HOME { if s.open == .Home || s.open == .Answer { s.open } else { s.home_is } } else if k == B_MUSIC { .Music } else if k == B_TRAY { .Tray } else if k == B_CLOCK { s.clock_is } else if k == B_AI { .Ai } else if k == B_T3 { .T3 } else { .None }
+    if k == B_START { .Start } else if k == B_HOME { if s.open == .Home || s.open == .Answer || s.open == .Voice { s.open } else { s.home_is } } else if k == B_MUSIC { .Music } else if k == B_TRAY { .Tray } else if k == B_CLOCK { s.clock_is } else if k == B_AI { .Ai } else if k == B_T3 { .T3 } else { .None }
 }
 
 fn shown(s: State, k: u64) -> bool {
-    if k == B_START { s.rev > 0u32 } else if k == B_APPS { s.tasks.len() > 0 } else if k == B_MUSIC { s.sys.has_media != 0u32 && has(s, P_MUSIC) } else if k == B_TRAY { s.tray.len() > 0 && has(s, P_TRAY) } else if k == B_HOME { has(s, P_HOME) || s.open == .Home || s.open == .Answer || telling(s) || s.voice != 0u32 } else if k == B_AI { has(s, P_AI) && (ai_count(s) > 0 || s.open == .Ai) } else if k == B_T3 { t3_shown(s) } else { true }
+    if k == B_START { s.rev > 0u32 } else if k == B_APPS { s.tasks.len() > 0 } else if k == B_MUSIC { s.sys.has_media != 0u32 && has(s, P_MUSIC) } else if k == B_TRAY { s.tray.len() > 0 && has(s, P_TRAY) } else if k == B_HOME { has(s, P_HOME) || s.open == .Home || s.open == .Answer || s.open == .Voice || telling(s) || s.voice != 0u32 } else if k == B_AI { has(s, P_AI) && (ai_count(s) > 0 || s.open == .Ai) } else if k == B_T3 { t3_shown(s) } else { true }
 }
 
 /// How wide a pill wants to be, closed.
@@ -56,7 +56,7 @@ fn rest_of(mut v: ui.View<Msg>, s: State, k: u64) -> f32 {
 
 fn size_of(mut v: ui.View<Msg>, s: State, k: u64) -> ui.Size {
     if k == B_START { return ui.Size { w: START_W, h: start_height() } }
-    if k == B_HOME { return if panel_of(s, k) == .Answer { ui.Size { w: ANSWER_W, h: answer_height(mut v, s) } } else { ui.Size { w: HOME_W, h: HOME_H } } }
+    if k == B_HOME { return if panel_of(s, k) == .Answer { ui.Size { w: ANSWER_W, h: answer_height(mut v, s) } } else if panel_of(s, k) == .Voice { ui.Size { w: VOICE_W, h: voice_height(s) } } else { ui.Size { w: HOME_W, h: HOME_H } } }
     if k == B_MUSIC { return ui.Size { w: 340.0, h: if s.song[1] > 0.0 { 526.0 } else { 486.0 } } }
     if k == B_AI { return ui.Size { w: AI_W, h: ai_height(s) } }
     if k == B_T3 { return ui.Size { w: T3_W, h: t3_height(s) } }
@@ -204,16 +204,11 @@ fn pill(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape) {
                 v.row("first", ui.Box { w: .Hug, align: .Center, pad: lead }) { mut v => v.rect("dot", ui.Box { w: .Fixed(even(s, 8.0)), h: .Fixed(even(s, 8.0)), style: v.style(ui.Style { corners: .Circle, bg: .Some(accent(s)) }) }) }
             }
             if s.voice != 0u32 {
-                let (name, time) = voice_widths(mut v, s)
                 let side = if left > 0.0 { 0.0 } else { lead.left }
-                v.row("voice", ui.Box { w: .Fixed(words + side), align: .Center, pad: ui.Insets { left: side, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
-                    v.row("i", ui.Box { w: .Fixed(even(s, 18.0) + z(s, 6.0)) }) { mut v => sign(mut v, "s", "mic.fill", even(s, 14.0), green()) }
-                    v.row("n", ui.Box { w: .Fixed(name + z(s, 8.0)) }) { mut v => line(mut v, "t", IN_VOICE, type_pt(s), ui.FACE_SEMIBOLD, white(0.95)) }
-                    v.row("t", ui.Box { w: .Fixed(time) }) { mut v => line(mut v, "t", long_text(s.voice - 1u32), type_pt(s), 0u8, white(0.6)) }
-                }
+                v.row("voice", ui.Box { w: .Fixed(words + side), align: .Center, pad: ui.Insets { left: side, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v => voice_pill(mut v, s, p) }
             } else { v.row("hello", ui.Box { w: .Fixed(words) }) { mut v => line(mut v, "t", hello(s), type_pt(s), ui.FACE_SEMIBOLD, white(0.95)) } }
             if has_bell(s) { bell(mut v, s, p) }
-        }, { mut v, q => if panel_of(s, B_HOME) == .Answer { answer_panel(mut v, s, q) } else { home_panel(mut v, s, q) } })
+        }, { mut v, q => if panel_of(s, B_HOME) == .Answer { answer_panel(mut v, s, q) } else if panel_of(s, B_HOME) == .Voice { voice_panel(mut v, s, q) } else { home_panel(mut v, s, q) } })
     }
 }
 
@@ -245,15 +240,15 @@ fn hello(s: State) -> str { if s.name.len() > 0 { "${greeting(s.now.hour)}, ${s.
 fn home_widths(mut v: ui.View<Msg>, s: State) -> (f32, f32) {
     let left: f32 = if s.ends != 0 || s.left != s.whole { wide_time(mut v, s, countdown(s), 90.0) } else { 0.0 }
     if s.voice == 0u32 { return (left, wide(mut v, s, hello(s), 220.0)) }
-    let (name, time) = voice_widths(mut v, s)
-    (left, even(s, 18.0) + z(s, 6.0) + name + z(s, 8.0) + time)
+    let w = voice_parts(mut v, s)
+    (left, w[0] + w[1] + w[2] + w[3])
 }
 const IN_VOICE: str = "In voice"
 /// What it says in voice, and for how long: with the room of the widest digits, so that nothing moves every minute.
 fn voice_widths(mut v: ui.View<Msg>, s: State) -> (f32, f32) {
     let wide_one = ""
     for b in std.bytes.of_str(long_text(s.voice - 1u32)) { if b >= '0' && b <= '9' { wide_one.push("0") } else { wide_one.push_byte(b) } }
-    (wide(mut v, s, IN_VOICE, 100.0), wide(mut v, s, wide_one, 100.0))
+    (wide(mut v, s, if connected(s) { call_name(s) } else { IN_VOICE }, 140.0), wide(mut v, s, wide_one, 100.0))
 }
 
 /// How many signs the controls have in the bar, the arrow to all of them included.

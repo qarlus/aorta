@@ -250,8 +250,9 @@ static bool prove(const Peer *p, const char *method, const char *url, const char
     return ok && _snprintf_s(head + at, cap - at, _TRUNCATE, token ? "DPoP: %s.%s\r\nAuthorization: DPoP %s\r\n" : "DPoP: %s.%s\r\n", said, letters, token) > 0;
 }
 // The answer, to be freed, and its number. 0: nobody answered.
-static int call(const char *method, const char *url, const char *head, const char *body, char **answer, size_t *len) {
-    static HINTERNET s;
+int bar_web(const char *method, const char *url, const char *head, const char *body, char **answer, size_t *len) {
+    static HINTERNET volatile g_web;
+    HINTERNET s = g_web;
     wchar_t at[400], host[256], verb[8];
     URL_COMPONENTS u = { .dwStructSize = sizeof u, .lpszHostName = host, .dwHostNameLength = ARRAYSIZE(host), .dwUrlPathLength = (DWORD)-1 };
     HINTERNET c = NULL, r = NULL;
@@ -263,6 +264,9 @@ static int call(const char *method, const char *url, const char *head, const cha
         s = WinHttpOpen(L"Aorta", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, NULL, NULL, 0);
         if (s) (void)WinHttpSetTimeouts(s, 6000, 6000, 10000, 10000);
         if (s) (void)WinHttpSetOption(s, WINHTTP_OPTION_DECOMPRESSION, &packed, sizeof packed);
+        // Another thread may have been here in the meantime.
+        HINTERNET first = s ? InterlockedCompareExchangePointer(&g_web, s, NULL) : NULL;
+        if (first) { (void)WinHttpCloseHandle(s); s = first; }
     }
     if (!s || swprintf_s(at, ARRAYSIZE(at), L"%hs", url) < 0 || !WinHttpCrackUrl(at, 0, 0, &u)) return 0;
     (void)swprintf_s(verb, ARRAYSIZE(verb), L"%hs", method);
@@ -306,7 +310,7 @@ static int trade(Peer *p, bool first, const char *what) {
     int code = 0;
     (void)_snprintf_s(url, sizeof url, _TRUNCATE, "%soauth/token", p->address);
     form[aorta_t3_form(first, TEXT_OF(what), (uint8_t *)form, sizeof form - 1)] = 0;
-    if (form[0] && prove(p, "POST", url, NULL, head, sizeof head)) code = call("POST", url, head, form, &t, &n);
+    if (form[0] && prove(p, "POST", url, NULL, head, sizeof head)) code = bar_web("POST", url, head, form, &t, &n);
     if (code == 200) {
         int64_t until = 0;
         static char token[TOKEN];
@@ -324,7 +328,7 @@ static bool who_is(Peer *p) {
     char url[300], *t = NULL;
     size_t n = 0;
     (void)_snprintf_s(url, sizeof url, _TRUNCATE, "%s.well-known/t3/environment", p->address);
-    bool ok = call("GET", url, "", NULL, &t, &n) == 200 && aorta_t3_about((const uint8_t *)t, n, (uint8_t *)p->id, sizeof p->id, (uint8_t *)p->name, sizeof p->name);
+    bool ok = bar_web("GET", url, "", NULL, &t, &n) == 200 && aorta_t3_about((const uint8_t *)t, n, (uint8_t *)p->id, sizeof p->id, (uint8_t *)p->name, sizeof p->name);
     free(t);
     return ok;
 }
@@ -416,7 +420,7 @@ static bool read_lists(uint32_t peer) {
         (void)strcpy_s(head, sizeof head, "x-t3-orchestration-protocol: 2\r\n");
         (void)_snprintf_s(url, sizeof url, _TRUNCATE, "%s%s", p->address, path);
         (void)_snprintf_s(full, sizeof full, _TRUNCATE, "%s?deferWork=1", url);
-        int code = prove(p, "GET", url, p->token, head, sizeof head) ? call("GET", full, head, NULL, &t, &len) : 0;
+        int code = prove(p, "GET", url, p->token, head, sizeof head) ? bar_web("GET", full, head, NULL, &t, &len) : 0;
         SecureZeroMemory(head, sizeof head);
         size_t n = code == 200 ? aorta_t3_tasks((const uint8_t *)t, len, list, sizeof list) : 0;
         free(t);
@@ -471,7 +475,7 @@ static uint32_t read_far(Peer *p, uint32_t site, BarAgent rows[ROWS], uint32_t *
         (void)strcpy_s(head, sizeof head, "x-t3-orchestration-protocol: 2\r\n");
         (void)_snprintf_s(url, sizeof url, _TRUNCATE, "%sapi/orchestration/shell", p->address);
         (void)_snprintf_s(full, sizeof full, _TRUNCATE, "%s?omitIdleSubagents=1&omitOlderSettled=1", url);
-        int code = prove(p, "GET", url, p->token, head, sizeof head) ? call("GET", full, head, NULL, &t, &len) : 0;
+        int code = prove(p, "GET", url, p->token, head, sizeof head) ? bar_web("GET", full, head, NULL, &t, &len) : 0;
         SecureZeroMemory(head, sizeof head);
         size_t got = code == 200 ? aorta_t3_threads((const uint8_t *)t, len, now_s(), site, rows, ROWS) : 0;
         g_overs = code == 200 && got <= ROWS ? (uint32_t)aorta_t3_results((const uint8_t *)t, len, now_s(), g_over, RESULTS) : 0;
