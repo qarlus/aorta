@@ -28,7 +28,15 @@ While it runs, the Windows taskbar is out of the way. It comes back as soon as t
 
 If the bar ever ends by itself, Settings → About says when. **Report** opens a GitHub issue with everything filled in: what stopped it, the calls that led there, the version, for how long it had run and which panel was open. You read it and send it, or not; nothing goes out by itself, and nothing of what the panels showed is in it. `tools\where.ps1` turns the numbers in such a log into names of functions.
 
-The **task manager** is a window and a program of its own, which runs only while it is open; a right click on the bar opens it too. It has the pages of Windows' own but for the app history: processes by app, performance, startup apps, users, details and services. From there you can end a program or all it has started, set its priority, its processors or efficiency mode, write a memory dump, stop and start services, switch off what starts with Windows, and run something new. A right click on the headings picks the columns. How much each program sends over the network is only known to it as administrator; *Settings* there restarts it as one. Ctrl+Shift+Esc still opens Windows' own.
+The **task manager** is a window and a program of its own, which runs only while it is open. Ctrl+Shift+Esc opens it (*Settings*, *Keys and mouse* gives that back to Windows), and so does a right click on the bar.
+
+- **Processes** by app. What an app has started, such as Node, Git and terminals, stands under it and counts for it, and Windows itself is one line at the end. A line at the top says what slows the PC down, or that nothing does.
+- **Ports:** which program listens on which port, whether only this PC can reach it, what started it, and a way to open it in the browser or end it.
+- **Servers:** the ones of the bar, with processor, memory and disk on a page of their own.
+- **Locked files:** drop a file or folder that can't be deleted on the window, and it says which programs hold it.
+- **Performance**, **Startup apps**, **Details** and **Services** as in Windows' own, and **Users** when somebody else is signed in too.
+
+From there you can end a program alone or with all it has started, pause it, close and reopen it, set its priority, its processors or efficiency mode, write a memory dump, stop and start services, switch off what starts with Windows, and run something new. A right click on the headings picks the columns. How much each program sends over the network is only told to an administrator; *Settings* there restarts it as one, and the column shows up.
 
 Aorta is small and quick: a program of 3.5 MB that uses about 11 MB of memory of its own at rest, and draws on the processor instead of the graphics card.
 

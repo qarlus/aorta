@@ -164,6 +164,7 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
         }
         choice(mut v, s, "hide", "Hide the bar", "Touch the edge to bring it out", P_HIDE, ["Never", "Always", "If covered"], 78.0)
         flip(mut v, s, "room", "Keep windows clear of it", if has(s, P_HIDE) { "Only while the bar never hides" } else { "A maximised window stops at the bar" }, P_ROOM)
+        flip(mut v, s, "peek", "Window previews", "While the pointer rests on an app", P_PEEK)
     } else if s.page == 1 {
         flip(mut v, s, "center", "Keep Home in the exact middle", if has(s, P_CENTER) && home_at_end(s) { "While it has pills on both sides" } else { "Otherwise the bar as a whole is centred" }, P_CENTER)
         for i in 0..s.order.len() { pill_row(mut v, s, i) }
@@ -183,10 +184,10 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
         flip(mut v, s, "win", "The Windows key opens Start here", "Ctrl+Esc too", P_WIN)
         flip(mut v, s, "keys", "Shortcuts", "Win+1 to 9: apps. Win+A, N, B, S: sound, notifications, icons, search", P_KEYS)
         flip(mut v, s, "switch", "Alt+Tab", "Type to find a window, Del closes one. Off: Windows' own", P_SWITCH)
+        flip(mut v, s, "tasks", "Ctrl+Shift+Esc opens this task manager", "Off: Windows' own", P_TASKS)
         flip(mut v, s, "clips", "Clipboard history", "Win+V. Forgotten when Aorta ends, except what you pin", P_CLIPS)
         flip(mut v, s, "drives", "Find files on every drive", "Aorta keeps a list of their names on this PC", P_DRIVES)
         flip(mut v, s, "recent", "Recent files in Start", "The ones Windows keeps a list of", P_RECENT)
-        flip(mut v, s, "peek", "Window previews", "While the pointer rests on an app", P_PEEK)
         choice(mut v, s, "middle", "Middle click on an app", "", P_MIDDLE, ["New window", "Close it"], 92.0)
     } else if s.page == PAGE_NOTES {
         if s.quiet == 2u32 {

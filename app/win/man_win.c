@@ -6,6 +6,7 @@
 #include <shlobj.h>
 #include <sddl.h>
 #include <dbghelp.h>
+#include <appmodel.h>
 #include <processthreadsapi.h>
 #include <stdio.h>
 
@@ -292,7 +293,7 @@ static DWORD WINAPI run(void *none) {
         if (every > 0 || again || turn < 2) {
             if (turn < 2 || again || page == 5 || turn % 10 == 0) man_services();
             sample();
-            if (page == 3 || again) man_sessions();
+            if (page == 3 || again || turn % 10 == 0) man_sessions();
             if (page == 2 && (again || turn % 5 == 0)) man_starts();
             (void)InterlockedIncrement(&g_rev);
             bar_changed();
@@ -362,6 +363,13 @@ uint64_t bar_man_text(uint32_t which, uint32_t id, uint8_t *out, size_t cap) {
     int n = WideCharToMultiByte(CP_UTF8, 0, t, -1, (char *)out, (int)cap, NULL, NULL);
     return n > 0 ? (uint64_t)n - 1 : 0;
 }
+bool man_path(uint32_t file, wchar_t out[MAX_PATH]) {
+    out[0] = 0;
+    AcquireSRWLockShared(&g_mu);
+    if (file > 0 && (int)file <= g_file_n) (void)wcsncpy_s(out, MAX_PATH, g_files[file - 1].path, _TRUNCATE);
+    ReleaseSRWLockShared(&g_mu);
+    return out[0] != 0;
+}
 uint32_t bar_man_said_rev(void) { return (uint32_t)g_said_rev; }
 uint64_t bar_man_said(uint32_t *code, uint8_t *out, size_t cap) {
     AcquireSRWLockShared(&g_mu);
@@ -375,15 +383,21 @@ uint64_t bar_man_said(uint32_t *code, uint8_t *out, size_t cap) {
 
 static BOOL CALLBACK other(HWND h, LPARAM l) { if (GetPropW(h, L"AortaTasks") && h != g_host) { *(HWND *)l = h; return FALSE; } return TRUE; }
 // Whether this program is to be the task manager. If one is open already, that comes to the front: 2.
+// Windows only lets a program in front that has just had some input: any will do.
+static void in_front(HWND h) {
+    INPUT nothing = { .type = INPUT_MOUSE };
+    if (GetForegroundWindow() == h) return;
+    if (SendInput(1, &nothing, sizeof nothing) == 1) (void)SetForegroundWindow(h); else SwitchToThisWindow(h, TRUE);
+}
 uint32_t bar_man_asked(void) {
     HWND there = NULL;
     const wchar_t *a = wcsstr(GetCommandLineW(), L"--tasks");
     if (!a) return 0;
-    if (wcsstr(a, L"--instead")) return 1;        // Of one that is about to close
+    if (wcsstr(a, L"--instead")) { (void)SetEnvironmentVariableW(L"BLOOD_UI_PAINT_ON_CPU", L"1"); return 1; }        // Of one that is about to close
     (void)EnumWindows(other, (LPARAM)&there);
-    if (!there) return 1;
+    if (!there) { (void)SetEnvironmentVariableW(L"BLOOD_UI_PAINT_ON_CPU", L"1"); return 1; } // The graphics card's driver alone takes 100 MB.
     if (IsIconic(there)) (void)ShowWindow(there, SW_RESTORE);
-    (void)SetForegroundWindow(there);
+    in_front(there);
     return 2;
 }
 void bar_man_host(uint64_t h, uint32_t top) {
@@ -392,9 +406,12 @@ void bar_man_host(uint64_t h, uint32_t top) {
     if (!to) return;
     if (g_host != to) {
         HINSTANCE me = GetModuleHandleW(NULL);
+        (void)SetEnvironmentVariableW(L"BLOOD_UI_PAINT_ON_CPU", NULL); // Not for what is started from here
         g_host = to; (void)SetPropW(to, L"AortaTasks", (HANDLE)1); was = 0;
         (void)SendMessageW(to, WM_SETICON, ICON_BIG, (LPARAM)LoadImageW(me, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0));
         (void)SendMessageW(to, WM_SETICON, ICON_SMALL, (LPARAM)LoadImageW(me, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
+        man_drops(to);
+        in_front(to);
     }
     if (was != (int)top) { was = (int)top; (void)SetWindowPos(to, top ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
 }
@@ -429,7 +446,7 @@ void bar_man_open(void) {
 
 // ---- What can be done with a process ----
 
-enum { DO_END = 1, DO_TREE, DO_PRIORITY, DO_CORES, DO_SAVE, DO_WAKE, DO_DUMP, DO_FOLDER, DO_ABOUT, DO_SHOW, DO_CLOSE, DO_AGAIN };
+enum { DO_END = 1, DO_TREE, DO_PRIORITY, DO_CORES, DO_SAVE, DO_WAKE, DO_DUMP, DO_FOLDER, DO_ABOUT, DO_SHOW, DO_CLOSE, DO_AGAIN, DO_PAUSE, DO_RESUME, DO_REDO };
 typedef struct Job { uint32_t what, pid; uint64_t born, arg; } Job;
 
 static ManProc *copy(uint32_t *n) {
@@ -490,6 +507,75 @@ static void in_folder(const wchar_t *path) {
     PIDLIST_ABSOLUTE id = ILCreateFromPathW(path);
     if (id) { (void)SHOpenFolderAndSelectItems(id, 0, NULL, 0); ILFree(id); }
 }
+static DWORD hold(const ManProc *r, bool on) {
+    typedef LONG (NTAPI *Do)(HANDLE);
+    Do f = (Do)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), on ? "NtSuspendProcess" : "NtResumeProcess");
+    if (r->pid == GetCurrentProcessId()) return 0;
+    HANDLE p = open_it(r->pid, r->born, PROCESS_SUSPEND_RESUME);
+    if (!p) return GetLastError();
+    DWORD e = f && f(p) >= 0 ? 0 : ERROR_ACCESS_DENIED;
+    (void)CloseHandle(p);
+    return e;
+}
+static BOOL CALLBACK any(HWND h, LPARAM to) { uint32_t *q = (uint32_t *)to; DWORD p; (void)GetWindowThreadProcessId(h, &p); if (p == q[0] && bar_has_button(h)) { q[1] = 1; return FALSE; } return TRUE; }
+static bool windows_of(uint32_t pid) { uint32_t q[2] = { pid, 0 }; (void)EnumWindows(any, (LPARAM)q); return q[1] != 0; }
+// Starts it as the user, also when we are an administrator: the program wasn't one.
+static DWORD start_plain(const wchar_t *path, wchar_t *line, const wchar_t *dir, bool admin) {
+    STARTUPINFOW si = { .cb = sizeof si };
+    PROCESS_INFORMATION pi = { 0 };
+    BOOL ok = FALSE;
+    if (IsUserAnAdmin() && !admin) {
+        DWORD shell = 0;
+        HANDLE p = NULL, t = NULL, own = NULL;
+        (void)GetWindowThreadProcessId(GetShellWindow(), &shell);
+        ok = shell && (p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, shell)) != NULL && OpenProcessToken(p, TOKEN_DUPLICATE, &t) && DuplicateTokenEx(t, TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY | TOKEN_DUPLICATE | TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID, NULL, SecurityImpersonation, TokenPrimary, &own)
+            && CreateProcessWithTokenW(own, 0, path, line, 0, NULL, dir, &si, &pi);
+        DWORD e = ok ? 0 : GetLastError();
+        if (own) (void)CloseHandle(own);
+        if (t) (void)CloseHandle(t);
+        if (p) (void)CloseHandle(p);
+        SetLastError(e);
+    } else ok = CreateProcessW(path, line, NULL, NULL, FALSE, CREATE_NEW_CONSOLE, NULL, dir, &si, &pi);
+    if (!ok) return GetLastError() ? GetLastError() : ERROR_GEN_FAILURE;
+    (void)CloseHandle(pi.hThread); (void)CloseHandle(pi.hProcess);
+    return 0;
+}
+// Closes a program as its X would, and starts it again the way it was started. If it asks something first, it stays.
+static DWORD redo(const ManProc *r, const wchar_t *path, const wchar_t *name, wchar_t say[260]) {
+    static const wchar_t apps[] = L"\\WindowsApps\\";
+    wchar_t line[4096] = L"", id[200] = L"", dir[MAX_PATH];
+    uint8_t text[8192];
+    UINT32 idn = ARRAYSIZE(id);
+    int n = MultiByteToWideChar(CP_UTF8, 0, (const char *)text, (int)bar_man_text(2, r->pid, text, sizeof text), line, 4095);
+    line[n > 0 ? n : 0] = 0;
+    if (!path[0]) return ERROR_ACCESS_DENIED;
+    if (!line[0]) (void)swprintf_s(line, 4096, L"\"%s\"", path);
+    (void)wcscpy_s(dir, MAX_PATH, path);
+    wchar_t *slash = wcsrchr(dir, L'\\');
+    if (slash) *slash = 0;
+    HANDLE p = open_it(r->pid, r->born, PROCESS_TERMINATE | SYNCHRONIZE);
+    if (!p) return GetLastError();
+    LONG store = GetApplicationUserModelId(p, &idn, id);
+    bool gone = false;
+    if (windows_of(r->pid)) {
+        (void)EnumWindows(shut, (LPARAM)r->pid);
+        for (int i = 0; i < 60 && !gone; i++) { gone = WaitForSingleObject(p, 100) == WAIT_OBJECT_0; if (i > 20 && !windows_of(r->pid)) break; }
+        if (!gone && windows_of(r->pid)) { (void)CloseHandle(p); (void)swprintf_s(say, 260, L"%.80s is still open. It may be asking you something", name); man_say(0, say); return 0; }
+    }
+    // Without windows there is nothing left to lose.
+    DWORD e = gone || TerminateProcess(p, 1) ? 0 : GetLastError();
+    if (!e) (void)WaitForSingleObject(p, 5000);
+    (void)CloseHandle(p);
+    if (e) return e;
+    Sleep(300);                                   // Its helpers go after it; some look for each other when they start.
+    if (store == ERROR_SUCCESS && id[0] && wcsstr(path, apps)) {
+        wchar_t to[260];
+        (void)swprintf_s(to, 260, L"shell:AppsFolder\\%s", id);
+        e = (INT_PTR)ShellExecuteW(NULL, NULL, to, NULL, NULL, SW_SHOWNORMAL) > 32 ? 0 : ERROR_FILE_NOT_FOUND;
+    } else e = start_plain(path, line, dir, (r->flags & M_ADMIN) != 0);
+    if (!e) { (void)swprintf_s(say, 260, L"%.80s has started again", name); man_say(0, say); }
+    return e;
+}
 static DWORD WINAPI work(void *arg) {
     Job j = *(Job *)arg;
     free(arg);
@@ -529,6 +615,8 @@ static DWORD WINAPI work(void *arg) {
         e = end_one(r);
         for (int i = 0; i < 40 && !e; i++) { Sleep(100); if (i > 5 && GetShellWindow()) break; if (i == 39) (void)ShellExecuteW(NULL, NULL, L"explorer.exe", NULL, NULL, SW_SHOW); }
         break;
+    case DO_PAUSE: case DO_RESUME: if (!spared(r, j.what)) e = hold(r, j.what == DO_PAUSE); break;
+    case DO_REDO: if (!spared(r, j.what)) e = redo(r, path, name, say); break;
     case DO_PRIORITY: case DO_CORES: case DO_SAVE: case DO_WAKE:
         if (spared(r, j.what)) break;
         p = open_it(r->pid, r->born, PROCESS_SET_INFORMATION);

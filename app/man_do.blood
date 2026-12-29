@@ -60,6 +60,13 @@ pub extern service Tasks {
     fn session(what: u32, id: u32) = "bar_man_session"
     fn run(admin: u32, text: [u8]) = "bar_man_run"
     fn admin() -> u32 = "bar_man_admin"
+    fn ports(mut out: [ManPort]) -> u64 = "bar_man_ports"
+    /// Who holds this file or folder: `found` says once it is known. state: 0 done, 1 looking, 2 no such thing, 3 there was too much in it.
+    fn find(path: [u8]) = "bar_man_find"
+    fn find_rev() -> u32 = "bar_man_find_rev"
+    fn found(mut state: u32, mut out: [ManHolder]) -> u64 = "bar_man_found"
+    fn find_path(mut out: [u8]) -> u64 = "bar_man_find_path"
+    fn browse(folder: u32) = "bar_man_browse"
 }
 const D_END: u32 = 1
 const D_TREE: u32 = 2
@@ -73,6 +80,10 @@ const D_ABOUT: u32 = 9
 const D_SHOW: u32 = 10
 const D_CLOSE: u32 = 11
 const D_AGAIN: u32 = 12
+const D_PAUSE: u32 = 13
+const D_RESUME: u32 = 14
+/// Closes it and starts it again.
+const D_REDO: u32 = 15
 /// Only this side knows of these.
 const D_FOLD: u32 = 20
 const D_DETAILS: u32 = 21
@@ -80,6 +91,7 @@ const D_SERVICES: u32 = 22
 const D_SEARCH: u32 = 23
 const D_LINE: u32 = 24
 const D_LEVELS: u32 = 25
+const D_BROWSE: u32 = 26
 const D_SVC_START: u32 = 31
 const D_SVC_STOP: u32 = 32
 const D_SVC_AGAIN: u32 = 33
@@ -99,9 +111,13 @@ const T_USERS: u32 = 3
 const T_ALL: u32 = 4
 const T_SERVICES: u32 = 5
 const T_SET: u32 = 6
+const T_PORTS: u32 = 7
+const T_FAR: u32 = 8
+const T_LOCKS: u32 = 9
+const T_MANY: u64 = 10
 
 pub enum ManMsg {
-    None, MenuOff, DialogOff, Again, Sure, RunGo, CoresGo, CoresAll, Top, PerCore, Admin, Old, Tick, Focus, Search, Run, Escape
+    None, MenuOff, DialogOff, Again, Sure, RunGo, CoresGo, CoresAll, Top, PerCore, Admin, Old, Tick, Focus, Search, Run, Escape, Only, Slow, Tree, Seek
     Page { to: u32 }
     Sort { col: u32 }
     Wheel { by: i64 }
@@ -122,7 +138,12 @@ pub enum ManMsg {
     Core { ix: u64 }
     Speed { to: u32 }
     First { to: u32 }
-    Look { ix: u64 }
+    Look { id: u64 }
+    /// The next page for 1, the one before for 0.
+    Step { by: u32 }
+    Server { id: u32 }
+    Where { text: str }
+    Browse { folder: u32 }
     Turn { key: u64, on: bool }
 }
 fn mm(move m: ManMsg) -> Msg { .Man { m } }
@@ -138,10 +159,12 @@ pub struct Man {
     first_page: u32 = 0
     speed: u32 = 1
     top: bool = false
-    sort: [u32; 6] = [C_NAME, 0u32, C_NAME, C_NAME, C_NAME, C_NAME]
-    down: [bool; 6] = [false; 6]
+    sort: [u32; 10] = [C_NAME, 0u32, C_NAME, C_NAME, C_NAME, C_NAME, 0u32, C_PORT, 0u32, C_NAME]
+    down: [bool; 10] = [false; 10]
     /// A bit for each column that is shown.
-    shown: [u32; 6] = [0u32; 6]
+    shown: [u32; 10] = [0u32; 10]
+    /// What an app has started stands under it.
+    tree: bool = true
     procs: Vec<ManProc> = []
     groups: Vec<ManGroup> = []
     services: Vec<ManService> = []
@@ -153,6 +176,21 @@ pub struct Man {
     gpus: Vec<ManGpu> = []
     past: Vec<ManPast> = []
     lines: Vec<ManLine> = []
+    /// Who listens, and what they were told, by the key of the process.
+    ports: Vec<ManPort> = []
+    told: Vec<(u64, str)> = []
+    /// Who holds what was looked for: the answer, what is typed, and `found`'s state or 9 while nothing was looked for.
+    holders: Vec<ManHolder> = []
+    where: str = ""
+    find_rev: u32 = 0
+    find_state: u32 = 9
+    /// What slows the PC down: what is shown, and what may be shown next once it has lasted.
+    slow: ManSlow = ManSlow {}
+    slow_next: u32 = 0
+    slow_for: u32 = 0
+    /// Networks without a plug that have carried something.
+    lively: Vec<u64> = []
+    far_rev: u32 = 0
     /// What is unfolded, and the row that is chosen, by their keys.
     open: Vec<u64> = []
     chosen: u64 = 0
@@ -191,8 +229,21 @@ pub struct Man {
 
 const SPEEDS: [u32; 4] = [500u32, 1000u32, 4000u32, 0u32]
 const SPEED_NAMES: [str; 4] = ["High", "Normal", "Low", "Paused"]
-const T_NAMES: [str; 7] = ["Processes", "Performance", "Startup apps", "Users", "Details", "Services", "Settings"]
-const T_ICONS: [str; 7] = ["list.bullet", "waveform.path.ecg", "timer", "person", "line.3.horizontal", "slider.horizontal.3", "gear"]
+const T_NAMES: [str; 10] = ["Processes", "Performance", "Startup apps", "Users", "Details", "Services", "Settings", "Ports", "Servers", "Locked files"]
+const T_ICONS: [str; 10] = ["list.bullet", "waveform.path.ecg", "timer", "person", "line.3.horizontal", "slider.horizontal.3", "gear", "cable.connector", "globe", "lock"]
+/// Which pages it can open with.
+const FIRSTS: [u32; 6] = [T_PROCS, T_PERF, T_PORTS, T_START, T_ALL, T_SERVICES]
+/// The pages there are, from top to bottom. Users only when there is another one.
+fn pages_of(m: Man) -> Vec<u32> {
+    let out: Vec<u32> = [T_PROCS, T_PERF, T_PORTS, T_START]
+    if m.sessions.len() > 1 { out.push(T_USERS) }
+    out.push(T_ALL)
+    out.push(T_SERVICES)
+    if has(m.s, P_FAR) { out.push(T_FAR) }
+    out.push(T_LOCKS)
+    out.push(T_SET)
+    out
+}
 /// Points in the graphs.
 const PAST: u64 = 61
 
@@ -202,12 +253,17 @@ fn may_show(page: u32) -> Vec<u32> {
     if page == T_PROCS { [C_NAME, C_STATUS, C_CPU, C_MEM, C_DISK, C_NET, C_GPU, C_PID, C_EXE, C_MAKER] }
     else if page == T_START { [C_NAME, C_MAKER, C_FROM, C_STATUS] }
     else if page == T_USERS { [C_NAME, C_STATUS, C_CPU, C_MEM, C_DISK, C_NET, C_GPU] }
-    else if page == T_ALL { [C_NAME, C_PID, C_STATUS, C_USER, C_CPU, C_MEM, C_TIME, C_PRIO, C_THREADS, C_HANDLES, C_ARCH, C_DISK, C_NET, C_GPU, C_WHAT, C_MAKER] }
+    else if page == T_ALL { [C_NAME, C_PID, C_STATUS, C_USER, C_CPU, C_MEM, C_TIME, C_PRIO, C_THREADS, C_HANDLES, C_ARCH, C_DISK, C_NET, C_GPU, C_BY, C_WHAT, C_MAKER] }
     else if page == T_SERVICES { [C_NAME, C_PID, C_WHAT, C_STATUS, C_FROM, C_GROUP] }
+    else if page == T_PORTS { [C_NAME, C_PORT, C_PROTO, C_REACH, C_PID, C_BY, C_CMD] }
+    else if page == T_LOCKS { [C_NAME, C_HOW, C_PID, C_USER, C_BY, C_MEM] }
     else { [] }
 }
+/// Without the network while Windows doesn't say who uses it: only an administrator is told.
+fn can_show(m: Man) -> Vec<u32> { may_show(m.page).filter({ c => c != C_NET || m.full & 2u32 != 0u32 }) }
+fn shows(m: Man) -> u32 { let all = m.shown[m.page.to_u64()]; if m.full & 2u32 != 0u32 { all } else { all & ~(1u32 << C_NET) } }
 fn first_shown(page: u32) -> u32 {
-    let hidden: Vec<u32> = if page == T_PROCS { [C_PID, C_EXE, C_MAKER] } else if page == T_ALL { [C_THREADS, C_HANDLES, C_DISK, C_NET, C_GPU, C_MAKER] } else { [] }
+    let hidden: Vec<u32> = if page == T_PROCS { [C_STATUS, C_PID, C_EXE, C_MAKER] } else if page == T_ALL { [C_THREADS, C_HANDLES, C_DISK, C_NET, C_GPU, C_BY, C_MAKER] } else { [] }
     let out: u32 = 0
     for c in may_show(page) { if !hidden.any({ h => h == c }) { out |= 1u32 << c } }
     out
@@ -216,18 +272,18 @@ fn col_name(page: u32, c: u32) -> str {
     if c == C_NAME { return if page == T_USERS { "User" } else { "Name" } }
     if c == C_FROM { return if page == T_SERVICES { "Startup type" } else { "Starts from" } }
     if c == C_WHAT { return "Description" }
-    ["", "Status", "CPU", "Memory", "Disk", "Network", "GPU", "PID", "User name", "CPU time", "Threads", "Handles", "Type", "Priority", "", "Publisher", "Group", "", "Process name"][c.to_u64()].clone()
+    ["", "Status", "CPU", "Memory", "Disk", "Network", "GPU", "PID", "User name", "CPU time", "Threads", "Handles", "Type", "Priority", "", "Publisher", "Group", "", "Process name", "Port", "Protocol", "Open to", "Started by", "Command", "What it does"][c.to_u64()].clone()
 }
 fn col_wide(page: u32, c: u32) -> f32 {
     if c == C_WHAT { return if page == T_SERVICES { 250.0 } else { 200.0 } }
     if c == C_STATUS { return if page == T_ALL { 96.0 } else { 104.0 } }
     if c == C_FROM && page == T_START { return 170.0 }
     if c == C_MAKER && page == T_START { return 210.0 }
-    let w: [f32; 19] = [0.0, 104.0, 70.0, 96.0, 84.0, 94.0, 64.0, 62.0, 104.0, 78.0, 66.0, 72.0, 56.0, 92.0, 200.0, 170.0, 150.0, 104.0, 150.0]
+    let w: [f32; 25] = [0.0, 104.0, 70.0, 96.0, 84.0, 94.0, 64.0, 62.0, 104.0, 78.0, 66.0, 72.0, 56.0, 92.0, 200.0, 170.0, 150.0, 104.0, 150.0, 64.0, 76.0, 102.0, 124.0, 230.0, 180.0]
     w[c.to_u64()]
 }
 /// Numbers stand at the right of their column.
-fn at_right(c: u32) -> bool { first_down(c) || c == C_PID }
+fn at_right(c: u32) -> bool { first_down(c) || c == C_PID || c == C_PORT }
 /// What is shown in a table `w` wide: the name takes what is left, and when that gets too little the last ones go.
 fn cols_in(page: u32, shown: u32, w: f32) -> (Vec<u32>, f32) {
     let out: Vec<u32> = []
@@ -250,13 +306,16 @@ fn hash_of(t: str) -> u64 {
     for b in std.bytes.of_str(t) { h = ((h ^ b.to_u64()) & 0xFFFFFFFFFF) * 1099511 }
     h & 0xFFFFFFFFFFFFFF | 1
 }
-/// Kinds of a line beyond those of `man_lines`: 4 what starts with Windows, 5 a user, 6 a process by itself.
+/// Kinds of a line beyond those of `man_lines`: 4 what starts with Windows, 5 a user, 6 a process by itself, 8 a port and 9 who holds a file, `of` the process.
 fn line_key(m: Man, l: ManLine) -> u64 {
     if l.kind == 1u32 { m.groups[l.at].key }
     else if l.kind == 2u32 || l.kind == 6u32 { man_key(m.procs[l.at]) ^ 2 }
     else if l.kind == 3u32 { hash_of(name_of(m.services[l.at].name)) }
     else if l.kind == 4u32 { hash_of("${name_of(m.starts[l.at].name)}/${m.starts[l.at].from}") }
     else if l.kind == 5u32 { hash_of("user ${m.sessions[l.at].id}") }
+    else if l.kind == 7u32 { WINDOWS_KEY }
+    else if l.kind == 8u32 { hash_of("port ${m.ports[l.at].pid}/${m.ports[l.at].port}/${m.ports[l.at].udp}") }
+    else if l.kind == 9u32 { man_key(m.procs[l.of]) ^ 4 }
     else { 0 }
 }
 /// Where the chosen row is, or -1.
@@ -268,10 +327,25 @@ fn chosen_at(m: Man) -> i64 {
 fn chosen_line(m: Man) -> Option<ManLine> { let i = chosen_at(m); if i < 0 { .None } else { .Some(m.lines[i.to_u64()]) } }
 /// The process a line is about, its first one for a group.
 fn proc_of(m: Man, l: ManLine) -> Option<ManProc> {
-    if l.kind == 1u32 { .Some(m.procs[m.groups[l.at].lead]) } else if l.kind == 2u32 || l.kind == 6u32 { .Some(m.procs[l.at]) } else { .None }
+    if l.kind == 1u32 { .Some(m.procs[m.groups[l.at].lead]) } else if l.kind == 2u32 || l.kind == 6u32 { .Some(m.procs[l.at]) } else if l.kind == 8u32 || l.kind == 9u32 { .Some(m.procs[l.of]) } else { .None }
 }
+/// The one that has started it, if it is still there.
+fn parent_of(m: Man, p: ManProc) -> str {
+    if p.parent == 0u32 { return "" }
+    for q in m.procs { if q.pid == p.parent && q.born <= p.born { return if is_windows(q) { "Windows" } else { man_name(q) } } }
+    ""
+}
+fn told_of(m: Man, p: ManProc) -> str {
+    let key = man_key(p)
+    for t in m.told { if t.0 == key { return t.1.clone() } }
+    ""
+}
+/// What a line uses, and how it is.
+fn line_sum(m: Man, l: ManLine) -> ManSum { if l.kind == 7u32 { windows_sum(m.groups) } else if l.kind == 5u32 { session_sum(m, m.sessions[l.at].id) } else if l.kind == 1u32 { m.groups[l.at].whole } else if proc_of(m, l) is .Some(p) { used_by(p) } else { ManSum {} } }
+fn line_flags(m: Man, l: ManLine) -> u32 { if l.kind == 1u32 { m.groups[l.at].flags } else if proc_of(m, l) is .Some(p) { p.flags } else { 0u32 } }
 
 fn man_cell(m: Man, l: ManLine, c: u32) -> str {
+    if l.kind == 7u32 && (c == C_NAME || m.page != T_PROCS) { return if c == C_NAME { "Windows (${l.of})" } else { "" } }
     if l.kind == 3u32 {
         let s = m.services[l.at]
         if m.page != T_SERVICES { return if c == C_NAME { name_of(s.shown) } else { "" } }
@@ -281,7 +355,8 @@ fn man_cell(m: Man, l: ManLine, c: u32) -> str {
         let s = m.starts[l.at]
         return if c == C_NAME { name_of(s.name) } else if c == C_MAKER { name_of(s.maker) } else if c == C_STATUS { if s.on != 0u32 { "Enabled" } else { "Disabled" } } else { ["Your registry", "Registry, everyone", "Registry, 32-bit", "Your Startup folder", "Startup, everyone", "Microsoft Store"][std.num.min<u64>(s.from.to_u64(), 5)].clone() }
     }
-    let (sum, flags) = if l.kind == 5u32 { (session_sum(m, m.sessions[l.at].id), 0u32) } else if l.kind == 1u32 { (m.groups[l.at].sum, m.groups[l.at].flags) } else { (used_by(m.procs[l.at]), m.procs[l.at].flags) }
+    let sum = line_sum(m, l)
+    let flags = line_flags(m, l)
     if c == C_CPU { return share_pct(sum.cpu) }
     if c == C_MEM { return megabytes(sum.mem) }
     if c == C_DISK { return disk_speed(sum.disk) }
@@ -291,24 +366,33 @@ fn man_cell(m: Man, l: ManLine, c: u32) -> str {
     if c == C_STATUS { return if l.kind == 6u32 && status_name(flags).len() == 0 { "Running" } else { status_name(flags) } }
     if l.kind == 1u32 {
         let g = m.groups[l.at]
-        if c == C_NAME { return if g.all.len() > 1 { "${g.name} (${g.all.len()})" } else { g.name.clone() } }
+        if c == C_NAME { return if g.count > 1 { "${g.name} (${g.count})" } else { g.name.clone() } }
         if c == C_PID && g.all.len() > 1 { return "" }
     }
     let p = proc_of(m, l) ?? return ""
-    if c == C_NAME { if l.kind == 6u32 { name_of(p.exe) } else { let t = name_of(p.title); if t.len() > 0 { t } else { man_name(p) } } }
+    if l.kind == 8u32 {
+        let e = m.ports[l.at]
+        if c == C_PORT { return "${e.port}" }
+        if c == C_PROTO { return if e.udp != 0u32 { "UDP" } else { "TCP" } }
+        if c == C_REACH { return if e.reach != 0u32 { "The network" } else { "This PC" } }
+    }
+    if c == C_HOW && l.kind == 9u32 { return ["Has it open", "Works in that folder", "Runs from there"][std.num.min<u64>(m.holders[l.at].how.to_u64(), 2)].clone() }
+    if c == C_BY { return parent_of(m, p) }
+    if c == C_CMD { return told_of(m, p) }
+    if c == C_NAME { if l.kind >= 8u32 { man_name(p) } else if l.kind == 6u32 { name_of(p.exe) } else { let t = name_of(p.title); if t.len() > 0 { t } else { man_name(p) } } }
     else if c == C_PID { "${p.pid}" } else if c == C_USER { name_of(p.user) } else if c == C_TIME { time_used(p.time) } else if c == C_THREADS { grouped(p.threads.to_u64()) } else if c == C_HANDLES { grouped(p.handles.to_u64()) }
     else if c == C_ARCH { arch_name(p.arch) } else if c == C_PRIO { priority_name(p.prio) } else if c == C_WHAT { man_name(p) } else if c == C_MAKER { text_at(m.makers, p.file) } else if c == C_EXE { name_of(p.exe) } else { "" }
 }
 fn session_sum(m: Man, id: u32) -> ManSum {
     let out = ManSum {}
-    for p in m.procs { if p.session == id && p.pid != 0u32 { out = ManSum { cpu: out.cpu + p.cpu, gpu: std.num.max<f32>(out.gpu, p.gpu), mem: out.mem + p.mem, disk: out.disk + p.disk, net: out.net + p.net } } }
+    for p in m.procs { if p.session == id && p.pid != 0u32 { out = plus(out, used_by(p)) } }
     out
 }
 fn session_count(m: Man, id: u32) -> u64 { let n: u64 = 0; for p in m.procs { if p.session == id { n += 1 } }; n }
 fn man_rank(m: Man, l: ManLine, at: u64, c: u32) -> ManRank {
     let num: f64 = if l.kind == 3u32 { if c == C_PID { m.services[l.at].pid.to_f64() } else { 0.0 } } else if l.kind == 4u32 { 0.0 } else if l.kind == 5u32 { sum_at(session_sum(m, m.sessions[l.at].id), c) } else {
-        let p = m.procs[l.at]
-        if c == C_PID { p.pid.to_f64() } else if c == C_TIME { p.time.to_f64() } else if c == C_THREADS { p.threads.to_f64() } else if c == C_HANDLES { p.handles.to_f64() } else if c == C_PRIO { p.prio.to_f64() } else { sum_at(used_by(p), c) }
+        let p = proc_of(m, l) ?? ManProc {}
+        if c == C_PORT && l.kind == 8u32 { m.ports[l.at].port.to_f64() } else if c == C_PID { p.pid.to_f64() } else if c == C_TIME { p.time.to_f64() } else if c == C_THREADS { p.threads.to_f64() } else if c == C_HANDLES { p.handles.to_f64() } else if c == C_PRIO { p.prio.to_f64() } else { sum_at(used_by(p), c) }
     }
     ManRank { at, num, text: std.text.lower(man_cell(m, l, if wordy(c) { c } else { C_NAME })) }
 }
@@ -347,9 +431,30 @@ fn man_fill(mut m: Man) {
             for p in man_sorted(m, own) { out.push(p) }
         }
         m.lines = move out
+    } else if m.page == T_PORTS {
+        let own: Vec<ManLine> = []
+        for i in 0..m.ports.len() {
+            let k = proc_at(m, m.ports[i].pid)
+            if k < 0 { continue }
+            let p = m.procs[k.to_u64()]
+            if q.len() > 0 && !proc_meant(p, man_name(p), m.typed) && !"${m.ports[i].port}".starts_with(q) && !std.text.lower(told_of(m, p)).contains(q) { continue }
+            let l = ManLine { kind: 8u32, at: i, of: k.to_u64() }
+            if is_windows(p) { own.push(ManLine { kind: 8u32, at: i, of: k.to_u64(), deep: 1u32 }) } else { rows.push(l) }
+        }
+        m.lines = man_sorted(m, rows)
+        if own.len() > 0 {
+            m.lines.push(ManLine { kind: 7u32, at: 0, of: own.len() })
+            if q.len() > 0 || m.open.any({ k => k == WINDOWS_KEY }) { for l in man_sorted(m, own) { m.lines.push(l) } }
+        }
+    } else if m.page == T_LOCKS {
+        for i in 0..m.holders.len() { let k = proc_at(m, m.holders[i].pid); if k >= 0 { rows.push(ManLine { kind: 9u32, at: i, of: k.to_u64() }) } }
+        m.lines = man_sorted(m, rows)
     } else { m.lines = [] }
     m.first = std.num.min<u64>(m.first, last_first(m))
 }
+
+/// Where the process with this number is, or -1.
+fn proc_at(m: Man, pid: u32) -> i64 { for i in 0..m.procs.len() { if m.procs[i].pid == pid { return i.to_i64() } }; -1 }
 
 // ---- Where things are ----
 
@@ -358,8 +463,10 @@ const EDGE: f32 = 16.0
 const TOP_H: f32 = 60.0
 const LINE_H: f32 = 30.0
 fn head_h(m: Man) -> f32 { if m.page == T_PROCS || m.page == T_USERS { 46.0 } else { 32.0 } }
+/// Everything above the table: the name of the page, and what some have below it.
+fn top_h(m: Man) -> f32 { if m.page == T_PROCS { TOP_H + 40.0 } else if m.page == T_LOCKS { TOP_H + 46.0 } else { TOP_H } }
 fn table_w(m: Man) -> f32 { m.place[2] - SIDE_W - EDGE * 2.0 - 4.0 }
-fn fit(m: Man) -> u64 { std.num.max<f32>(std.f32.floor((m.place[3] - TOP_H - head_h(m) - 10.0) / LINE_H), 1.0).to_u64() }
+fn fit(m: Man) -> u64 { std.num.max<f32>(std.f32.floor((m.place[3] - top_h(m) - head_h(m) - 10.0) / LINE_H), 1.0).to_u64() }
 fn last_first(m: Man) -> u64 { let n = fit(m); if m.lines.len() > n { m.lines.len() - n } else { 0 } }
 /// So that the chosen row can be seen.
 fn show_chosen(mut m: Man) {
@@ -408,9 +515,39 @@ fn man_sync(mut m: Man) needs { Tasks } {
             m.makers.push(std.text.from_utf8_lossy(buf[0..len]))
         }
     }
-    m.groups = man_groups(m.procs, m.services)
+    m.groups = man_groups(m.procs, m.services, m.tree)
+    if m.page == T_PORTS { man_ports(mut m) }
     man_past(mut m)
+    slow_now(mut m)
     man_fill(mut m)
+}
+fn man_ports(mut m: Man) needs { Tasks } {
+    let some: Vec<ManPort> = Vec.filled(512, ManPort {})
+    let n = Tasks.ports(mut some)
+    some.truncate(n)
+    m.ports = move some
+    if m.told.len() > 400 { m.told.clear() }
+    let buf: Vec<u8> = Vec.filled(8192, 0u8)
+    for e in m.ports {
+        let k = proc_at(m, e.pid)
+        if k < 0 { continue }
+        let key = man_key(m.procs[k.to_u64()])
+        if m.told.any({ t => t.0 == key }) { continue }
+        let len = Tasks.text(2u32, e.pid, mut buf)
+        m.told.push((key, short_command(std.text.from_utf8_lossy(buf[0..len]))))
+    }
+}
+/// Something has to last for three looks before it is told, or it would flicker.
+fn slow_now(mut m: Man) {
+    let disk: f32 = 0.0
+    for d in m.disks { disk = std.num.max<f32>(disk, d.busy) }
+    let gpu: f32 = 0.0
+    for g in m.gpus { gpu = std.num.max<f32>(gpu, g.busy) }
+    let now = man_slow(m.groups, m.perf.cpu, (100.0 * m.perf.mem_use.to_f64() / std.num.max<f64>(m.perf.mem_all.to_f64(), 1.0)).to_f32(), disk, gpu)
+    if now.kind == m.slow.kind || m.slow.text.len() == 0 { m.slow_for = 0u32; m.slow = move now; return }
+    m.slow_for = if now.kind == m.slow_next { m.slow_for + 1u32 } else { 1u32 }
+    m.slow_next = now.kind
+    if m.slow_for >= 3u32 { m.slow_for = 0u32; m.slow = move now }
 }
 fn man_past(mut m: Man) {
     let logical = std.num.min<u64>(m.perf.logical.to_u64(), 128)
@@ -419,6 +556,7 @@ fn man_past(mut m: Man) {
     keep_past(mut m.past, 1, cpu)
     keep_past(mut m.past, 2, [100.0 * (m.perf.mem_use.to_f64() / std.num.max<f64>(m.perf.mem_all.to_f64(), 1.0)).to_f32()])
     for d in m.disks { keep_past(mut m.past, 100 + d.ix.to_u64(), [d.busy, d.read.to_f32(), d.write.to_f32()]) }
+    for n in m.nets { if n.down + n.up > 2500 && !m.lively.any({ id => id == n.luid }) { m.lively.push(n.luid) } }
     for n in m.nets { keep_past(mut m.past, n.luid ^ 0x4E, [n.down.to_f32() * 8.0, n.up.to_f32() * 8.0]) }
     for g in m.gpus { keep_past(mut m.past, g.luid ^ 0x47, [g.busy, g.eng[0], g.eng[1], g.eng[2], g.eng[3], 100.0 * (g.used.to_f64() / std.num.max<f64>(g.all.to_f64(), 1.0)).to_f32()]) }
 }
@@ -455,13 +593,13 @@ fn file_of(m: Man, l: ManLine) -> u32 { if l.kind == 4u32 { m.starts[l.at].file 
 // ---- What it remembers ----
 
 fn man_text(m: Man) -> str {
-    let out = "page = ${m.first_page}\r\nspeed = ${m.speed}\r\ntop = ${if m.top { 1u32 } else { 0u32 }}\r\ncores = ${if m.per_core { 1u32 } else { 0u32 }}\r\n"
-    for i in 0..6u64 { out.push("sort${i} = ${m.sort[i]}\r\ndown${i} = ${if m.down[i] { 1u32 } else { 0u32 }}\r\nshown${i} = ${m.shown[i]}\r\n") }
+    let out = "page = ${m.first_page}\r\nspeed = ${m.speed}\r\ntop = ${if m.top { 1u32 } else { 0u32 }}\r\ncores = ${if m.per_core { 1u32 } else { 0u32 }}\r\ntree = ${if m.tree { 1u32 } else { 0u32 }}\r\n"
+    for i in 0..T_MANY { out.push("sort${i} = ${m.sort[i]}\r\ndown${i} = ${if m.down[i] { 1u32 } else { 0u32 }}\r\ncols${i} = ${m.shown[i]}\r\n") }
     for i in 0..4u64 { out.push("place${i} = ${std.f32.round(m.place[i]).to_i64()}\r\n") }
     out
 }
 fn man_read(mut m: Man, text: str) {
-    for i in 0..6u64 { m.shown[i] = first_shown(i.to_u32()) }
+    for i in 0..T_MANY { m.shown[i] = first_shown(i.to_u32()) }
     for l in text.lines() {
         let at = l.find("=") catch { _ => continue }
         let name = l[0..at].trim()
@@ -470,15 +608,16 @@ fn man_read(mut m: Man, text: str) {
         let (n, end) = digits(std.bytes.of_str(rest), if minus { 1 } else { 0 })
         if end == 0 || n < 0 { continue }
         let num = n.to_u32()
-        if name == "page" && num < 6u32 { m.first_page = num }
+        if name == "page" && FIRSTS.any({ p => p == num }) { m.first_page = num }
         if name == "speed" && num < 4u32 { m.speed = num }
         if name == "top" { m.top = num == 1u32 }
         if name == "cores" { m.per_core = num == 1u32 }
-        for i in 0..6u64 {
+        if name == "tree" { m.tree = num == 1u32 }
+        for i in 0..T_MANY {
             let can = may_show(i.to_u32())
             if name == "sort${i}" && can.any({ c => c == num }) { m.sort[i] = num }
             if name == "down${i}" { m.down[i] = num == 1u32 }
-            if name == "shown${i}" && num & 1u32 != 0u32 { m.shown[i] = num }
+            if name == "cols${i}" && num & 1u32 != 0u32 { m.shown[i] = num }
         }
         for i in 0..4u64 { if name == "place${i}" && n < 20000 { m.place[i] = if minus { -(n.to_f32()) } else { n.to_f32() }; m.placed = true } }
     }
@@ -496,18 +635,41 @@ fn each_of(m: Man, l: ManLine) -> Vec<ManProc> {
     if l.kind == 1u32 { for k in m.groups[l.at].all { out.push(m.procs[k]) } } else if proc_of(m, l) is .Some(p) { out.push(p) }
     out
 }
+/// The same, and all that they have started.
+fn all_of(m: Man, l: ManLine) -> Vec<ManProc> {
+    if l.kind != 1u32 { return each_of(m, l) }
+    let out: Vec<ManProc> = []
+    for i in 0..m.groups.len() { if under(m.groups, i, l.at) { for k in m.groups[i].all { out.push(m.procs[k]) } } }
+    out
+}
+/// How many processes there are that it has started and that aren't its own.
+fn others_of(m: Man, l: ManLine) -> u64 { if l.kind == 1u32 { m.groups[l.at].count - m.groups[l.at].all.len() } else { 0 } }
+/// Not for Windows, nor for what the keys and the desktop come through: while it stands still, so would they.
+fn may_pause(m: Man, l: ManLine) -> bool {
+    let some = all_of(m, l)
+    some.len() > 0 && !some.any({ p => is_windows(p) || vital(p) || launches(std.text.ascii_lower_str(name_of(p.exe))) })
+}
+/// Those others are started by, and not by themselves one of many. Services have their own way.
+fn may_redo(m: Man, l: ManLine) -> bool {
+    let p = proc_of(m, l) ?? return false
+    p.file != 0u32 && may_pause(m, l) && !m.services.any({ s => s.pid == p.pid }) && (l.kind == 8u32 || m.groups.any({ g => m.procs[g.lead].pid == p.pid }))
+}
 /// What is asked before it is done, or nothing.
 fn doubt(m: Man, l: ManLine, what: u32) -> str {
     let name = man_cell(m, ManLine { kind: l.kind, at: l.at, of: l.of }, C_NAME)
     if l.kind == 5u32 { name = name_of(m.sessions[l.at].name) }
     if what == D_SIGN_OUT { return "Sign out ${name}? What isn't saved is lost." }
     if what == D_LEAVE { return "Disconnect ${name}?" }
+    if what == D_REDO { return if line_flags(m, l) & M_WINDOW != 0u32 { "" } else { "Restart ${name}? It has no window to close, so it ends at once and what isn't saved is lost." } }
     if what != D_END && what != D_TREE { return "" }
-    for p in each_of(m, l) { if vital(p) { return "End ${name}? It is part of Windows: the PC may stop working or restart at once, and what isn't saved is lost." } }
+    for p in all_of(m, l) { if vital(p) { return "End ${name}? It is part of Windows: the PC may stop working or restart at once, and what isn't saved is lost." } }
+    let more = others_of(m, l)
+    if what == D_END && more > 0 { return "End ${m.groups[l.at].name} and the ${if more == 1 { "process" } else { "${more} processes" }} it has started? What isn't saved is lost." }
     if what == D_TREE { return "End ${name} and everything it has started? What isn't saved is lost." }
     ""
 }
-fn man_do(mut m: Man, what: u32, sure: bool, mut c: ui.Cmds<Msg>) needs { Tasks, Apps, Files } {
+/// `only`: not what it has started.
+fn man_do(mut m: Man, what: u32, sure: bool, only: bool) needs { Tasks, Apps, Files, Far } {
     m.menu = 0u32
     let l = chosen_line(m) ?? return
     if !sure {
@@ -515,13 +677,14 @@ fn man_do(mut m: Man, what: u32, sure: bool, mut c: ui.Cmds<Msg>) needs { Tasks,
         if ask.len() > 0 { m.question = ask; m.asked = what; m.dialog = 1u32; return }
     }
     let p = proc_of(m, l) ?? ManProc {}
-    if what == D_END || what == D_SAVE || what == D_WAKE || what == D_CLOSE { for q in each_of(m, l) { Tasks.act(what, q.pid, q.born, 0) } }
+    if what == D_END || what == D_SAVE || what == D_WAKE || what == D_CLOSE || what == D_PAUSE || what == D_RESUME { for q in if only || what == D_CLOSE { each_of(m, l) } else { all_of(m, l) } { Tasks.act(what, q.pid, q.born, 0) } }
     else if what == D_CORES {
         if Tasks.cores(p.pid, mut m.cores, mut m.cores_all) != 0u32 { m.dialog = 3u32 } else { m.said = "Windows doesn't say which processors it uses"; m.code = 5u32; m.said_until = 1 }
     }
-    else if what <= D_AGAIN && what > 0u32 { Tasks.act(what, p.pid, p.born, 0) }
+    else if what <= D_REDO && what > 0u32 { Tasks.act(what, p.pid, p.born, 0) }
     else if what == D_FOLD { flip_open(mut m, line_key(m, l)); man_fill(mut m) }
     else if what == D_LEVELS { m.menu = 2u32 }
+    else if what == D_BROWSE && l.kind == 8u32 { Apps.start(std.bytes.of_str("http://localhost:${m.ports[l.at].port}"), 1u32) }
     else if what == D_DETAILS {
         let pid = if l.kind == 3u32 { m.services[l.at].pid } else { p.pid }
         man_go(mut m, T_ALL)
@@ -553,20 +716,39 @@ fn flip_open(mut m: Man, key: u64) {
     m.open = m.open.filter({ k => k != key })
     if m.open.len() == was { m.open.push(key) }
 }
-fn man_go(mut m: Man, to: u32) needs { Tasks } {
+fn man_go(mut m: Man, to: u32) needs { Tasks, Far } {
+    if to == T_FAR { Far.want(2u32) } else if m.page == T_FAR { m.s.who = 0u32; Far.ask(0u32); Far.want(0u32) }
     m.page = to
     m.first = 0
     m.chosen = 0
     m.typed = ""
     m.menu = 0u32
     if to == T_USERS && m.open.len() == 0 { for i in 0..m.sessions.len() { m.open.push(line_key(m, ManLine { kind: 5u32, at: i, of: i })) } }
+    if to == T_PORTS { man_ports(mut m) }
     man_fill(mut m)
     Tasks.want(to, SPEEDS[m.speed.to_u64()], 0u32)
 }
-fn can_unfold(m: Man, l: ManLine) -> bool { l.kind == 5u32 || (l.kind == 1u32 && unfolds(m.groups[l.at], m.procs[m.groups[l.at].lead].pid, m.services)) }
+fn can_unfold(m: Man, l: ManLine) -> bool { l.kind == 5u32 || l.kind == 7u32 || (l.kind == 1u32 && unfolds(m.groups[l.at], m.procs[m.groups[l.at].lead].pid, m.services)) }
 
-fn man_on(mut m: Man, move msg: Msg, mut c: ui.Cmds<Msg>) needs { Tasks, Apps, Files, Sys, User32 } {
+/// Goes to the row that what is slow is about.
+fn show_slow(mut m: Man) {
+    let key = m.slow.key
+    for i in 0..m.groups.len() {
+        if m.groups[i].key != key { continue }
+        m.typed = ""
+        let at = m.groups[i].up
+        while at >= 0 { let k = m.groups[at.to_u64()].key; if !m.open.any({ o => o == k }) { m.open.push(k) }; at = m.groups[at.to_u64()].up }
+        if m.groups[i].kind == IS_WINDOWS && !m.open.any({ o => o == WINDOWS_KEY }) { m.open.push(WINDOWS_KEY) }
+        man_fill(mut m)
+        m.chosen = key
+        show_chosen(mut m)
+        return
+    }
+}
+
+fn man_on(mut m: Man, move msg: Msg, mut c: ui.Cmds<Msg>) needs { Tasks, Apps, Files, Sys, User32, Far } {
     let was = msg.clone()
+    if msg.clone() is .Far { what, id } { Far.act(what, id); if what == FAR_COPY { m.s.copied = id }; return }
     let t: ManMsg = match was { .Man { m: x } => x, _ => .None }
     match t {
         .None => {}
@@ -606,8 +788,27 @@ fn man_on(mut m: Man, move msg: Msg, mut c: ui.Cmds<Msg>) needs { Tasks, Apps, F
         }
         .Heads { x, y } => { m.menu = 3u32; m.menu_x = x; m.menu_y = y }
         .Col { col } => { let i = m.page.to_u64(); if col != C_NAME { m.shown[i] = m.shown[i] ^ (1u32 << col) }; man_save(m) }
-        .Do { what } => man_do(mut m, what, false, mut c)
-        .Sure => { m.dialog = 0u32; man_do(mut m, m.asked, true, mut c) }
+        .Do { what } => man_do(mut m, what, false, false)
+        .Sure => { m.dialog = 0u32; man_do(mut m, m.asked, true, false) }
+        .Only => { m.dialog = 0u32; man_do(mut m, m.asked, true, true) }
+        .Slow => show_slow(mut m)
+        .Tree => { m.tree = !m.tree; m.groups = man_groups(m.procs, m.services, m.tree); man_save(m) }
+        .Step { by } => {
+            let all = pages_of(m)
+            let at: u64 = 0
+            for i in 0..all.len() { if all[i] == m.page { at = i } }
+            m.dialog = 0u32
+            man_go(mut m, all[(at + if by == 1u32 { 1 } else { all.len() - 1 }) % all.len()])
+        }
+        .Server { id } => {
+            m.s.who = id
+            m.s.copied = 0u32
+            // Asking one of boxd would wake it, and that costs money.
+            Far.ask(if m.s.servers.any({ a => a.info.id == id && a.info.online != 0u32 && a.info.ready != 0u32 }) { id } else { 0u32 })
+        }
+        .Where { text } => { m.where = move text }
+        .Seek => if m.where.trim().len() > 0 { Tasks.find(std.bytes.of_str(m.where.trim())) }
+        .Browse { folder } => Tasks.browse(folder)
         .Level { to } => { m.menu = 0u32; if chosen_line(m) is .Some(l) { for p in each_of(m, l) { Tasks.act(D_PRIORITY, p.pid, p.born, to) } } }
         .Move { by } => if m.lines.len() > 0 && m.dialog == 0u32 {
             m.menu = 0u32
@@ -633,7 +834,7 @@ fn man_on(mut m: Man, move msg: Msg, mut c: ui.Cmds<Msg>) needs { Tasks, Apps, F
         .First { to } => { m.first_page = to; man_save(m) }
         .Top => { m.top = !m.top; man_save(m) }
         .PerCore => { m.per_core = !m.per_core; man_save(m) }
-        .Look { ix } => { m.look = ix }
+        .Look { id } => { m.look = id }
         .Turn { key, on } => for s in m.starts { if hash_of("${name_of(s.name)}/${s.from}") == key { m.chosen = key; Tasks.start_set(s.id, if on { 1u32 } else { 0u32 }) } }
         .Admin => if Tasks.admin() != 0u32 { m.leave = true; c.quit() }
         .Old => Sys.act(8u32)
@@ -642,7 +843,7 @@ fn man_on(mut m: Man, move msg: Msg, mut c: ui.Cmds<Msg>) needs { Tasks, Apps, F
 }
 
 /// The task manager, until its window is closed.
-fn task_manager() needs { Tasks, Apps, Files, Sys, User32, ui.WindowHost } {
+fn task_manager() needs { Tasks, Apps, Files, Sys, User32, Far, ui.WindowHost } {
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
     let m = Man {}
@@ -674,6 +875,23 @@ fn task_manager() needs { Tasks, Apps, Files, Sys, User32, ui.WindowHost } {
         if rev != m.rev {
             m.rev = rev
             man_sync(mut m)
+            r.invalidate(.Man)
+        }
+        let found = Tasks.find_rev()
+        if found != m.find_rev {
+            m.find_rev = found
+            m.holders = Vec.filled(256, ManHolder {})
+            let k = Tasks.found(mut m.find_state, mut m.holders)
+            m.holders.truncate(k)
+            let k = Tasks.find_path(mut buf)
+            m.where = std.text.from_utf8_lossy(buf[0..k])
+            // It may have been dropped on another page.
+            if m.page != T_LOCKS { man_go(mut m, T_LOCKS); m.dialog = 0u32 } else { man_fill(mut m) }
+            r.invalidate(.Man)
+        }
+        if m.page == T_FAR && Far.rev() != m.far_rev {
+            m.far_rev = Far.rev()
+            sync_far(mut m.s)
             r.invalidate(.Man)
         }
         let said = Tasks.said_rev()

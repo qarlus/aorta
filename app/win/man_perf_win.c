@@ -285,6 +285,7 @@ static void nets_now(ManPerf *p, ManNet *n, double s) {
         n[i].speed = r.ReceiveLinkSpeed == (ULONG64)-1 ? 0 : r.ReceiveLinkSpeed;
         if (k == MAN_NETS) { memset(g_nets, 0, sizeof g_nets); k = 0; }
         if (g_nets[k].luid == n[i].luid && s > 0 && r.InOctets >= g_nets[k].in && r.OutOctets >= g_nets[k].out) { n[i].down = (uint64_t)((double)(r.InOctets - g_nets[k].in) / s); n[i].up = (uint64_t)((double)(r.OutOctets - g_nets[k].out) / s); }
+        n[i].spare = r.InterfaceAndOperStatusFlags.HardwareInterface;
         g_nets[k].luid = n[i].luid; g_nets[k].in = r.InOctets; g_nets[k].out = r.OutOctets;
     }
 }

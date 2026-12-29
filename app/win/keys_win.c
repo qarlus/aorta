@@ -18,6 +18,7 @@ typedef struct { bool swallow, mask; LONG key; int turn; uint32_t go; } Verdict;
 
 static bool g_switch;                             // Alt+Tab is ours. Only looked up when it is pressed.
 
+static bool g_tasks;                              // Ctrl+Shift+Esc is ours.
 static bool ctrl(void) { return g.down[VK_LCONTROL] || g.down[VK_RCONTROL]; }
 static bool held(int vk) { return GetAsyncKeyState(vk) < 0; }
 static bool modifier(DWORD vk) { return (vk >= VK_LSHIFT && vk <= VK_RMENU) || vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU; }
@@ -93,8 +94,9 @@ static Verdict decide(DWORD vk, bool down, bool was, bool win, bool more, DWORD 
         return (Verdict){ .swallow = true, .mask = true, .go = g.shift ? TAB_FIRST_BACK : TAB_FIRST };
     }
     if (g_dial && !g.win && (vk == VK_VOLUME_UP || vk == VK_VOLUME_DOWN)) return (Verdict){ .swallow = true, .turn = !down ? 0 : vk == VK_VOLUME_UP ? 1 : -1 };
-    // Ctrl+Esc is the other way to Start; Ctrl+Shift+Esc stays Task Manager.
+    // Ctrl+Esc is the other way to Start; Ctrl+Shift+Esc is the task manager, below.
     if (win && vk == VK_ESCAPE && !g.win && !g.alt && !g.shift && ctrl()) return (Verdict){ .swallow = true, .key = down && !was ? KEY_START : 0 };
+    if (g_tasks && vk == VK_ESCAPE && !g.win && !g.alt && g.shift && ctrl()) return (Verdict){ .swallow = true, .mask = down && !was, .key = down && !was ? KEY_TASKS : 0 };
     if (!g.win) return no;
     if (more && !g.alt && !ctrl()) {
         LONG k = 0;
@@ -150,6 +152,7 @@ static LRESULT CALLBACK hook(int code, WPARAM w, LPARAM l) {
     if (code == HC_ACTION && k->dwExtraInfo != OURS && k->vkCode < 256) {
         agree(k->vkCode, k->time);
         g_clips = bar_pref(P_CLIPS) != 0;
+        g_tasks = bar_pref(P_TASKS) != 0;
         float loud;
         g_dial = bar_dial_volume(&loud);
         if (g.choosing && !bar_switching()) g.choosing = false; // A click has picked one, or something else came to the front.

@@ -1,0 +1,101 @@
+/// The servers page of the task manager: the ones of the bar, with the numbers it reads there, but larger.
+namespace aorta
+
+fn man_far(mut v: ui.View<Msg>, m: Man, w: f32, h: f32) {
+    let s = m.s
+    v.row("far", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 18.0 }) { mut v =>
+        v.scroll("list", ui.Box { w: .Fixed(THING_W), h: .Fixed(h) }) { mut v =>
+            for a in s.servers {
+                let ill = if a.info.online != 0u32 { ill_of(s, a.info.id) } else { "" }
+                far_row(mut v, m, a, if ill.len() > 0 { ill } else { presence(a) }, a.info.online == 1u32, ill.len() > 0)
+            }
+            for a in s.clouds { far_row(mut v, m, a, "boxd, ${std.text.ascii_lower_str(cloud_state(a.info.kind))}", a.info.kind == 0u32, false) }
+        }
+        let rest = w - THING_W - 18.0
+        v.col("one", ui.Box { w: .Fixed(rest), h: .Fixed(h), gap: 10.0 }) { mut v =>
+            if visited(s) is .Some(who) { if who.0 { far_cloud(mut v, m, who.1, rest) } else { far_one(mut v, m, who.1, rest, h) } }
+            else if s.servers.len() + s.clouds.len() > 0 { nothing(mut v, "display", "Choose a server", "To see how busy and how full it is", rest, h * 0.6) }
+            else { nothing(mut v, "globe", if m.far_rev == 0u32 { "Looking..." } else { "No servers" }, "Those in Tailscale or .ssh/config show up here", rest, h * 0.6) }
+        }
+    }
+}
+fn far_row(mut v: ui.View<Msg>, m: Man, a: Away, under: str, lit: bool, ill: bool) {
+    let on = m.s.who == a.info.id
+    v.row_ix(a.info.id.to_u64(), ui.Box { w: .Fixed(THING_W), h: .Fixed(52.0), gap: 11.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(if on { grey(48u8) } else { ui.Color.clear() }), hover_bg: .Some(grey(if on { 48u8 } else { 32u8 })) }) }) { mut v =>
+        v.on_click(mm(.Server { id: a.info.id }))
+        v.describe_click_label(a.name)
+        rack(mut v, 17.0, if lit { accent(m.s) } else { white(0.4) })
+        v.col("t", ui.Box { w: .Fixed(THING_W - 56.0), gap: 1.0 }) { mut v =>
+            line(mut v, "n", a.name, 13.0, ui.FACE_MEDIUM, white(if lit { 0.95 } else { 0.7 }))
+            line(mut v, "u", under, 11.0, 0u8, if ill { orange() } else { white(0.55) })
+        }
+    }
+}
+/// A button for something Aorta does with servers.
+fn far_button(mut v: ui.View<Msg>, key: str, icon: str, text: str, what: u32, id: u32) {
+    let look = v.style(ui.Style { radius: 10.0, corners: .Squircle, bg: .Some(grey(46u8)), hover_opacity: .Some(0.88), pressed_opacity: .Some(0.7) })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(34.0), gap: 7.0, align: .Center, pad: ui.Insets.xy(13.0, 0.0), style: look }) { mut v =>
+        v.on_click(.Far { what, id })
+        v.describe_click_label(text)
+        sign(mut v, "i", icon, 13.0, white(0.9))
+        line(mut v, "t", text, 12.5, ui.FACE_MEDIUM, white(0.95))
+    }
+}
+fn far_title(mut v: ui.View<Msg>, a: Away, w: f32, under: str, body: |mut ui.View<Msg>| -> ()) {
+    v.row("title", ui.Box { w: .Fixed(w), h: .Fixed(34.0), align: .Center, gap: 10.0 }) { mut v =>
+        line(mut v, "n", a.name, 18.0, ui.FACE_SEMIBOLD, white(1.0))
+        line(mut v, "u", under, 12.5, 0u8, white(0.55))
+        v.space()
+        body(mut v)
+    }
+}
+/// How full something is, over the whole width.
+fn far_full(mut v: ui.View<Msg>, m: Man, key: str, w: f32, name: str, part: u64, all: u64) {
+    let level = filled(part, all)
+    v.col(key, ui.Box { w: .Fixed(w), gap: 6.0 }) { mut v =>
+        caption(mut v, "c", w, name, if all > 0 { "${kb_text(part)} of ${kb_text(all)}, ${percent(level)}" } else { "" })
+        v.row("bar", ui.Box { w: .Fixed(w), h: .Fixed(12.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(grey(44u8)), clip_children: true }) }) { mut v =>
+            v.rect("on", ui.Box { w: .Fixed(w * level), h: .Fixed(12.0), style: v.style(ui.Style { bg: .Some(gauge(m.s, level)) }) })
+        }
+    }
+}
+fn far_one(mut v: ui.View<Msg>, m: Man, a: Away, w: f32, h: f32) {
+    let s = m.s
+    let st = vital_state(s)
+    let live = st == V_LIVE && has_numbers(s, a)
+    far_title(mut v, a, w, if live { "Online" } else if has_numbers(s, a) { "Signing in..." } else { presence(a) }) { mut v =>
+        if st == V_LOCKED && a.info.online != 0u32 { far_button(mut v, "unlock", "lock", "Unlock", FAR_UNLOCK, a.info.id) }
+        if a.info.online != 0u32 { far_button(mut v, "go", "terminal", if a.info.ready == 0u32 { "Add a user name" } else { "Open a terminal" }, FAR_GO, a.info.id) }
+        far_button(mut v, "copy", if s.copied == a.info.id { "checkmark" } else { "doc.on.clipboard" }, if s.copied == a.info.id { "Copied" } else { "Copy address" }, FAR_COPY, a.info.id)
+    }
+    if !has_numbers(s, a) {
+        let (icon, what, more) = reason(s, a)
+        nothing(mut v, icon, what, more, w, h * 0.5)
+        return
+    }
+    let t = if live { s.vital } else { Vitals {} }
+    let known = t.seen > 0u32
+    let points: Vec<f32> = []
+    let n = std.num.min<u64>(t.seen.to_u64(), 60)
+    for i in 60 - n..60 { points.push(t.past[i] * 100.0) }
+    caption(mut v, "cap", w, "Processor in use, two minutes", if known { percent(t.cpu) } else { "" })
+    plot(mut v, "cpu", w, std.num.clamp<f32>(h - 330.0, 140.0, 380.0), points, [], 100.0, accent(s), false)
+    far_full(mut v, m, "mem", w, "Memory", t.mem, t.mem_all)
+    far_full(mut v, m, "disk", w, "Disk", t.disk, t.disk_all)
+    v.spacer("gap", .Fixed(1.0), .Fixed(2.0))
+    let left = std.f32.floor(w * 0.5)
+    let top = name_of(t.top)
+    v.row("facts", ui.Box { w: .Fixed(w) }) { mut v =>
+        facts_of(mut v, "a", left, 2, [("Processor", if known { percent(t.cpu) } else { " " }), ("Load", if live { tenths(t.load.to_f64()) } else { " " }), ("Receiving", if known { speed_of(t.down) } else { " " }), ("Sending", if known { speed_of(t.sent) } else { " " })])
+        list_of(mut v, "b", w - left, 110.0, [("Most memory", top), ("Cores", if live { "${t.cores}" } else { "" }), ("Running for", if live { up_for(t.up) } else { "" }), ("System", name_of(t.system)), ("Address", a.more.clone()), ("Signed in as", a.user.clone())])
+    }
+}
+/// A machine of boxd: only what boxd says of it. Asking the machine itself would wake it, and that costs money.
+fn far_cloud(mut v: ui.View<Msg>, m: Man, a: Away, w: f32) {
+    let k = a.info.kind
+    far_title(mut v, a, w, cloud_state(k)) { mut v =>
+        if a.info.site != 0u32 { far_button(mut v, "site", "globe", "Website", FAR_SITE, a.info.id) }
+        if a.info.ready != 0u32 { far_button(mut v, "go", "terminal", "Open a terminal", FAR_GO, a.info.id) }
+    }
+    list_of(mut v, "b", w, 130.0, [("Size", a.more.clone()), ("State", if k == 1u32 || k == 2u32 { "${cloud_state(k)}, wakes when you open it" } else { cloud_state(k) }), ("Rented from", "boxd")])
+}

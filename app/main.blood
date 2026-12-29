@@ -427,7 +427,7 @@ pub struct State {
     home_tab: u64 = 0
     /// What `Desk.quiet` says, while the notifications are on screen.
     quiet: u32 = 0
-    set: [u32; 44] = [0u32; 44]
+    set: [u32; 45] = [0u32; 45]
     page: u64 = 0
     /// What the island of the clock holds: the calendar, or the controls.
     clock_is: Panel = .Days
@@ -528,7 +528,7 @@ pub struct State {
 }
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.7.0"
+const VERSION: str = "0.8.0"
 const WIDE: f32 = 2900.0
 /// Rows that fit in Start.
 const ROWS: u64 = 10
@@ -1028,6 +1028,7 @@ fn pressed(s: State, key: u32) -> Msg {
     if key == 3u32 { return if has(s, P_BELL) { .Bell } else { .None } }
     if key == 4u32 { return if s.tray.len() > 0 { .Show { panel: .Tray } } else { .None } }
     if key == 5u32 { return .Clips }
+    if key == 6u32 { return .ManOpen }
     let at = (key % 10u32).to_u64()
     if key >= 10u32 && at < s.tasks.len() { return .Task { id: s.tasks[at].info.id, what: if key >= 20u32 { 1u32 } else { 0u32 }, ix: 0 } }
     .None

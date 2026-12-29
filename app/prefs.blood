@@ -52,12 +52,14 @@ const P_ALWAYS: u32 = 41
 const P_TALK: u32 = 42
 /// Alt+Tab shows Aorta's pictures of the windows, not Windows' own.
 const P_SWITCH: u32 = 43
-const PREFS: u64 = 44
+/// Ctrl+Shift+Esc opens the task manager of Aorta, not that of Windows.
+const P_TASKS: u32 = 44
+const PREFS: u64 = 45
 
 /// A setting: its name in the file, what it is at first, and the most it can be.
 struct Pref { name: str, first: u32, most: u32 }
 /// In the order of the constants above.
-const PREF: [Pref; 44] = [
+const PREF: [Pref; 45] = [
     Pref { name: "bar_at_bottom", first: 0u32, most: 1u32 },
     Pref { name: "hide_windows_taskbar", first: 1u32, most: 1u32 },
     Pref { name: "keep_windows_clear", first: 1u32, most: 1u32 },
@@ -102,11 +104,12 @@ const PREF: [Pref; 44] = [
     Pref { name: "tell_during_do_not_disturb", first: 0u32, most: 1u32 },
     Pref { name: "discord_messages", first: 1u32, most: 1u32 },
     Pref { name: "alt_tab", first: 1u32, most: 1u32 },
+    Pref { name: "ctrl_shift_esc", first: 1u32, most: 1u32 },
 ]
 
 /// The settings in `text`: a line each, `name = number`. What isn't there, or makes no sense, is as it was at first.
-fn prefs_in(text: str) -> [u32; 44] {
-    let out: [u32; 44] = [0u32; 44]
+fn prefs_in(text: str) -> [u32; 45] {
+    let out: [u32; 45] = [0u32; 45]
     for i in 0..PREFS { out[i] = PREF[i].first }
     for l in text.lines() {
         let at = l.find("=") catch { _ => continue }

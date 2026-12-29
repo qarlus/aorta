@@ -28,6 +28,10 @@ typedef struct ManDisk { uint64_t read, write, size; float busy, wait; uint32_t 
 typedef struct ManNet { uint64_t down, up, speed, luid; uint32_t wifi, spare; char name[64], what[96], ip4[24], ip6[48], dns[64]; } ManNet;
 typedef struct ManGpu { uint64_t used, all, shared, shared_all, luid; float busy, eng[4], temp; char name[96], driver[32], date[16]; } ManGpu; // eng: 3D, copy, decode, encode
 
+// Same layout as `aorta.ManPort`: who listens. reach: 1 if other computers can connect. And `aorta.ManHolder`: how 0 has it open, 1 works in that folder, 2 runs from it.
+typedef struct ManPort { uint32_t pid, port, udp, reach; } ManPort;
+typedef struct ManHolder { uint32_t pid, how; } ManHolder;
+
 enum { MAN_DISKS = 16, MAN_NETS = 12, MAN_GPUS = 4, MAN_PIDS = 2048 };
 typedef struct ManGpuUse { uint32_t pid; float use; } ManGpuUse;
 void man_perf_sample(ManPerf *p, ManDisk *d, ManNet *n, ManGpu *g, double seconds); // From the measuring thread only
@@ -36,6 +40,9 @@ int man_file(const wchar_t *path);                // Its place among the program
 const char *man_file_what(int at);
 const char *man_file_maker(int at);
 void man_say(uint32_t code, const wchar_t *text); // Tells the user how something went
+uint64_t bar_man_procs(ManProc *out, size_t cap);
+bool man_path(uint32_t file, wchar_t out[MAX_PATH]);
+void man_drops(HWND h);                           // Files dropped on the window are looked up.
 void man_services(void);
 void man_starts(void);
 void man_sessions(void);
