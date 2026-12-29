@@ -113,8 +113,20 @@ typedef struct Looked { uint32_t tail, there, devices, servers; char me[160], il
 size_t aorta_look(const uint8_t *status, size_t status_n, const uint8_t *config, size_t config_n, const uint8_t *book, size_t book_n, const uint8_t *history, size_t history_n, int64_t now, Way *rows, size_t rows_n, Looked *out, uint8_t *add, size_t add_n);
 size_t aorta_book_place(const uint8_t *book, size_t book_n, const uint8_t *name, size_t name_n, uint8_t *out, size_t cap);
 size_t aorta_machines(const uint8_t *text, size_t text_n, const uint8_t *why, size_t why_n, uint32_t *state, Way *rows, size_t rows_n, uint8_t *say, size_t say_n);
-size_t aorta_ssh_line(const uint8_t *ssh, size_t ssh_n, const uint8_t *target, size_t target_n, const uint8_t *key, size_t key_n, uint32_t port, const uint8_t *sock, size_t sock_n, uint8_t *out, size_t cap);
+size_t aorta_ssh_line(const uint8_t *ssh, size_t ssh_n, const uint8_t *target, size_t target_n, const uint8_t *key, size_t key_n, uint32_t port, const uint8_t *sock, size_t sock_n, uint32_t unlock, uint8_t *out, size_t cap);
 size_t aorta_boxd_line(const uint8_t *exe, size_t exe_n, const uint8_t *target, size_t target_n, uint8_t *out, size_t cap);
+// Same layout as `aorta.Vitals`, see vitals.blood: how a server is doing. mem, disk in KB, up in seconds, down and sent in bytes a second.
+typedef struct BarVitals {
+    uint32_t id, state, cores, seen;
+    float cpu, load, down, sent;
+    uint64_t mem, mem_all, disk, disk_all, up, total, idle, rx, tx, at;
+    float past[60];
+    char system[80], top[80];
+} BarVitals;
+uint32_t aorta_vitals(const uint8_t *block, size_t block_n, BarVitals *v);
+size_t aorta_vitals_ask(uint8_t *out, size_t cap);
+uint32_t aorta_vitals_why(const uint8_t *said, size_t said_n, int32_t code);
+size_t aorta_vitals_line(const uint8_t *ssh, size_t ssh_n, const uint8_t *target, size_t target_n, const uint8_t *key, size_t key_n, uint32_t port, uint8_t *out, size_t cap);
 int32_t aorta_dial_heard(const uint8_t *said, size_t said_n);
 size_t aorta_dial_say(int32_t to, uint8_t *out, size_t cap);
 int32_t aorta_dial_at(float volume);

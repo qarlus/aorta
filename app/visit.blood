@@ -1,0 +1,178 @@
+/// The page of one server, inside the list of servers: how busy and how full it is, for as long as it is open.
+namespace aorta
+
+/// The server whose page is open, and whether it is one of boxd.
+fn visited(s: State) -> Option<(bool, Away)> {
+    if s.who == 0u32 { return .None }
+    for a in s.servers { if a.info.id == s.who { return .Some((false, a.clone())) } }
+    for a in s.clouds { if a.info.id == s.who { return .Some((true, a.clone())) } }
+    .None
+}
+/// What is known of it: the numbers belong to the page only if it was asked for this one.
+fn vital_state(s: State) -> u32 { if s.vital.id == s.who { s.vital.state } else { V_ASKING } }
+
+const CPU_H: f32 = 112.0
+const HALF_H: f32 = 78.0
+const FACT_H: f32 = 27.0
+const WHY_H: f32 = 170.0
+
+/// Does the page show numbers, or say why there are none?
+fn has_numbers(s: State, a: Away) -> bool { a.info.online != 0u32 && a.info.ready != 0u32 && (vital_state(s) == V_LIVE || vital_state(s) == V_ASKING) }
+fn page_height(s: State, cloud: bool, a: Away) -> f32 {
+    let body = if cloud { 8.0 + FACT_H * 4.0 + 8.0 } else if has_numbers(s, a) { CPU_H + 8.0 + HALF_H + 8.0 + 8.0 + FACT_H * 6.0 + 8.0 } else { WHY_H }
+    12.0 + 40.0 + 8.0 + body + 8.0 + 34.0 + 12.0
+}
+
+/// Orange once there is hardly any left.
+fn gauge(s: State, v: f32) -> ui.Color { if v >= 0.9 { orange() } else { accent(s) } }
+
+/// The last two minutes, newest on the right.
+fn graph(mut v: ui.View<Msg>, s: State, w: f32, h: f32) {
+    let past = s.vital.past
+    let n = std.num.min<u64>(s.vital.seen.to_u64(), past.len())
+    let color = accent(s)
+    v.canvas("graph", ui.Size { w, h }) { mut c, _t =>
+        c.line(ui.canvas.Pt.new(0.0, h - 0.5), ui.canvas.Pt.new(w, h - 0.5), ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.srgb(255u8, 255u8, 255u8, 0.1) })
+        let step = w / (past.len() - 1).to_f32()
+        for i in (past.len() - n + 1)..past.len() {
+            let a = ui.canvas.Pt.new((i - 1).to_f32() * step, h - 2.0 - ui.clamp01(past[i - 1]) * (h - 4.0))
+            let b = ui.canvas.Pt.new(i.to_f32() * step, h - 2.0 - ui.clamp01(past[i]) * (h - 4.0))
+            let under = color.with_alpha(0.16)
+            c.tri_solid(a, b, ui.canvas.Pt.new(b.x, h - 1.0), under, 0u32)
+            c.tri_solid(a, ui.canvas.Pt.new(b.x, h - 1.0), ui.canvas.Pt.new(a.x, h - 1.0), under, 0u32)
+            c.line(a, b, ui.canvas.StrokeStyle { width: 1.6, ink: color, caps: 3u32 })
+        }
+    }
+}
+
+/// How full something is: a card of half the width.
+fn full_card(mut v: ui.View<Msg>, s: State, key: str, name: str, part: u64, all: u64) {
+    let level = filled(part, all)
+    card(mut v, key, 1.0, .Fixed(162.0), HALF_H, 12.0, card_color()) { mut v =>
+        v.row("t", ui.Box { w: .Fixed(138.0), align: .Center }) { mut v =>
+            line(mut v, "n", name, 12.5, ui.FACE_MEDIUM, white(0.65))
+            v.space()
+            line(mut v, "p", if all > 0 { percent(level) } else { "" }, 13.0, ui.FACE_SEMIBOLD, white(0.97))
+        }
+        let w: f32 = 138.0
+        v.row("gap", ui.Box { h: .Fixed(8.0) }) { mut _v => }
+        v.stack("bar", ui.Box { w: .Fixed(w), h: .Fixed(6.0), style: v.style(ui.Style { radius: 3.0, bg: .Some(lifted()), clip_children: true }) }) { mut v =>
+            let to = points(mut v, "full", w * level)
+            v.rect("on", ui.Box { w: .Fixed(ui.clamp01(to / w) * w), h: .Fixed(6.0), style: v.style(ui.Style { radius: 3.0, bg: .Some(gauge(s, level)) }) })
+        }
+        v.row("gap2", ui.Box { h: .Fixed(7.0) }) { mut _v => }
+        line(mut v, "u", if all > 0 { "${kb_text(part)} of ${kb_text(all)}" } else { " " }, 11.5, 0u8, white(0.5))
+    }
+}
+/// A line of the card with the rest: what it is, and on the right how it is.
+fn fact(mut v: ui.View<Msg>, key: str, name: str, value: str, end: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { w: .Fixed(SUB_W - 28.0), h: .Fixed(FACT_H), gap: 8.0, align: .Center }) { mut v =>
+        line(mut v, "n", name, 12.5, 0u8, white(0.55))
+        v.row("v", ui.Box { w: .Fill, h: .Fixed(FACT_H), align: .Center, justify: .End }) { mut v => line(mut v, "t", if value.len() > 0 { value } else { "…" }, 12.5, ui.FACE_MEDIUM, white(0.92)) }
+        end(mut v)
+    }
+}
+fn facts(mut v: ui.View<Msg>, rows: f32, body: |mut ui.View<Msg>| -> ()) {
+    v.col("facts", ui.Box { w: .Fixed(SUB_W), h: .Fixed(16.0 + FACT_H * rows), pad: ui.Insets.xy(14.0, 8.0), style: v.style(ui.Style { radius: 18.0, corners: .Squircle, bg: .Some(card_color()) }) }) { mut v => body(mut v) }
+}
+fn address(mut v: ui.View<Msg>, s: State, a: Away) {
+    fact(mut v, "at", "Address", if s.copied == a.info.id { "Copied" } else { a.more }) { mut v =>
+        glyph(mut v, "copy", if s.copied == a.info.id { "checkmark" } else { "doc.on.clipboard" }, "Copy the address of ${a.name}", 24.0, 11.0, 0.7, .Far { what: FAR_COPY, id: a.info.id })
+    }
+}
+
+fn numbers(mut v: ui.View<Msg>, s: State, a: Away) {
+    let live = vital_state(s) == V_LIVE
+    let t = if live { s.vital } else { Vitals {} }
+    let known = t.seen > 0u32
+    card(mut v, "cpu", 1.0, .Fixed(SUB_W), CPU_H, 14.0, card_color()) { mut v =>
+        v.row("t", ui.Box { w: .Fixed(SUB_W - 28.0), h: .Fixed(28.0), gap: 8.0, align: .Center }) { mut v =>
+            line(mut v, "n", "CPU", 12.5, ui.FACE_MEDIUM, white(0.65))
+            line(mut v, "c", if live { "${some(t.cores.to_u64(), "core")}, load ${tenths(t.load.to_f64())}" } else { "" }, 11.5, 0u8, white(0.45))
+            v.space()
+            line(mut v, "p", if known { percent(t.cpu) } else { " " }, 20.0, ui.FACE_SEMIBOLD, if t.cpu >= 0.9 { orange() } else { white(1.0) })
+        }
+        v.row("gap", ui.Box { h: .Fixed(8.0) }) { mut _v => }
+        if live { graph(mut v, s, SUB_W - 28.0, 48.0) }
+    }
+    v.row("full", ui.Box { w: .Fixed(SUB_W), gap: 8.0 }) { mut v =>
+        full_card(mut v, s, "mem", "Memory", t.mem, t.mem_all)
+        full_card(mut v, s, "disk", "Disk", t.disk, t.disk_all)
+    }
+    facts(mut v, 6.0) { mut v =>
+        fact(mut v, "down", "Download", if known { speed_of(t.down) } else { "" }, { mut _v => })
+        fact(mut v, "sent", "Upload", if known { speed_of(t.sent) } else { "" }, { mut _v => })
+        let top = name_of(t.top)
+        fact(mut v, "top", "Most memory", if live && top.len() == 0 { "Not known" } else { top }, { mut _v => })
+        fact(mut v, "up", "Running for", if live { up_for(t.up) } else { "" }, { mut _v => })
+        fact(mut v, "is", "System", name_of(t.system), { mut _v => })
+        address(mut v, s, a)
+    }
+}
+
+/// Why there are no numbers: a sign, what is wrong, what helps.
+fn reason(s: State, a: Away) -> (str, str, str) {
+    let st = vital_state(s)
+    if a.info.online == 0u32 { return ("globe", "It is offline", if a.info.ago > 0u32 { "Last seen ${long_ago(a.info.ago)}" } else { "Its numbers show up once it is back" }) }
+    if a.info.ready == 0u32 { return ("person", "Who signs in?", "Add a user name for it first") }
+    if st == V_LOCKED { ("lock", "Your key is locked", "Type its passphrase once, until you sign out") } else if st == V_REFUSED { ("lock", "It didn't let ${a.user} in", "This only works with a key, not a password") } else if st == V_STRANGER { ("lock", "Not visited yet", "Open a terminal once to say you trust it") } else if st == V_CHANGED { ("lock", "It isn't the computer you know", "Its identity has changed. Find out why first") } else if st == V_FOREIGN { ("display", "No numbers from this one", "Only Linux servers tell theirs") } else { ("globe", "It doesn't answer", "Trying again every few seconds") }
+}
+
+fn page_head(mut v: ui.View<Msg>, name: str, under: str, lit: bool) {
+    v.row("head", ui.Box { w: .Fixed(SUB_W), h: .Fixed(40.0), gap: 6.0, align: .Center }) { mut v =>
+        glyph(mut v, "back", "chevron.left", "Back to the servers", 32.0, 13.0, 0.9, .Visit { id: 0u32 })
+        v.row("n", ui.Box { w: .Fixed(186.0), align: .Center }) { mut v => line(mut v, "t", name, 19.0, ui.FACE_SEMIBOLD, white(1.0)) }
+        v.space()
+        v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(if lit { green() } else { white(0.3) }) }) })
+        line(mut v, "u", under, 12.0, ui.FACE_MEDIUM, white(0.6))
+        v.row("end", ui.Box { w: .Fixed(2.0) }) { mut _v => }
+    }
+}
+
+fn server_page(mut v: ui.View<Msg>, s: State, a: Away, alpha: f32) {
+    let st = vital_state(s)
+    let live = st == V_LIVE && has_numbers(s, a)
+    sub_box(mut v, "visit", alpha) { mut v =>
+        page_head(mut v, a.name, if live || a.info.online == 1u32 { "Online" } else if a.info.online == 0u32 { "Offline" } else { "" }, live || a.info.online == 1u32)
+        if has_numbers(s, a) { numbers(mut v, s, a) } else {
+            let (icon, what, more) = reason(s, a)
+            v.col("card", ui.Box { w: .Fixed(SUB_W), h: .Fixed(WHY_H), style: v.style(ui.Style { radius: 18.0, corners: .Squircle, bg: .Some(card_color()) }) }) { mut v => nothing(mut v, icon, what, more, SUB_W, WHY_H) }
+        }
+        v.row("foot", ui.Box { w: .Fixed(SUB_W), h: .Fixed(34.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            if has_numbers(s, a) { line(mut v, "say", if live { if a.user.len() > 0 { "Signed in as ${a.user}" } else { "Signed in" } } else { "Signing in…" }, 12.0, 0u8, white(0.45)) }
+            v.space()
+            if a.info.online != 0u32 {
+                if a.info.ready == 0u32 { words_button(mut v, "who", "Add a user name", true, .Far { what: FAR_GO, id: a.info.id }) } else {
+                    let locked = st == V_LOCKED
+                    words_button(mut v, "go", "Open a terminal", !locked, .Far { what: FAR_GO, id: a.info.id })
+                    if locked { words_button(mut v, "unlock", "Unlock", true, .Far { what: FAR_UNLOCK, id: a.info.id }) }
+                }
+            }
+        }
+    }
+}
+
+/// "On standby"
+fn cloud_state(k: u32) -> str { if k == 0u32 { "Running" } else if k == 1u32 { "On standby" } else if k == 2u32 { "Asleep" } else if k == 3u32 { "Stopped" } else { "Changing" } }
+/// A machine of boxd. Asking it how it is would wake it or keep it awake, and that costs money: this is only what boxd says.
+fn cloud_page(mut v: ui.View<Msg>, s: State, a: Away, alpha: f32) {
+    let k = a.info.kind
+    sub_box(mut v, "cloud", alpha) { mut v =>
+        page_head(mut v, a.name, cloud_state(k), k == 0u32)
+        facts(mut v, 4.0) { mut v =>
+            // "4x16G"
+            let at = a.more.find("x") catch { _ => a.more.len() }
+            let room = if at < a.more.len() { "${a.more[at + 1..a.more.len()]}B" } else { "" }
+            room = room.replace("GB", " GB").replace("MB", " MB")
+            fact(mut v, "cpu", "CPU", if at < a.more.len() { "${a.more[0..at]} ${if a.more[0..at] == "1" { "core" } else { "cores" }}" } else { "Not known" }, { mut _v => })
+            fact(mut v, "mem", "Memory", if at < a.more.len() { room } else { "Not known" }, { mut _v => })
+            fact(mut v, "st", "State", if k == 1u32 || k == 2u32 { "Wakes when you open it" } else { cloud_state(k) }, { mut _v => })
+            fact(mut v, "by", "Rented from", "boxd", { mut _v => })
+        }
+        v.row("foot", ui.Box { w: .Fixed(SUB_W), h: .Fixed(34.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            v.space()
+            if a.info.site != 0u32 { words_button(mut v, "site", "Website", false, .Far { what: FAR_SITE, id: a.info.id }) }
+            if a.info.ready != 0u32 { words_button(mut v, "go", "Open a terminal", true, .Far { what: FAR_GO, id: a.info.id }) }
+        }
+    }
+}

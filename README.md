@@ -12,7 +12,7 @@ Each pill grows into a panel when you click it:
 - **Tray:** the icons of programs that run in the background. Clicks go on to the program.
 - **Clock:** the calendar with your plans (`lunch 13:00`, `gym tomorrow 7am`). For a moment after you turn the volume it shows how loud it is. Beside it are small signs; each opens a panel of its own, the arrow opens all controls.
   - *Tailscale:* switch it on and off, see who is online, copy an address.
-  - *Servers:* those of your Tailscale network and `.ssh/config`, and your [boxd](https://boxd.sh) machines. Click one for a terminal.
+  - *Servers:* those of your Tailscale network and `.ssh/config`, and your [boxd](https://boxd.sh) machines. Click one to see its CPU, memory, disk and network live, or the button beside it for a terminal.
   - *Network:* the cable, and Wi-Fi networks to join. With location switched off, Windows only tells of the saved ones; "All networks" opens its own list.
   - *Sound:* where it plays, with the other devices a click away, and how loud, also of each app. A click on an app's icon mutes it. An Arctis Nova Pro Wireless, whose volume Windows can't change, is turned at its base station over USB, by the slider and by the volume keys; it needs no SteelSeries program.
   - Bluetooth devices with their battery are behind the arrow; headphones and speakers connect from there.
@@ -59,6 +59,8 @@ The settings, pins, plans and the to-do list are text files in `%LOCALAPPDATA%\A
 
 Who signs in to which server is in `servers.toml` in the same folder. Aorta fills it in from the `ssh` commands in your PowerShell and Git Bash history, looks at nothing else there, and never changes what the file already says. Keys and passphrases stay with `ssh`; with Git installed, its key agent remembers an unlocked key until you sign out of Windows.
 
+The page of a server signs in with `ssh` and your key, runs a few commands that only read (`/proc`, `df`, `ps`), and hangs up when you leave the page. It needs a Linux server and a key that is unlocked; nothing is installed there. Machines of boxd are never asked, because that would wake them: their page shows what boxd says.
+
 *Start with Windows*, under *About*, makes a task in the Windows Task Scheduler that runs when you sign in. Programs that start the usual way wait for each other, and a bar can't be the last of twenty.
 
 Aorta itself sends nothing anywhere. Tailscale is asked on this PC; the list of boxd machines comes from the `boxd` program, which asks its service, and only while the servers are on screen. A Wi-Fi password goes to Windows, which keeps it; Aorta forgets it at once. Notifications are read from Windows to show them, and never stored. What you copy is kept in memory until Aorta ends, 60 things at most; only what you pin is saved, encrypted for your Windows account. What a password manager marks as secret is left out, and a switch under *Keys and mouse* turns the history off. To answer the Windows key it sees which keys are pressed; it keeps none of them, and the two keyboard switches on the same page turn that off.
@@ -68,7 +70,7 @@ Aorta itself sends nothing anywhere. Tailscale is asked on this PC; the list of 
 | Folder | What is in it |
 |---|---|
 | `app/*.blood` | what you see, and what it does |
-| `app/servers.blood`, `find.blood`, `prefs.blood`, `sums.blood`, `dial.blood` | what the bar works out by itself; `tools\test.ps1` tests these in seconds |
+| `app/servers.blood`, `vitals.blood`, `find.blood`, `prefs.blood`, `sums.blood`, `dial.blood` | what the bar works out by itself; `tools\test.ps1` tests these in seconds |
 | `app/win/*.c` | the parts that talk to Windows: one thread each, asleep until Windows reports something. They fetch, Blood decides what it means |
 | `patches` | our changes to Blood 0.0.25 |
 

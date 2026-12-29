@@ -195,6 +195,8 @@ pub enum Msg {
     Open { to: Sub }
     /// For `Far.act`.
     Far { what: u32, id: u32 }
+    /// The page of a server, or the list again for 0.
+    Visit { id: u32 }
     Radio { blue: bool, on: bool }
     Join { id: u32 }
     Leave, PassGo, PassShow
@@ -336,6 +338,9 @@ pub struct State {
     said: [str; 3] = ["", "", ""]
     /// The computer whose address was copied.
     copied: u32 = 0
+    /// The server whose page is open, and how it is.
+    who: u32 = 0
+    vital: Vitals = Vitals {}
     /// The network whose password is being typed.
     ask: u32 = 0
     pass: str = ""
@@ -372,7 +377,7 @@ pub struct State {
 }
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.6.9"
+const VERSION: str = "0.6.10"
 const WIDE: f32 = 2900.0
 /// Rows that fit in Start.
 const ROWS: u64 = 8
@@ -794,13 +799,19 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
             s.sub_is = to
             s.direct = true
             s.copied = 0u32
+            s.who = 0u32
         }
         .Far { what, id } => {
             Far.act(what, id)
             if what == FAR_COPY { s.copied = id } else if what > FAR_COPY { s.open = .None }
         }
+        .Visit { id } => {
+            s.who = id
+            s.copied = 0u32
+        }
         .Sub { to } => {
             s.sub = to
+            s.who = 0u32
             s.direct = false
             if to != .All { s.sub_is = to }
             drop_ask(mut s)
@@ -1040,6 +1051,7 @@ fn follow(mut s: State, host: u64) needs { Sys, Apps, Net, Far, Files } {
     }
     Net.want(if s.open != .Controls { 0u32 } else if s.sub == .Wifi { 2u32 } else if s.sub == .Blue { 3u32 } else { 1u32 })
     if has(s, P_FAR) { Far.want(if s.open != .Controls { 0u32 } else if s.sub == .Tail { 1u32 } else if s.sub == .Far { 2u32 } else { 0u32 }) }
+    Far.ask(if s.open == .Controls && s.sub == .Far { s.who } else { 0u32 })
     let wide = Sys.frame(host, if s.tall { 1u32 } else { 0u32 })
     if wide > 0.0 { s.wide = wide }
     if (s.open == .None) != (s.was_open == .None) { Sys.keyboard(if s.open == .None { 0u32 } else { 1u32 }) }

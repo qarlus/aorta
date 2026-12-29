@@ -76,6 +76,7 @@ fn list_height(s: State) -> f32 {
     std.num.clamp<f32>(rows.to_f32() * NET_ROW, NET_ROW * 3.0, NET_ROW * 8.0)
 }
 fn sub_height(s: State) -> f32 {
+    if s.sub_is == .Far { if visited(s) is .Some(who) { return page_height(s, who.0, who.1) } }
     if s.sub_is == .Sound { return 12.0 + 40.0 + 8.0 + sound_height(s) + 8.0 + 34.0 + 12.0 }
     12.0 + 40.0 + 8.0 + list_height(s) + 16.0 + (if s.ask != 0u32 { ASK_H + 8.0 } else { 0.0 }) + 8.0 + 34.0 + 12.0
 }

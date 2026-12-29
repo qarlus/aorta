@@ -1,0 +1,269 @@
+/// How a server is doing: what it is asked, and what its answer means. `win/far_win.c` signs in with `ssh`, hands over
+/// `ASK`, and calls the exports here with what comes back, on a thread of its own.
+namespace aorta
+
+/// Same layout as `BarVitals` in `win/bar_win.h`. `mem` and `disk` in KB, `up` in seconds, `down` and `sent` in bytes a second.
+/// `total` to `at` are the counters of the last answer: how busy it is, is how far they have moved since.
+@repr(C) @derive(Copy)
+pub struct Vitals {
+    id: u32 = 0, state: u32 = 0, cores: u32 = 0, seen: u32 = 0
+    cpu: f32 = 0.0, load: f32 = 0.0, down: f32 = 0.0, sent: f32 = 0.0
+    mem: u64 = 0, mem_all: u64 = 0, disk: u64 = 0, disk_all: u64 = 0, up: u64 = 0
+    total: u64 = 0, idle: u64 = 0, rx: u64 = 0, tx: u64 = 0, at: u64 = 0
+    past: [f32; 60] = [0.0; 60]
+    system: [u8; 80] = [0u8; 80], top: [u8; 80] = [0u8; 80]
+}
+/// `Vitals.state`. Same numbers as in `win/far_win.c`.
+const V_ASKING: u32 = 1
+const V_LIVE: u32 = 2
+/// It takes the key, but the key has a passphrase that nobody has typed yet.
+const V_LOCKED: u32 = 3
+const V_REFUSED: u32 = 4
+/// `ssh` has never been there, and wants somebody to look at who answers.
+const V_STRANGER: u32 = 5
+const V_CHANGED: u32 = 6
+const V_SILENT: u32 = 7
+/// It let us in, but isn't a Linux.
+const V_FOREIGN: u32 = 8
+
+/// For the plain `sh` of any Linux. It only reads, writes nothing, and ends when nobody listens any more.
+const ASK: str = r#"export LC_ALL=C
+[ -r /proc/stat ] || exit 0
+s=$(. /etc/os-release 2>/dev/null; echo "$PRETTY_NAME")
+[ -n "$s" ] || s=$(uname -sr)
+n=0
+w=1
+while [ $n -lt 900 ]; do
+echo "system $s"
+grep '^cpu' /proc/stat
+grep -E '^(MemTotal|MemFree|MemAvailable|Buffers|Cached):' /proc/meminfo
+echo "disk $(df -kP / 2>/dev/null | tail -n 1)"
+echo "up $(cat /proc/uptime)"
+echo "load $(cat /proc/loadavg)"
+d=$(awk '$2 == "00000000" { print $1; exit }' /proc/net/route 2>/dev/null)
+[ -n "$d" ] && echo "net $(grep "^ *$d:" /proc/net/dev | sed 's/.*://')"
+[ $((n % 5)) = 0 ] && t=$(ps -eo rss=,comm= 2>/dev/null | awk '{ k = $1; $1 = ""; m[$0] += k } END { for (c in m) print "top " m[c] c }' | sort -k 2,2nr | head -n 2)
+echo "$t"
+echo @end || exit 0
+n=$((n + 1))
+sleep $w || exit 0
+w=2
+done
+"#
+
+/// The words of a line.
+fn words_in(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let b = std.bytes.of_str(line)
+    let i: u64 = 0
+    while i < b.len() {
+        while i < b.len() && b[i] <= ' ' { i += 1 }
+        let from = i
+        while i < b.len() && b[i] > ' ' { i += 1 }
+        if i > from { out.push(std.text.from_utf8_lossy(b[from..i])) }
+    }
+    out
+}
+/// The number a word is, or 0. Counters can be long, but one that would not fit is none.
+fn count_of(words: Vec<str>, i: u64) -> u64 {
+    if i >= words.len() { return 0 }
+    let n: u64 = 0
+    let b = std.bytes.of_str(words[i])
+    for k in 0..std.num.min<u64>(b.len(), 18) {
+        if b[k] < '0' || b[k] > '9' { break }
+        n = n * 10 + (b[k] - '0').to_u64()
+    }
+    n
+}
+/// "12.34" as 1234.
+fn hundredths(words: Vec<str>, i: u64) -> u64 {
+    if i >= words.len() { return 0 }
+    let whole = count_of(words, i)
+    if whole > 100000000000 { return 0 }
+    let b = std.bytes.of_str(words[i])
+    let k: u64 = 0
+    while k < b.len() && b[k] != '.' { k += 1 }
+    let more: u64 = 0
+    for j in 1..3 {
+        more *= 10
+        if k + j < b.len() && b[k + j] >= '0' && b[k + j] <= '9' { more += (b[k + j] - '0').to_u64() }
+    }
+    whole * 100 + more
+}
+fn since(now: u64, before: u64) -> u64 { if now > before { now - before } else { 0 } }
+fn filled(part: u64, all: u64) -> f32 { if all == 0 { 0.0 } else { std.num.min<f32>((part.to_f64() / all.to_f64()).to_f32(), 1.0) } }
+
+fn tenths(v: f64) -> str {
+    let n = std.num.max<f64>(v * 10.0 + 0.5, 0.0).to_u64()
+    if n >= 1000 || n % 10 == 0 { "${n / 10}" } else { "${n / 10}.${n % 10}" }
+}
+/// "3.2 GB"
+fn kb_text(kb: u64) -> str {
+    let v = kb.to_f64()
+    if v < 1000.0 { "${kb} KB" } else if v < 1023950.0 { "${std.num.max<u64>((v / 1024.0 + 0.5).to_u64(), 1)} MB" } else if v < 1048000000.0 { "${tenths(v / 1048576.0)} GB" } else { "${tenths(v / 1073741824.0)} TB" }
+}
+/// "1.2 MB/s"
+fn speed_of(bytes: f32) -> str {
+    let v = bytes.to_f64() / 1024.0
+    if v < 0.05 { "0 KB/s" } else if v < 1000.0 { "${tenths(v)} KB/s" } else { "${tenths(v / 1024.0)} MB/s" }
+}
+fn some(n: u64, unit: str) -> str { "${n} ${unit}${if n == 1 { "" } else { "s" }}" }
+/// "12 days, 3 hours"
+fn up_for(secs: u64) -> str {
+    let (d, h, m) = (secs / 86400, secs / 3600 % 24, secs / 60 % 60)
+    if d > 0 { if h > 0 && d < 100 { "${some(d, "day")}, ${some(h, "hour")}" } else { some(d, "day") } } else if h > 0 { if m > 0 { "${some(h, "hour")}, ${some(m, "minute")}" } else { some(h, "hour") } } else { some(m, "minute") }
+}
+/// Without what a terminal would obey.
+fn clean(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(64)
+    for b in std.bytes.of_str(s) { if b >= ' ' && b != 127u8 { out.push_byte(b) } }
+    std.text.from_utf8_lossy(out.view_of()).trim().clone()
+}
+
+/// Takes in one answer. False if it isn't one.
+fn heard(block: str, mut v: Vitals) -> bool {
+    let total: u64 = 0
+    let idle: u64 = 0
+    let cores: u32 = 0
+    let all: u64 = 0
+    let free: u64 = 0
+    let there: u64 = 0
+    let loose: u64 = 0
+    let rx: u64 = 0
+    let tx: u64 = 0
+    let at: u64 = 0
+    let wired = false
+    let top = ""
+    for line in block.lines() {
+        let w = words_in(line)
+        if w.len() < 2 { continue }
+        let what = w[0].clone()
+        if what == "cpu" {
+            total = 0
+            // The last two are time of guests, which is in the first two already.
+            for i in 1..std.num.min<u64>(w.len(), 9) { total += count_of(w, i) }
+            idle = count_of(w, 4) + count_of(w, 5)
+        } else if what.starts_with("cpu") { cores += 1u32 } else if what == "MemTotal:" { all = count_of(w, 1) } else if what == "MemAvailable:" { there = count_of(w, 1) } else if what == "MemFree:" { free = count_of(w, 1) } else if what == "Buffers:" || what == "Cached:" { loose += count_of(w, 1) } else if what == "disk" && w.len() >= 6 {
+            // What only root may still fill counts as full, as it does for `df`.
+            v.disk = count_of(w, 3)
+            v.disk_all = count_of(w, 3) + count_of(w, 4)
+        } else if what == "up" {
+            at = hundredths(w, 1)
+            v.up = at / 100
+        } else if what == "load" { v.load = hundredths(w, 1).to_f32() / 100.0 } else if what == "net" && w.len() >= 10 {
+            wired = true
+            rx = count_of(w, 1)
+            tx = count_of(w, 9)
+        } else if what == "top" && w.len() >= 3 {
+            let name = clean(line[(line.find(w[2]) catch { _ => 0 })..line.len()])
+            top.push("${if top.len() > 0 { ", " } else { "" }}${name} ${kb_text(count_of(w, 1))}")
+        } else if what == "system" && line.starts_with("system ") { put(mut v.system, clean(line[7..line.len()])) }
+    }
+    if total == 0 || all == 0 { return false }
+    // Kernels from before 2014 don't say what is available.
+    let left = if there > 0 { there } else { free + loose }
+    v.mem_all = all
+    v.mem = since(all, left)
+    v.cores = cores
+    put(mut v.top, top)
+    if v.total > 0 {
+        let gone = since(total, v.total)
+        if gone > 0 { v.cpu = filled(since(gone, since(idle, v.idle)), gone) }
+        for i in 1..v.past.len() { v.past[i - 1] = v.past[i] }
+        v.past[v.past.len() - 1] = v.cpu
+        if v.seen < v.past.len().to_u32() { v.seen += 1u32 }
+        let secs = since(at, v.at).to_f32() / 100.0
+        v.down = 0.0
+        v.sent = 0.0
+        if secs > 0.0 && wired && v.rx > 0 {
+            v.down = since(rx, v.rx).to_f32() / secs
+            v.sent = since(tx, v.tx).to_f32() / secs
+        }
+    }
+    v.total = total
+    v.idle = idle
+    v.rx = rx
+    v.tx = tx
+    v.at = at
+    true
+}
+@export("aorta_vitals")
+pub fn aorta_vitals(block: [u8], mut v: Vitals) -> u32 { if heard(std.text.from_utf8_lossy(block), mut v) { 1u32 } else { 0u32 } }
+@export("aorta_vitals_ask")
+pub fn aorta_vitals_ask(mut out: [u8]) -> u64 { hand(mut out, ASK) }
+
+/// What `ssh -v` has to say about why it isn't in. `code`: how it ended.
+fn why_not(said: str, code: i32) -> u32 {
+    if said.contains("HOST IDENTIFICATION HAS CHANGED") { return V_CHANGED }
+    if said.contains("Host key verification failed") || said.contains("requires an additional check") { return V_STRANGER }
+    if said.contains("Permission denied") || said.contains("Too many authentication failures") { return if said.contains("Server accepts key") { V_LOCKED } else { V_REFUSED } }
+    if code == 255i32 || code == -1i32 { V_SILENT } else { V_FOREIGN }
+}
+@export("aorta_vitals_why")
+pub fn aorta_vitals_why(said: [u8], code: i32) -> u32 { why_not(std.text.from_utf8_lossy(said), code) }
+
+/// The command that signs in without ever asking anybody anything. Not for a shell: Windows gets it as it is.
+fn ask_line(ssh: str, target: str, key: str, port: u32) -> Option<str> {
+    if !good_target(target) || ssh.contains("\"") || key.contains("\"") || key.ends_with("\\") { return .None }
+    let out = "\"${ssh}\" -v -T -o BatchMode=yes -o ConnectTimeout=8 -o ClearAllForwardings=yes -o ServerAliveInterval=5 -o ServerAliveCountMax=2 "
+    if key.len() > 0 { out.push("-i \"${key}\" ") }
+    if port != 0u32 { out.push("-p ${port} ") }
+    out.push("${target} sh")
+    .Some(out)
+}
+@export("aorta_vitals_line")
+pub fn aorta_vitals_line(ssh: [u8], target: [u8], key: [u8], port: u32, mut out: [u8]) -> u64 {
+    hand(mut out, ask_line(std.text.from_utf8_lossy(ssh), std.text.from_utf8_lossy(target), std.text.from_utf8_lossy(key), port) ?? "")
+}
+
+// ---- Tests ----
+
+const V_ONE: str = "system Ubuntu 24.04.1 LTS\ncpu  1000 0 500 8000 500 0 0 0 0 0\ncpu0 1 2 3 4\ncpu1 1 2 3 4\nMemTotal:        8000000 kB\nMemFree:          100000 kB\nMemAvailable:    6000000 kB\nBuffers: 5 kB\nCached: 7 kB\ndisk /dev/sda1 100 60 20 75% /\nup 93784.50 1.00\nload 0.42 0.10 0.05 1/300 99\nnet 1000 1 0 0 0 0 0 0 2000 1 0 0 0 0 0 0\ntop 2202010 node\ntop 300 my app\n"
+const V_TWO: str = "cpu  1100 0 500 8250 550 0 0 0 77 0\ncpu0 1\ncpu1 1\nMemTotal: 8000000 kB\nMemAvailable: 6000000 kB\nup 93786.50 1.00\nnet 21480 1 0 0 0 0 0 0 2000 1 0 0 0 0 0 0\n"
+
+test "how a server is" {
+    let v = Vitals {}
+    assert heard(V_ONE, mut v) && v.cores == 2u32 && v.mem == 2000000 && v.mem_all == 8000000 && v.disk == 60 && v.disk_all == 80 && v.up == 93784 && v.seen == 0u32
+    assert name_of(v.system) == "Ubuntu 24.04.1 LTS" && name_of(v.top) == "node 2.1 GB, my app 300 KB" && v.load > 0.41 && v.load < 0.43
+    // 400 ticks since, 300 of them idle. Two seconds, 20 KB.
+    assert heard(V_TWO, mut v) && v.cpu == 0.25 && v.seen == 1u32 && v.past[59] == 0.25 && v.past[58] == 0.0 && v.down == 10240.0 && v.sent == 0.0
+    // Started again in between: its counters begin anew.
+    assert heard(V_ONE, mut v) && v.cpu >= 0.0 && v.cpu <= 1.0 && v.down == 0.0
+    for _ in 0..80 { assert heard(V_TWO, mut v) }
+    assert v.seen == 60u32
+}
+test "answers that aren't" {
+    let v = Vitals {}
+    for t in ["", "\n\n", "Welcome!\nLast login: today", "cpu", "cpu x y z", "disk", "top 1", "system", "MemTotal: 5 kB", "cpu 99999999999999999999999 1 1 1 1"] { assert !heard(t, mut v) }
+    let old = Vitals {}
+    assert heard("cpu 1 1 1 1\nMemTotal: 100 kB\nMemFree: 20 kB\nBuffers: 10 kB\nCached: 30 kB", mut old) && old.mem == 40
+}
+test "damaged ones" (seed: u64) {
+    let r = seed * 7919 + 17
+    let v = Vitals {}
+    for _ in 0..60 {
+        let b: Vec<u8> = []
+        for c in std.bytes.of_str(V_ONE) { b.push(c) }
+        for _ in 0..6 {
+            r = (r * 1103515245 + 12345) % 2147483648
+            b[(r / 8) % b.len()] = (r % 256).to_u8()
+        }
+        let _ = aorta_vitals(b, mut v)
+        assert v.cpu >= 0.0 && v.cpu <= 1.0 && v.mem <= v.mem_all
+    }
+}
+test "why it isn't in" {
+    assert why_not("debug1: Server accepts key: k\r\nada@web: Permission denied (publickey).", 255i32) == V_LOCKED && why_not("ada@web: Permission denied (publickey).", 255i32) == V_REFUSED
+    assert why_not("Host key verification failed.", 255i32) == V_STRANGER && why_not("@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\nHost key verification failed.", 255i32) == V_CHANGED
+    assert why_not("ssh: connect to host web port 22: Connection timed out", 255i32) == V_SILENT && why_not("", -1i32) == V_SILENT && why_not("sh: not found", 127i32) == V_FOREIGN && why_not("", 0i32) == V_FOREIGN
+}
+test "nothing slips into the question" {
+    assert (ask_line("C:\\a b\\ssh.exe", "ada@web", "C:/k 1", 2200u32) ?? "").ends_with("ServerAliveCountMax=2 -i \"C:/k 1\" -p 2200 ada@web sh")
+    for t in ["-oProxyCommand=calc", "a b", "a\"b", "", "a;b"] { assert ask_line("ssh", t, "", 0u32).is_none() }
+    assert ask_line("ssh", "a", "k\" -oProxyCommand=calc \"", 0u32).is_none() && ask_line("ssh", "a", "k\\", 0u32).is_none()
+}
+test "in words" {
+    assert kb_text(500) == "500 KB" && kb_text(312000) == "305 MB" && kb_text(3355443) == "3.2 GB" && kb_text(16777216) == "16 GB" && kb_text(2147483648) == "2 TB"
+    assert speed_of(0.0) == "0 KB/s" && speed_of(1536.0) == "1.5 KB/s" && speed_of(1258291.0) == "1.2 MB/s"
+    assert up_for(59) == "0 minutes" && up_for(3660) == "1 hour, 1 minute" && up_for(93784) == "1 day, 2 hours" && up_for(864000) == "10 days"
+}

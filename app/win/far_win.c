@@ -5,10 +5,11 @@
 #include <stdio.h>
 
 enum { WANT_SIGN = 0, WANT_TAIL = 1, WANT_SERVERS = 2 };
-enum { REST_MS = 10000, LOOK_MS = 2000, ABSENT_MS = 60000, CLOUD_MS = 30000, FLIP_MS = 15000 };
+enum { REST_MS = 10000, LOOK_MS = 2000, ABSENT_MS = 60000, CLOUD_MS = 30000, FLIP_MS = 15000, QUIET_MS = 15000, AGAIN_MS = 10000 };
 enum { MOST = 64, MAX_TEXT = 4 * 1024 * 1024, SCRIPT = 2400, ADDED = 65536 };
 enum { TAIL_MISSING, TAIL_OFF, TAIL_WAITING, TAIL_SIGNED_OUT, TAIL_ON };       // Both the same in servers.blood
 enum { BOXD_MISSING = 1, BOXD_SIGNED_OUT, BOXD_SILENT, BOXD_TOLD };
+enum { V_ASKING = 1, V_LIVE, V_LOCKED, V_REFUSED, V_STRANGER, V_CHANGED, V_SILENT };      // In vitals.blood
 #define TEXT_OF(s) (const uint8_t *)(s), strlen(s)
 
 typedef struct { char *text; size_t len; } Text;
@@ -19,7 +20,9 @@ static Way g_rows[3][MOST];                       // Devices, servers, machines 
 static uint32_t g_n[3];
 static char g_said[3][160];                       // This PC, what Tailscale complains about, what boxd does
 static volatile LONG g_want, g_flip;              // g_flip: 0 nothing, 1 switch off, 2 switch on
-static HANDLE g_wake, g_cloud_wake;
+static BarVitals g_vitals;
+static volatile LONG g_asked;                     // The server whose page is open
+static HANDLE g_wake, g_cloud_wake, g_ask_wake;
 
 // ---- Files ----
 
@@ -97,17 +100,20 @@ static wchar_t *with(const wchar_t *extra) {
     (void)FreeEnvironmentStringsW(all);
     return out;
 }
-static int run(wchar_t *line, const wchar_t *dir, const wchar_t *extra, DWORD ms, char **out, char **err) {
+// Somebody who talks for as long as we listen. `heard` takes what it wants out of the text: -1 to hang up, 1 if there was something.
+typedef struct Talk { const char *say; int (*heard)(struct Talk *, Text *); BarVitals v; } Talk;
+static int run_with(wchar_t *line, const wchar_t *dir, const wchar_t *extra, DWORD ms, char **out, char **err, Talk *talk) {
     wchar_t *env = extra ? with(extra) : NULL;
     Text t[2] = { 0 };
-    HANDLE r[2] = { 0 }, w[3] = { 0 };
+    HANDLE r[2] = { 0 }, w[3] = { 0 }, say = NULL;
     SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
     STARTUPINFOEXW si = { .StartupInfo = { .cb = sizeof si, .dwFlags = STARTF_USESTDHANDLES } };
     PROCESS_INFORMATION p = { 0 };
     SIZE_T size = 0;
     DWORD code = (DWORD)-1;
     bool ok = CreatePipe(&r[0], &w[0], &sa, 0) && CreatePipe(&r[1], &w[1], &sa, 0);
-    w[2] = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
+    if (talk) ok = ok && CreatePipe(&w[2], &say, &sa, 16384);
+    else w[2] = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
     // Only these three go to the program, and not to another one that is started right now.
     (void)InitializeProcThreadAttributeList(NULL, 1, 0, &size);
     si.lpAttributeList = calloc(1, size);
@@ -118,9 +124,21 @@ static int run(wchar_t *line, const wchar_t *dir, const wchar_t *extra, DWORD ms
         && UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, w, sizeof w, NULL, NULL)
         && CreateProcessW(NULL, line, NULL, NULL, TRUE, CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, env, dir, &si.StartupInfo, &p);
     for (int i = 0; i < 3; i++) if (w[i] && w[i] != INVALID_HANDLE_VALUE) (void)CloseHandle(w[i]);
+    // Should the bar end in the middle of it, this ends too.
+    static HANDLE job;
+    if (talk && !job && (job = CreateJobObjectW(NULL, NULL))) {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION all = { .BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE };
+        (void)SetInformationJobObject(job, JobObjectExtendedLimitInformation, &all, sizeof all);
+    }
+    if (talk && ok && job) (void)AssignProcessToJobObject(job, p.hProcess);
+    // It fits in the pipe, so this doesn't wait for anybody to read it.
+    if (say) { DWORD did = 0; if (ok) (void)WriteFile(say, talk->say, (DWORD)strlen(talk->say), &did, NULL); (void)CloseHandle(say); }
     for (ULONGLONG until = GetTickCount64() + ms; ok;) {
-        bool over = WaitForSingleObject(p.hProcess, 10) == WAIT_OBJECT_0;
+        bool over = WaitForSingleObject(p.hProcess, talk ? 100 : 10) == WAIT_OBJECT_0;
         for (int i = 0; i < 2; i++) for (DWORD n = 0, got = 0; PeekNamedPipe(r[i], NULL, 0, NULL, &n, NULL) && n > 0 && grow(&t[i], n) && ReadFile(r[i], t[i].text + t[i].len, n, &got, NULL) && got;) t[i].len += got;
+        int more = talk ? talk->heard(talk, &t[0]) : 0;
+        if (more > 0) until = GetTickCount64() + ms;
+        if (more < 0 && !over) { (void)TerminateProcess(p.hProcess, 1); break; }
         if (over) { (void)GetExitCodeProcess(p.hProcess, &code); break; }
         if (GetTickCount64() >= until) { (void)TerminateProcess(p.hProcess, 1); break; }
     }
@@ -135,6 +153,7 @@ static int run(wchar_t *line, const wchar_t *dir, const wchar_t *extra, DWORD ms
     }
     return (int)code;
 }
+static int run(wchar_t *line, const wchar_t *dir, const wchar_t *extra, DWORD ms, char **out, char **err) { return run_with(line, dir, extra, ms, out, err, NULL); }
 static bool boxd_program(wchar_t exe[MAX_PATH]) {
     return under(L"USERPROFILE", L".local\\bin\\boxd.exe", exe) || SearchPathW(NULL, L"boxd.exe", NULL, MAX_PATH, exe, NULL) > 0;
 }
@@ -152,7 +171,7 @@ static uint32_t boxd_list(char **out, char **why) {
 
 // ---- Terminals ----
 
-typedef struct { char target[320], key[160]; wchar_t name[80]; uint32_t port; bool cloud; } Trip;
+typedef struct { char target[320], key[160]; wchar_t name[80]; uint32_t port; bool cloud, unlock; } Trip;
 
 // OpenSSH's version, as one number. The one of Windows can be years behind the one that came with Git.
 static int version_of(const wchar_t *exe) {
@@ -257,6 +276,14 @@ static void window(const wchar_t *name, const wchar_t *script) {
 #endif
 
 #ifndef FAR_FAKE
+// The key as `ssh` wants it. One that is gone must not keep `ssh` from trying the others: then it is empty.
+static void key_path(const char *from, char *key, int cap) {
+    wchar_t k[MAX_PATH] = L"", full[MAX_PATH];
+    key[0] = 0;
+    (void)MultiByteToWideChar(CP_UTF8, 0, from, -1, k, MAX_PATH);
+    bool there = k[0] == L'~' ? k[1] && under(L"USERPROFILE", k + 2, full) : k[0] && wcscpy_s(full, MAX_PATH, k) == 0 && GetFileAttributesW(full) != INVALID_FILE_ATTRIBUTES;
+    if (there) { for (wchar_t *c = full; *c; c++) if (*c == L'\\') *c = L'/'; (void)WideCharToMultiByte(CP_UTF8, 0, full, -1, key, cap, NULL, NULL); }
+}
 static DWORD WINAPI travel(void *arg) {
     Trip *t = arg;
     char exe[MAX_PATH * 3] = "", sock[MAX_PATH] = "", key[MAX_PATH * 3] = "";
@@ -267,30 +294,96 @@ static DWORD WINAPI travel(void *arg) {
         if (boxd_program(path) && WideCharToMultiByte(CP_UTF8, 0, path, -1, exe, sizeof exe, NULL, NULL)) n = aorta_boxd_line(TEXT_OF(exe), TEXT_OF(t->target), script, sizeof script);
     } else if (newest_ssh(path)) {
         (void)WideCharToMultiByte(CP_UTF8, 0, path, -1, exe, sizeof exe, NULL, NULL);
-        wchar_t k[MAX_PATH] = L"", full[MAX_PATH];
-        (void)MultiByteToWideChar(CP_UTF8, 0, t->key, -1, k, MAX_PATH);
-        // A key that is gone must not keep `ssh` from trying the others.
-        bool there = k[0] == L'~' ? k[1] && under(L"USERPROFILE", k + 2, full) : k[0] && wcscpy_s(full, MAX_PATH, k) == 0 && GetFileAttributesW(full) != INVALID_FILE_ATTRIBUTES;
-        if (there) { for (wchar_t *c = full; *c; c++) if (*c == L'\\') *c = L'/'; (void)WideCharToMultiByte(CP_UTF8, 0, full, -1, key, sizeof key, NULL, NULL); }
+        key_path(t->key, key, sizeof key);
         if (!agent(path, sock)) sock[0] = 0;
-        n = aorta_ssh_line(TEXT_OF(exe), TEXT_OF(t->target), TEXT_OF(key), t->port, TEXT_OF(sock), script, sizeof script);
+        n = aorta_ssh_line(TEXT_OF(exe), TEXT_OF(t->target), TEXT_OF(key), t->port, TEXT_OF(sock), t->unlock, script, sizeof script);
     }
     int m = n ? MultiByteToWideChar(CP_UTF8, 0, (const char *)script, (int)n, wide, SCRIPT - 1) : 0;
     if (m > 0) { wide[m] = 0; window(t->name, wide); } else (void)MessageBeep(MB_ICONWARNING);
     free(t);
     return 0;
 }
-// Without a row it signs in to boxd.
-static void go(const Way *w, bool cloud) {
+// Without a row it signs in to boxd. `unlock`: only there and back, so that the agent has the key.
+static void go(const Way *w, bool cloud, bool unlock) {
     Trip *t = calloc(1, sizeof *t);
     if (!t) return;
     t->cloud = cloud;
+    t->unlock = unlock;
     if (w) { memcpy(t->target, w->target, sizeof t->target); memcpy(t->key, w->key, sizeof t->key); t->port = w->port; }
     (void)MultiByteToWideChar(CP_UTF8, 0, w ? w->row.name : "boxd", -1, t->name, 79);
     for (wchar_t *c = t->name; *c; c++) if (*c == L'"' || *c == L'\\') *c = L' ';
     (void)AllowSetForegroundWindow(ASFW_ANY);
     HANDLE h = CreateThread(NULL, 512 * 1024, travel, t, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
     if (h) (void)CloseHandle(h); else free(t);
+}
+
+// ---- How a server is doing: one `ssh` that stays there and reports, while its page is open. ----
+
+static void publish_vitals(const BarVitals *v) {
+    AcquireSRWLockExclusive(&g_mu);
+    g_vitals = *v;
+    g_far.rev++;
+    ReleaseSRWLockExclusive(&g_mu);
+    bar_changed();
+}
+static int hear(Talk *k, Text *t) {
+    int some = 0;
+    if ((uint32_t)g_asked != k->v.id) return -1;
+    for (char *end; t->text && (t->text[t->len] = 0, end = strstr(t->text, "@end\n"));) {
+        size_t n = (size_t)(end - t->text) + 5;
+        if (aorta_vitals((const uint8_t *)t->text, n - 5, &k->v)) { k->v.state = V_LIVE; publish_vitals(&k->v); some = 1; }
+        memmove(t->text, t->text + n, t->len -= n);
+    }
+    return t->len > 256 * 1024 ? -1 : some;       // Whatever that is, it isn't an answer.
+}
+static DWORD WINAPI listen_there(void *arg) {
+    static char ask[4096];
+    static Talk k;
+    static Way w;
+    wchar_t ssh[MAX_PATH] = L"";
+    (void)arg;
+    ask[aorta_vitals_ask((uint8_t *)ask, sizeof ask - 1)] = 0;
+    k.say = ask;
+    k.heard = hear;
+    for (;;) {
+        uint32_t id = (uint32_t)g_asked;
+        bool found = false;
+        AcquireSRWLockShared(&g_mu);
+        for (uint32_t i = 0; id && i < g_n[1]; i++) if (g_rows[1][i].row.id == id) { w = g_rows[1][i]; found = true; }
+        ReleaseSRWLockShared(&g_mu);
+        // One that is off, or that nobody signs in to, has nothing to say.
+        if (!found || !w.row.ready || !w.row.online) { (void)WaitForSingleObject(g_ask_wake, id ? 1000 : INFINITE); continue; }
+        if (k.v.id != id || k.v.state != V_LIVE) {
+            if (k.v.id != id) memset(&k.v, 0, sizeof k.v);
+            k.v.id = id;
+            k.v.state = V_ASKING;
+            publish_vitals(&k.v);
+        }
+        char exe[MAX_PATH * 3] = "", key[MAX_PATH * 3], sock[MAX_PATH], *said = NULL;
+        uint8_t text[2400];
+        wchar_t line[2400], env[MAX_PATH + 40];
+        int code = -1, n = 0;
+        if (ssh[0] || newest_ssh(ssh)) {
+            (void)WideCharToMultiByte(CP_UTF8, 0, ssh, -1, exe, sizeof exe, NULL, NULL);
+            key_path(w.key, key, sizeof key);
+            n = MultiByteToWideChar(CP_UTF8, 0, (const char *)text, (int)aorta_vitals_line(TEXT_OF(exe), TEXT_OF(w.target), TEXT_OF(key), w.port, text, sizeof text), line, ARRAYSIZE(line) - 1);
+        }
+        k.v.state = V_ASKING;
+        if (n > 0) {
+            line[n] = 0;
+            bool agent_is = agent(ssh, sock);
+            if (agent_is) (void)swprintf_s(env, ARRAYSIZE(env), L"SSH_AUTH_SOCK=%hs", sock);
+            if ((uint32_t)g_asked == id) code = run_with(line, NULL, agent_is ? env : NULL, QUIET_MS, NULL, &said, &k);
+        }
+        if ((uint32_t)g_asked == id) {
+            // It told something: this was only the end of a long talk, or of the line. Ask again before saying so.
+            bool told = k.v.state == V_LIVE;
+            if (!told) { k.v.state = aorta_vitals_why(TEXT_OF(said ? said : ""), code); publish_vitals(&k.v); }
+            // Knocking again and again with a key it doesn't take gets one locked out.
+            (void)WaitForSingleObject(g_ask_wake, told ? 1000 : k.v.state == V_SILENT ? AGAIN_MS : INFINITE);
+        }
+        free(said);
+    }
 }
 #endif
 
@@ -428,6 +521,18 @@ void bar_far_want(uint32_t what) {
 }
 // The network of this PC has changed: maybe Tailscale did it.
 void bar_far_news(void) { if (g_wake) (void)SetEvent(g_wake); }
+// The page of this server is open, or none for 0.
+void bar_far_ask(uint32_t id) {
+    if ((uint32_t)InterlockedExchange(&g_asked, (LONG)id) == id) return;
+#ifndef FAR_FAKE
+    if (!g_ask_wake) start(listen_there, &g_ask_wake); else (void)SetEvent(g_ask_wake);
+#endif
+}
+void bar_far_vitals(BarVitals *out) {
+    AcquireSRWLockShared(&g_mu);
+    *out = g_vitals;
+    ReleaseSRWLockShared(&g_mu);
+}
 uint32_t bar_far_rev(void) {
     AcquireSRWLockShared(&g_mu);
     uint32_t r = g_far.rev;
@@ -472,7 +577,7 @@ static void edit(const char *name) {
     (void)path; (void)pad; (void)line;
 #endif
 }
-enum { DO_OFF, DO_ON, DO_COPY, DO_GO, DO_EDIT, DO_SIGN_IN, DO_BOXD_IN, DO_SITE, DO_ADMIN };
+enum { DO_OFF, DO_ON, DO_COPY, DO_GO, DO_EDIT, DO_SIGN_IN, DO_BOXD_IN, DO_SITE, DO_ADMIN, DO_UNLOCK };
 // `id` is a row of any list.
 void bar_far_do(uint32_t what, uint32_t id) {
     Way *r = calloc(1, sizeof *r);
@@ -485,11 +590,12 @@ void bar_far_do(uint32_t what, uint32_t id) {
     wchar_t w[160];
     if (what <= DO_ON) { (void)InterlockedExchange(&g_flip, what == DO_ON ? 2 : 1); if (g_wake) (void)SetEvent(g_wake); }
     else if (what == DO_COPY && list >= 0) bar_copy(TEXT_OF(r->row.more));
-    else if (what == DO_GO && list >= 1) { if (r->target[0]) go(r, list == 2); else edit(r->row.name); }
+    else if (what == DO_GO && list >= 1) { if (r->target[0]) go(r, list == 2, false); else edit(r->row.name); }
     else if (what == DO_EDIT) edit("");
     else if (what == DO_SIGN_IN) { wchar_t exe[MAX_PATH]; if (under(L"ProgramFiles", L"Tailscale\\tailscale-ipn.exe", exe)) bar_open(exe, true); }
-    else if (what == DO_BOXD_IN) go(NULL, true);
+    else if (what == DO_BOXD_IN) go(NULL, true, false);
     else if (what == DO_SITE && r->url[0] && MultiByteToWideChar(CP_UTF8, 0, r->url, -1, w, 160)) bar_open(w, true);
+    else if (what == DO_UNLOCK && list == 1 && r->target[0]) go(r, false, true);
     else if (what == DO_ADMIN) bar_open(L"https://login.tailscale.com/admin/machines", true);
     free(r);
 }

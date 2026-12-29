@@ -500,8 +500,8 @@ pub fn aorta_machines(text: [u8], why: [u8], mut state: u32, mut rows: [Way], mu
 // ---- What the terminal runs ----
 
 /// Signs in, and leaves the reason on the screen when that didn't work. `sock`: an agent that is given what the user
-/// unlocks. Nothing if anything in it could be taken for more than it is.
-fn ssh_line(ssh: str, target: str, key: str, port: u32, sock: str) -> Option<str> {
+/// unlocks. `there`: what to run there instead of a shell. Nothing if anything in it could be taken for more than it is.
+fn ssh_line(ssh: str, target: str, key: str, port: u32, sock: str, there: str) -> Option<str> {
     if !good_target(target) { return .None }
     let out = ""
     if sock.len() > 0 { out.push("$$env:SSH_AUTH_SOCK = ${quote(sock) ?? return .None}; ") }
@@ -509,12 +509,12 @@ fn ssh_line(ssh: str, target: str, key: str, port: u32, sock: str) -> Option<str
     if sock.len() > 0 { out.push("-o AddKeysToAgent=yes ") }
     if key.len() > 0 { out.push("-i ${quote(key) ?? return .None} ") }
     if port != 0u32 { out.push("-p ${port} ") }
-    out.push("${target}; if ($$LASTEXITCODE -eq 255) { pause }")
+    out.push("${target}${if there.len() > 0 { " ${there}" } else { "" }}; if ($$LASTEXITCODE -eq 255) { pause }")
     .Some(out)
 }
 @export("aorta_ssh_line")
-pub fn aorta_ssh_line(ssh: [u8], target: [u8], key: [u8], port: u32, sock: [u8], mut out: [u8]) -> u64 {
-    hand(mut out, ssh_line(std.text.from_utf8_lossy(ssh), std.text.from_utf8_lossy(target), std.text.from_utf8_lossy(key), port, std.text.from_utf8_lossy(sock)) ?? "")
+pub fn aorta_ssh_line(ssh: [u8], target: [u8], key: [u8], port: u32, sock: [u8], unlock: u32, mut out: [u8]) -> u64 {
+    hand(mut out, ssh_line(std.text.from_utf8_lossy(ssh), std.text.from_utf8_lossy(target), std.text.from_utf8_lossy(key), port, std.text.from_utf8_lossy(sock), if unlock != 0u32 { "exit" } else { "" }) ?? "")
 }
 /// The shell there hands on how its last command ended, so only a visit that is over at once has a reason that must stay.
 /// Without a `target` it signs in to boxd.
@@ -643,9 +643,10 @@ test "only websites" {
     for u in ["file:///c:/x", "http://x", "https://a b", "https://a@b", "", "https://", "https://x/\" calc", "https://ü"] { assert site(u) == "" }
 }
 test "nothing slips into the command" {
-    assert (ssh_line("C:\\Bob's\\ssh.exe", "ada@web", "C:/k 1", 2200u32, "C:/a.sock") ?? "") == "$$env:SSH_AUTH_SOCK = 'C:/a.sock'; & 'C:\\Bob''s\\ssh.exe' -o AddKeysToAgent=yes -i 'C:/k 1' -p 2200 ada@web; if ($$LASTEXITCODE -eq 255) { pause }"
-    for t in ["-oProxyCommand=calc", "a;b", "a@b@c", "a@-b", "", "@", "a@", "a b", "a$$b"] { assert ssh_line("ssh", t, "", 0u32, "").is_none() }
-    assert ssh_line("ssh", "a", "k\"x", 0u32, "").is_none() && ssh_line("ssh", "a", "", 0u32, "s\nx").is_none()
+    assert (ssh_line("C:\\Bob's\\ssh.exe", "ada@web", "C:/k 1", 2200u32, "C:/a.sock", "") ?? "") == "$$env:SSH_AUTH_SOCK = 'C:/a.sock'; & 'C:\\Bob''s\\ssh.exe' -o AddKeysToAgent=yes -i 'C:/k 1' -p 2200 ada@web; if ($$LASTEXITCODE -eq 255) { pause }"
+    for t in ["-oProxyCommand=calc", "a;b", "a@b@c", "a@-b", "", "@", "a@", "a b", "a$$b"] { assert ssh_line("ssh", t, "", 0u32, "", "").is_none() }
+    assert (ssh_line("ssh", "a", "", 0u32, "", "exit") ?? "") == "& 'ssh' a exit; if ($$LASTEXITCODE -eq 255) { pause }"
+    assert ssh_line("ssh", "a", "k\"x", 0u32, "", "").is_none() && ssh_line("ssh", "a", "", 0u32, "s\nx", "").is_none()
     assert boxd_line("b.exe", "a;b").is_none() && (boxd_line("b.exe", "nap.fra") ?? "").contains("& 'b.exe' connect nap.fra;") && (boxd_line("b.exe", "") ?? "").contains("auth login")
 }
 test "what the C side is handed" {
@@ -657,5 +658,5 @@ test "what the C side is handed" {
     let text = std.text.from_utf8_lossy(out[0..n])
     assert text.starts_with("# Who signs in") && text.ends_with("name = \"web\"\r\nuser = \"\"\r\n")
     assert aorta_book_place(std.bytes.of_str(text), b"web", mut out) == 0
-    assert aorta_ssh_line(b"ssh", b"a;b", b"", 0u32, b"", mut out) == 0
+    assert aorta_ssh_line(b"ssh", b"a;b", b"", 0u32, b"", 0u32, mut out) == 0
 }
