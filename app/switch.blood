@@ -1,97 +1,23 @@
-/// Alt+Tab: where each window's picture goes, which one the keys lead to, and which ones are meant by what the user types.
+/// Alt+Tab: how large its panel is, where the keys lead in the list, and which windows are meant by what the user types.
 /// `win/switch_win.c` shows them.
 namespace aorta
 
-/// Same layout as `BarTile`: a window's place in points, with the room around its picture and the title above it.
-@repr(C) @derive(Copy)
-pub struct Tile { x: f32 = 0.0, y: f32 = 0.0, w: f32 = 0.0, h: f32 = 0.0, row: u32 = 0 }
-
-const TILE_PAD: f32 = 9.0
-const TILE_HEAD: f32 = 36.0
-const TILE_GAP: f32 = 6.0
-const TILES_EDGE: f32 = 14.0
-const TILE_LOW: f32 = 90.0
-const TILE_HIGH: f32 = 220.0
-
-/// In how many rows of `room` the tiles go, one after the other.
-fn window_rows(widths: Vec<f32>, room: f32) -> u32 {
-    let rows: u32 = 1
-    let x: f32 = 0.0
-    for w in widths {
-        if x > 0.0 && x + w > room { rows += 1u32; x = 0.0 }
-        x += w + TILE_GAP
-    }
-    rows
+/// The room for the picture, in points, on a screen of that size.
+fn switch_size(wide: f32, high: f32) -> (f32, f32) {
+    let w = std.num.clamp<f32>(wide * 0.42, 340.0, 1120.0)
+    let h = std.num.min<f32>(w * 0.6, high * 0.7)
+    (std.f32.round(w), std.f32.round(h))
 }
-fn tile_widths(shapes: [f32], tall: f32, most: f32) -> Vec<f32> {
-    let out: Vec<f32> = []
-    for r in shapes { out.push(std.num.min<f32>(std.f32.round(std.num.clamp<f32>(r * tall, 130.0, tall * 2.4)) + 2.0 * TILE_PAD, most)) }
-    out
-}
-/// Places windows, given how wide each is for its height, as large as they fit into `wide` by `high`. Then the size of it all.
-fn tiles_in(shapes: [f32], wide: f32, high: f32) -> (Vec<Tile>, f32, f32) {
-    let out: Vec<Tile> = []
-    if shapes.len() == 0 { return (out, 0.0, 0.0) }
-    let inside = wide - 2.0 * TILES_EDGE
-    let tall = TILE_HIGH
-    let widths = tile_widths(shapes, tall, inside)
-    while tall > TILE_LOW && window_rows(widths, inside).to_f32() * (tall + TILE_HEAD + TILE_PAD + TILE_GAP) - TILE_GAP + 2.0 * TILES_EDGE > high {
-        tall -= 10.0
-        widths = tile_widths(shapes, tall, inside)
-    }
-    let rows = window_rows(widths, inside)
-    // A little smaller, and a row less, looks better than a row with a single window.
-    for k in 1..6u64 {
-        let less = tall - k.to_f32() * 10.0
-        if rows == 1u32 || less < TILE_LOW { break }
-        let w = tile_widths(shapes, less, inside)
-        if window_rows(w, inside) < rows { widths = w; tall = less; rows = window_rows(widths, inside); break }
-    }
-    // No row is much shorter than the others.
-    let room = inside
-    let widest: f32 = 0.0
-    for w in widths { widest = std.num.max<f32>(widest, w) }
-    while room - 20.0 >= widest && window_rows(widths, room - 20.0) == rows { room -= 20.0 }
-    let h = tall + TILE_HEAD + TILE_PAD
-    let x: f32 = 0.0
-    let y = TILES_EDGE
-    let row: u32 = 0
-    let broad: f32 = 0.0
-    for w in widths {
-        if x > 0.0 && x + w > room { x = 0.0; row += 1u32; y += h + TILE_GAP }
-        if y + h + TILES_EDGE > high && row > 0u32 { break }
-        out.push(Tile { x, y, w, h, row })
-        x += w + TILE_GAP
-        broad = std.num.max<f32>(broad, x - TILE_GAP)
-    }
-    // Every row in the middle.
-    for r in 0..row + 1u32 {
-        let end: f32 = 0.0
-        for t in out { if t.row == r { end = t.x + t.w } }
-        for i in 0..out.len() { if out[i].row == r { out[i].x += TILES_EDGE + std.f32.round((broad - end) / 2.0) } }
-    }
-    let last = out[out.len() - 1]
-    (out, broad + 2.0 * TILES_EDGE, last.y + last.h + TILES_EDGE)
-}
-
-/// `way`: 1 on, 2 back, 3 up, 4 down. Past the end it goes on at the other.
-fn tile_after(all: [Tile], at: u64, way: u32) -> u64 {
-    let n = all.len()
+/// `way`: 1 on, 2 back. Past the end it goes on at the other.
+fn switch_after(n: u64, at: u64, way: u32) -> u64 {
     if n == 0 || at >= n { return 0 }
-    if way == 1u32 { return (at + 1) % n }
-    if way == 2u32 { return (at + n - 1) % n }
-    let rows = all[n - 1].row + 1u32
-    if rows == 1u32 { return if way == 3u32 { (at + n - 1) % n } else { (at + 1) % n } }
-    let row = (all[at].row + (if way == 3u32 { rows - 1u32 } else { 1u32 })) % rows
-    let mid = all[at].x + all[at].w / 2.0
-    let best = at
-    let least: f32 = 1000000.0
-    for i in 0..n {
-        if all[i].row != row { continue }
-        let far = std.f32.abs(all[i].x + all[i].w / 2.0 - mid)
-        if far < least { least = far; best = i }
-    }
-    best
+    if way == 1u32 { (at + 1) % n } else { (at + n - 1) % n }
+}
+/// The first row to show, of `n` with room for `room`, so that `at` is among them and the list moves no more than it has to.
+fn switch_first(n: u64, room: u64, at: u64, first: u64) -> u64 {
+    if n <= room || room == 0 { return 0 }
+    let from = std.num.min<u64>(first, n - room)
+    if at < from { at } else if at >= from + room { at + 1 - room } else { from }
 }
 
 /// Every word that is typed is somewhere in the title or the name of the app.
@@ -101,16 +27,15 @@ fn window_meant(typed: str, title: str, app: str) -> bool {
     true
 }
 
-@export("aorta_tiles")
-pub fn aorta_tiles(shapes: [f32], wide: f32, high: f32, mut out: [Tile], mut size: [f32]) -> u64 {
-    let (all, w, h) = tiles_in(shapes, wide, high)
-    let n = std.num.min<u64>(all.len(), out.len())
-    for i in 0..n { out[i] = all[i] }
+@export("aorta_switch_size")
+pub fn aorta_switch_size(wide: f32, high: f32, mut size: [f32]) {
+    let (w, h) = switch_size(wide, high)
     if size.len() >= 2 { size[0] = w; size[1] = h }
-    n
 }
-@export("aorta_tile_after")
-pub fn aorta_tile_after(all: [Tile], at: u64, way: u32) -> u64 { tile_after(all, at, way) }
+@export("aorta_switch_after")
+pub fn aorta_switch_after(n: u64, at: u64, way: u32) -> u64 { switch_after(n, at, way) }
+@export("aorta_switch_first")
+pub fn aorta_switch_first(n: u64, room: u64, at: u64, first: u64) -> u64 { switch_first(n, room, at, first) }
 @export("aorta_window_meant")
 pub fn aorta_window_meant(typed: [u8], title: [u8], app: [u8]) -> u32 {
     if window_meant(std.text.from_utf8_lossy(typed), std.text.from_utf8_lossy(title), std.text.from_utf8_lossy(app)) { 1u32 } else { 0u32 }
@@ -118,34 +43,24 @@ pub fn aorta_window_meant(typed: [u8], title: [u8], app: [u8]) -> u32 {
 
 // ---- Tests ----
 
-test "where the windows go" {
-    for (wide, high) in [(2900.0f32, 1150.0f32), (1650.0, 860.0), (1100.0, 600.0)] {
-        for n in 1..41u64 {
-            let shapes: Vec<f32> = []
-            for i in 0..n { shapes.push([1.78f32, 0.6, 2.39, 1.0, 5.0][i % 5]) }
-            let (all, w, h) = tiles_in(shapes, wide, high)
-            assert all.len() > 0 && w <= wide && (h <= high || all[all.len() - 1].row == 0u32)
-            if n <= 12 { assert all.len() == n }
-            for i in 0..all.len() {
-                let t = all[i]
-                assert t.x >= TILES_EDGE - 0.5 && t.x + t.w <= w - TILES_EDGE + 0.5 && t.y + t.h <= h - TILES_EDGE + 0.5
-                if i > 0 { let b = all[i - 1]; assert if b.row == t.row { t.x >= b.x + b.w } else { t.y >= b.y + b.h && t.row == b.row + 1u32 } }
-            }
-        }
+test "how large the panel for Alt+Tab is" {
+    let (w, h) = switch_size(3440.0, 1440.0)
+    assert w == 1120.0 && h == 672.0
+    for (wide, high) in [(3440.0f32, 1440.0f32), (1920.0, 1080.0), (1280.0, 720.0), (1080.0, 1920.0), (800.0, 600.0)] {
+        let (w, h) = switch_size(wide, high)
+        assert w + 456.0 <= wide && h + 24.0 <= high && h > 200.0
     }
-    let (few, _, _) = tiles_in([1.78f32, 1.78], 2900.0, 1150.0)
-    assert few[0].h == TILE_HIGH + TILE_HEAD + TILE_PAD && few[1].row == 0u32
-    let (none, w, _) = tiles_in([], 2900.0, 1150.0)
-    assert none.len() == 0 && w == 0.0
 }
 test "where the keys lead" {
-    let shapes: Vec<f32> = Vec.filled(7, 1.78f32)
-    let (all, _, _) = tiles_in(shapes, 1650.0, 860.0)
-    assert all[3].row == 0u32 && all[4].row == 1u32 && all[6].row == 1u32
-    assert tile_after(all, 6, 1u32) == 0 && tile_after(all, 0, 2u32) == 6 && tile_after(all, 2, 1u32) == 3
-    let down = tile_after(all, 0, 4u32)
-    assert down == 4 && tile_after(all, 3, 4u32) == 6 && tile_after(all, 5, 3u32) < 4 && tile_after(all, 0, 3u32) == 4
-    assert tile_after([], 0, 1u32) == 0 && tile_after(all, 99, 1u32) == 0
+    assert switch_after(7, 6, 1u32) == 0 && switch_after(7, 0, 2u32) == 6 && switch_after(7, 2, 1u32) == 3 && switch_after(1, 0, 2u32) == 0
+    assert switch_after(0, 0, 1u32) == 0 && switch_after(3, 99, 1u32) == 0
+}
+test "which part of the list shows" {
+    assert switch_first(5, 10, 4, 3) == 0 && switch_first(30, 10, 0, 7) == 0 && switch_first(30, 10, 9, 0) == 0
+    assert switch_first(30, 10, 10, 0) == 1 && switch_first(30, 10, 29, 0) == 20 && switch_first(12, 10, 5, 20) == 2 && switch_first(3, 0, 1, 1) == 0
+    let first: u64 = 0
+    let at: u64 = 0
+    for _ in 0..70u64 { at = switch_after(23, at, 1u32); first = switch_first(23, 9, at, first); assert at >= first && at < first + 9 && first <= 14 }
 }
 test "which windows are meant" {
     assert window_meant("", "Any", "app") && window_meant("inv exc", "Invoices 2026", "Excel") && !window_meant("inv word", "Invoices 2026", "Excel")

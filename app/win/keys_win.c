@@ -52,6 +52,8 @@ static Verdict choose(DWORD vk, bool was) {
     case VK_DELETE: go = TAB_CLOSE; walks = false; break;
     case VK_ESCAPE: go = TAB_CANCEL; break;
     case VK_RETURN: go = TAB_COMMIT; break;
+    // With Alt down, Windows would take the window behind.
+    case VK_SNAPSHOT: go = TAB_SHOT; walks = false; break;
     default: go = TAB_TYPE; walks = false; break;
     }
     if (go == TAB_CANCEL || go == TAB_COMMIT) g.choosing = false;

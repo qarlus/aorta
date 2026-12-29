@@ -102,7 +102,7 @@ enum { KEY_START = 1, KEY_CONTROLS, KEY_NOTES, KEY_TRAY, KEY_CLIPS, KEY_APP = 10
 void bar_keys(bool on);
 
 // Alt+Tab. The keys, for `bar_switch_key`; from TAB_NEXT to TAB_DOWN as `tile_after` in switch.blood has them.
-enum { TAB_FIRST = 1, TAB_FIRST_BACK, TAB_NEXT, TAB_BACK, TAB_UP, TAB_DOWN, TAB_ERASE, TAB_CLOSE, TAB_CANCEL, TAB_COMMIT, TAB_TYPE };
+enum { TAB_FIRST = 1, TAB_FIRST_BACK, TAB_NEXT, TAB_BACK, TAB_UP, TAB_DOWN, TAB_ERASE, TAB_CLOSE, TAB_CANCEL, TAB_COMMIT, TAB_TYPE, TAB_SHOT };
 void bar_switch_prefs(bool on);
 bool bar_switch_ready(void);
 bool bar_switching(void);
@@ -110,10 +110,9 @@ void bar_switch_key(uint32_t what, wchar_t c);
 bool bar_has_button(HWND h);                      // Whether a window belongs in the bar, and so in Alt+Tab
 uint8_t *bar_window_icon(HWND h, uint32_t *side, char name[96]); // The icon of its app, to be freed, and the name
 uint8_t *bar_window_big_icon(HWND h, uint32_t want, uint32_t *side); // From a thread with COM
-// Same layout as `aorta.Tile`.
-typedef struct BarTile { float x, y, w, h; uint32_t row; } BarTile;
-uint64_t aorta_tiles(const float *shapes, size_t n, float wide, float high, BarTile *out, size_t cap, float *size, size_t two);
-uint64_t aorta_tile_after(const BarTile *all, size_t n, uint64_t at, uint32_t way);
+void aorta_switch_size(float wide, float high, float *size, size_t two);
+uint64_t aorta_switch_after(uint64_t n, uint64_t at, uint32_t way);
+uint64_t aorta_switch_first(uint64_t n, uint64_t room, uint64_t at, uint64_t first);
 uint32_t aorta_window_meant(const uint8_t *typed, size_t typed_n, const uint8_t *title, size_t title_n, const uint8_t *app, size_t app_n);
 
 // The bar out of sight: `bar_slide` says how far, 0 to 1. A panel, or a program that fills the screen, decides too.

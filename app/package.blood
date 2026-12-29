@@ -1,6 +1,6 @@
 Package {
     name: "aorta"
-    version: "0.6.28"
+    version: "0.6.29"
     entry: "aorta.main"
     deps: [
         Dep { name: "motion" },

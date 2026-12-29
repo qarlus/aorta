@@ -62,7 +62,7 @@ Its **settings** are behind the cog in Home, or a right-click on the bar: top or
 | | |
 |---|---|
 | <kbd>Win</kbd>, <kbd>Ctrl</kbd>+<kbd>Esc</kbd> | Start |
-| <kbd>Alt</kbd>+<kbd>Tab</kbd> | the open windows, live, last used first. While <kbd>Alt</kbd> is down, type to find one, <kbd>Del</kbd> closes the one picked, <kbd>Esc</kbd> stays where you were. A switch under *Keys and mouse* gives you Windows' own back |
+| <kbd>Alt</kbd>+<kbd>Tab</kbd> | a list of the open windows, last used first, with a large live picture of the one picked. While <kbd>Alt</kbd> is down, type to find one, <kbd>Del</kbd> closes the one picked, <kbd>Esc</kbd> stays where you were, <kbd>Print Screen</kbd> puts a picture of the screen on the clipboard. A switch under *Keys and mouse* gives you Windows' own back |
 | <kbd>Win</kbd>+<kbd>1</kbd> to <kbd>9</kbd> | that app in the bar; with <kbd>Shift</kbd> a new window |
 | <kbd>Win</kbd>+<kbd>A</kbd>, <kbd>N</kbd>, <kbd>B</kbd> | controls, notifications, icons of background programs |
 | <kbd>Win</kbd>+<kbd>V</kbd> | what you copied; <kbd>Enter</kbd> pastes it |
