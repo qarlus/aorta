@@ -30,7 +30,7 @@ If the bar ever ends by itself, Settings → About says when. **Report** opens a
 
 The **task manager** is a window and a program of its own, which runs only while it is open. Ctrl+Shift+Esc opens it (*Settings*, *Keys and mouse* gives that back to Windows), and so does a right click on the bar.
 
-- **Processes** by app. What an app has started, such as Node, Git and terminals, stands under it and counts for it, and Windows itself is one line at the end. A line at the top says what slows the PC down, or that nothing does.
+- **Processes** by app. What an app has started, such as Node, Git and terminals, stands under it and counts for it, and Windows itself is one line at the end. A line at the top says what slows the PC down, or that nothing does; for a disk, which one and how much it reads and writes.
 - **Ports:** which program listens on which port, whether only this PC can reach it, what started it, and a way to open it in the browser or end it.
 - **Servers:** the ones of the bar, with processor, memory and disk on a page of their own.
 - **Locked files:** drop a file or folder that can't be deleted on the window, and it says which programs hold it.

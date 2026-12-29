@@ -539,8 +539,8 @@ fn man_ports(mut m: Man) needs { Tasks } {
 }
 /// Something has to last for three looks before it is told, or it would flicker.
 fn slow_now(mut m: Man) {
-    let disk: f32 = 0.0
-    for d in m.disks { disk = std.num.max<f32>(disk, d.busy) }
+    let disk = ManBusy {}
+    for d in m.disks { if d.busy > disk.busy { disk = ManBusy { name: disk_called(d.ix, name_of(d.letters)), busy: d.busy, speed: d.read + d.write } } }
     let gpu: f32 = 0.0
     for g in m.gpus { gpu = std.num.max<f32>(gpu, g.busy) }
     let now = man_slow(m.groups, m.perf.cpu, (100.0 * m.perf.mem_use.to_f64() / std.num.max<f64>(m.perf.mem_all.to_f64(), 1.0)).to_f32(), disk, gpu)
@@ -654,6 +654,15 @@ fn may_redo(m: Man, l: ManLine) -> bool {
     let p = proc_of(m, l) ?? return false
     p.file != 0u32 && may_pause(m, l) && !m.services.any({ s => s.pid == p.pid }) && (l.kind == 8u32 || m.groups.any({ g => m.procs[g.lead].pid == p.pid }))
 }
+/// Pausing a browser stops all of it, and that is more than most expect. One of its tabs alone isn't asked about.
+fn freezes(m: Man, l: ManLine, name: str) -> str {
+    let own = (proc_of(m, l) ?? ManProc {}).pid
+    for q in all_of(m, l) {
+        if !browses(std.text.ascii_lower_str(name_of(q.exe))) || !m.groups.any({ g => m.procs[g.lead].pid == q.pid }) { continue }
+        return if q.pid == own { "Pause ${name}? Every tab and download stands still until you press Resume." } else { "Pause ${name}? It has started ${man_name(q)}, so every tab and download there stands still too, until you press Resume." }
+    }
+    ""
+}
 /// What is asked before it is done, or nothing.
 fn doubt(m: Man, l: ManLine, what: u32) -> str {
     let name = man_cell(m, ManLine { kind: l.kind, at: l.at, of: l.of }, C_NAME)
@@ -661,6 +670,7 @@ fn doubt(m: Man, l: ManLine, what: u32) -> str {
     if what == D_SIGN_OUT { return "Sign out ${name}? What isn't saved is lost." }
     if what == D_LEAVE { return "Disconnect ${name}?" }
     if what == D_REDO { return if line_flags(m, l) & M_WINDOW != 0u32 { "" } else { "Restart ${name}? It has no window to close, so it ends at once and what isn't saved is lost." } }
+    if what == D_PAUSE { return freezes(m, l, if l.kind == 1u32 { m.groups[l.at].name.clone() } else { move name }) }
     if what != D_END && what != D_TREE { return "" }
     for p in all_of(m, l) { if vital(p) { return "End ${name}? It is part of Windows: the PC may stop working or restart at once, and what isn't saved is lost." } }
     let more = others_of(m, l)

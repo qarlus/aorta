@@ -397,7 +397,7 @@ fn man_dialog(mut v: ui.View<Msg>, m: Man, w: f32, h: f32) {
                     man_button(mut v, "no", "", "Cancel", grey(56u8), true, .DialogOff)
                     let more = if m.asked == D_END { if chosen_line(m) is .Some(l) { others_of(m, l) } else { 0 } } else { 0 }
                     if more > 0 { man_button(mut v, "only", "", "Only itself", grey(56u8), true, .Only) }
-                    man_button(mut v, "yes", "", if m.asked == D_SIGN_OUT { "Sign out" } else if m.asked == D_LEAVE { "Disconnect" } else if m.asked == D_REDO { "Restart" } else if more > 0 { "End all of it" } else { "End it" }, red(), true, .Sure)
+                    man_button(mut v, "yes", "", if m.asked == D_SIGN_OUT { "Sign out" } else if m.asked == D_LEAVE { "Disconnect" } else if m.asked == D_REDO { "Restart" } else if m.asked == D_PAUSE { "Pause" } else if more > 0 { "End all of it" } else { "End it" }, if m.asked == D_PAUSE { accent(m.s) } else { red() }, true, .Sure)
                 }
                 v.key(.Enter, ui.Mods {}, mm(.Sure))
             } else if m.dialog == 2u32 {

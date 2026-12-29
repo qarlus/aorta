@@ -53,6 +53,8 @@ fn of_windows(exe: str) -> bool {
 }
 fn is_windows(p: ManProc) -> bool { p.file == 0u32 || (p.flags & M_WINDOWS != 0u32 && of_windows(std.text.ascii_lower_str(name_of(p.exe)))) }
 /// What the user starts programs from: that says nothing about which belong together.
+/// Tor and others are Firefox by name, Helium and others are Chrome.
+fn browses(exe: str) -> bool { ["chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe", "arc.exe", "zen.exe", "chromium.exe", "helium.exe", "librewolf.exe", "waterfox.exe", "floorp.exe", "thorium.exe", "duckduckgo.exe", "comet.exe", "iexplore.exe"].any({ h => h == exe }) }
 fn launches(exe: str) -> bool { ["explorer.exe", "aorta.exe", "smooth.exe", "valance.exe"].any({ h => h == exe }) }
 /// Without one of these Windows stops, or signs the user out.
 fn vital(p: ManProc) -> bool {
@@ -289,17 +291,24 @@ fn largest(groups: Vec<ManGroup>, col: u32, windows: bool) -> i64 {
     }
     at
 }
+/// The disk with the most to do. `speed`: what it reads and writes in a second.
+pub struct ManBusy { name: str = "", busy: f32 = 0.0, speed: u64 = 0 }
+fn disk_called(ix: u32, letters: str) -> str { if letters.len() == 2 { letters.clone() } else if letters.len() > 0 { "Disk ${ix} (${letters})" } else { "Disk ${ix}" } }
 /// All in percent. Only one thing is told: the one that is felt most.
-fn man_slow(groups: Vec<ManGroup>, cpu: f32, mem: f32, disk: f32, gpu: f32) -> ManSlow {
+fn man_slow(groups: Vec<ManGroup>, cpu: f32, mem: f32, disk: ManBusy, gpu: f32) -> ManSlow {
     for g in groups { if g.flags & M_HUNG != 0u32 { return ManSlow { kind: 1u32, key: g.key, text: "${g.name} isn't responding" } } }
-    let (kind, col) = if cpu >= 80.0 { (2u32, C_CPU) } else if mem >= 88.0 { (3u32, C_MEM) } else if disk >= 85.0 { (4u32, C_DISK) } else if gpu >= 90.0 { (5u32, C_GPU) } else { (0u32, C_CPU) }
+    let (kind, col) = if cpu >= 80.0 { (2u32, C_CPU) } else if mem >= 88.0 { (3u32, C_MEM) } else if disk.busy >= 85.0 { (4u32, C_DISK) } else if gpu >= 90.0 { (5u32, C_GPU) } else { (0u32, C_CPU) }
     let at = largest(groups, col, kind != 0u32)
     if at < 0 { return ManSlow {} }
     let g = groups[at.to_u64()]
     if kind == 2u32 { return ManSlow { kind, key: g.key, text: "The processor is at ${std.f32.round(cpu).to_u32()}%. ${g.name} uses the most, ${share_pct(g.whole.cpu)}" } }
     if kind == 3u32 { return ManSlow { kind, key: g.key, text: "Memory is ${std.f32.round(mem).to_u32()}% full. ${g.name} uses the most, ${sized(g.whole.mem)}" } }
-    // What the disk does for Windows is often in nobody's name.
-    if kind == 4u32 { return if g.whole.disk < 1048576 { ManSlow { kind, text: "The disk is at ${std.f32.round(disk).to_u32()}%" } } else { ManSlow { kind, key: g.key, text: "The disk is at ${std.f32.round(disk).to_u32()}%. ${g.name} uses the most, ${disk_speed(g.whole.disk)}" } } }
+    // A slow disk is busy all the time with very little. What it does for Windows is often in nobody's name.
+    if kind == 4u32 {
+        let told = "${disk.name} is at ${std.f32.round(disk.busy).to_u32()}%"
+        if disk.speed < 5242880 { return ManSlow { kind, text: "${told}, but only ${disk_speed(disk.speed)}" } }
+        return if g.whole.disk < 1048576 { ManSlow { kind, text: "${told}, ${disk_speed(disk.speed)}" } } else { ManSlow { kind, key: g.key, text: "${told}, ${disk_speed(disk.speed)}. ${g.name} reads and writes the most, ${disk_speed(g.whole.disk)}" } }
+    }
     if kind == 5u32 { return ManSlow { kind, key: g.key, text: "The graphics card is at ${std.f32.round(gpu).to_u32()}%. ${g.name} uses the most, ${share_pct(g.whole.gpu)}" } }
     if g.whole.cpu >= 25.0 { return ManSlow { kind: 6u32, key: g.key, text: "${g.name} keeps the processor busy, ${share_pct(g.whole.cpu)}" } }
     let big = groups[std.num.max<i64>(largest(groups, C_MEM, false), 0i64).to_u64()]
@@ -472,16 +481,22 @@ test "what an app has started" {
 }
 test "what slows it down" {
     let g = man_groups(some_procs(), [], true)
-    let calm = man_slow(g, 10.0, 20.0, 0.0, 0.0)
+    let calm = man_slow(g, 10.0, 20.0, ManBusy {}, 0.0)
     assert calm.kind == 0u32 && calm.text == "Nothing slows this PC down. Browser uses the most memory, 5.0 MB" && calm.key == g[3].key
-    assert man_slow(g, 91.6, 95.0, 0.0, 0.0).text == "The processor is at 92%. Browser uses the most, 5.0%"
-    assert man_slow(g, 10.0, 95.0, 99.0, 0.0).text == "Memory is 95% full. Browser uses the most, 5.0 MB" && man_slow(g, 10.0, 20.0, 99.0, 0.0).key == 0
-    assert man_slow(g, 10.0, 20.0, 0.0, 95.0).kind == 5u32 && man_slow([], 99.0, 0.0, 0.0, 0.0).kind == 0u32
+    assert man_slow(g, 91.6, 95.0, ManBusy {}, 0.0).text == "The processor is at 92%. Browser uses the most, 5.0%"
+    assert man_slow(g, 10.0, 95.0, ManBusy { name: "D:", busy: 99.0 }, 0.0).text == "Memory is 95% full. Browser uses the most, 5.0 MB" && man_slow(g, 10.0, 20.0, ManBusy { name: "D:", busy: 99.0 }, 0.0).key == 0
+    assert man_slow(g, 10.0, 20.0, ManBusy {}, 95.0).kind == 5u32 && man_slow([], 99.0, 0.0, ManBusy {}, 0.0).kind == 0u32
+    assert man_slow(g, 10.0, 20.0, ManBusy { name: "D:", busy: 99.6, speed: 419430 }, 0.0).text == "D: is at 100%, but only 0.4 MB/s"
+    assert disk_called(1u32, "C:") == "C:" && disk_called(0u32, "D: E:") == "Disk 0 (D: E:)" && disk_called(2u32, "") == "Disk 2"
+    assert browses("chrome.exe") && !browses("node.exe")
     let procs = some_procs()
+    procs[4].disk = 94371840
+    let much = man_slow(man_groups(procs, [], true), 10.0, 20.0, ManBusy { name: "C:", busy: 90.0, speed: 104857600 }, 0.0)
+    assert much.text == "C: is at 90%, 100.0 MB/s. Browser reads and writes the most, 90.0 MB/s" && much.key != 0
     procs[4].cpu = 30.0
-    assert man_slow(man_groups(procs, [], true), 40.0, 20.0, 0.0, 0.0).text == "Browser keeps the processor busy, 34.0%"
+    assert man_slow(man_groups(procs, [], true), 40.0, 20.0, ManBusy {}, 0.0).text == "Browser keeps the processor busy, 34.0%"
     procs[7].flags = M_HUNG
-    assert man_slow(man_groups(procs, [], true), 99.0, 20.0, 0.0, 0.0).text == "helper.exe isn't responding"
+    assert man_slow(man_groups(procs, [], true), 99.0, 20.0, ManBusy {}, 0.0).text == "helper.exe isn't responding"
 }
 test "what a program was told" {
     assert short_command(r#""C:\Program Files\nodejs\node.exe" "D:\my work\app\node_modules\vite\bin\vite.js" --port 3000"#) == r#"vite\bin\vite.js --port 3000"#
