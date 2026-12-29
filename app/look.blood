@@ -179,7 +179,7 @@ fn island(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape, bg: ui.Color, pill
                 v.row("in", ui.Box { w: .Fixed(sh.w), h: .Fixed(pill_high(s)), align: .Center, justify: .Center, gap: z(s, 8.0) }) { mut v =>
                     // A button takes left presses before the icons inside it, so the tray has one of its own. Beside the clock each sign has one too.
                     if which != .Tray {
-                        let to: Panel = if p.pill == B_CLOCK { .Days } else { which }
+                        let to: Panel = if p.pill == B_CLOCK { .Days } else if p.pill == B_HOME { .Home } else { which }
                         v.on_click(.Show { panel: to })
                         grab(mut v, s, p, .Show { panel: to })
                     }

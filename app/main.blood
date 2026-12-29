@@ -102,15 +102,19 @@ pub extern service Clips {
 
 /// Same layout as `BarNote`.
 @repr(C) @derive(Copy)
-pub struct NoteInfo { id: u32 = 0, side: u32 = 0, minutes: u32 = 0, app: [u8; 64] = [0u8; 64], title: [u8; 128] = [0u8; 128], body: [u8; 256] = [0u8; 256] }
+pub struct NoteInfo { id: u32 = 0, side: u32 = 0, minutes: u32 = 0, flags: u32 = 0, count: u32 = 0, app: [u8; 64] = [0u8; 64], title: [u8; 128] = [0u8; 128], body: [u8; 256] = [0u8; 256], hint: [u8; 64] = [0u8; 64], labels: [u8; 120] = [0u8; 120] }
 
 /// Notifications, `win/notes_win.c`, and the bar's place on the desktop, `win/desk_win.c`.
 pub extern service Desk {
     fn note_rev() -> u32 = "bar_note_rev"
     fn note_at(i: u64, mut out: NoteInfo) -> u32 = "bar_note_at"
     fn note_pixels(id: u32, mut out: [u8]) -> u64 = "bar_note_pixels"
-    /// 0 opens it, 1 removes it, 2 removes all.
-    fn note(id: u32, what: u32) = "bar_note_do"
+    /// 0 opens it, 1 removes it, 2 removes all, 10 to 12 press its buttons, 20 answers with `text`: see `sent`.
+    fn note(id: u32, what: u32, text: [u8]) = "bar_note_do"
+    fn sent() -> u32 = "bar_note_sent"
+    /// The minutes the user has been in voice on Discord and one, or 0; `win/voice_win.c`.
+    fn voice() -> u32 = "bar_voice"
+    fn voice_show() = "bar_voice_show"
     /// Not 0: this copy only had an errand, or there is a bar already.
     fn helper() -> u32 = "bar_helper"
     fn replacing() -> u32 = "bar_replacing"
@@ -182,7 +186,7 @@ pub extern service Sys {
 
 @derive(Copy, Eq) pub enum Win { Bar }
 /// The island that is open as a panel, if any.
-@derive(Copy, Eq) pub enum Panel { None, Start, Menu, Controls, Music, Home, Days, Tray, Ai, T3, Weather }
+@derive(Copy, Eq) pub enum Panel { None, Answer, Start, Menu, Controls, Music, Home, Days, Tray, Ai, T3, Weather }
 pub enum Msg {
     None, Tick, Song, Press, Mute, Close, Shrink
     Show { panel: Panel }
@@ -222,6 +226,14 @@ pub enum Msg {
     MonthMove { by: i64 }
     /// For `Desk.note`.
     Note { id: u32, what: u32 }
+    /// The card of a notification, what is typed there, and off it goes.
+    Answer { id: u32 }
+    AnswerDraft { text: str }
+    AnswerSend
+    /// What Home tells of has been seen. And its code is copied.
+    NewsOff, NewsCopy
+    /// Discord, where the user is in voice.
+    VoiceShow
     /// Home, with its notifications in front, or away again. And one of its tabs.
     Bell
     HomeTab { to: u64 }
@@ -288,7 +300,8 @@ pub struct Shown { icon: Icon, image: ui.ImageId, tip: str }
 pub struct Task { info: TaskInfo, image: ui.ImageId, name: str }
 /// A row of Start. `app`: its place in `State.apps` and one, or 0. `side`: of its icon, once it is there.
 pub struct Row { app: u64, image: ui.ImageId, side: u32, name: str, place: str, big: bool = false }
-pub struct Note { info: NoteInfo, image: ui.ImageId, app: str, title: str, body: str }
+/// `color`: what its picture is mostly of, 0xRRGGBB.
+pub struct Note { info: NoteInfo, image: ui.ImageId, color: u32, app: str, title: str, body: str, hint: str }
 pub struct Player { id: u32, active: bool, volume: f32, muted: bool, image: ui.ImageId, name: str }
 pub struct Clip { info: ClipInfo, image: ui.ImageId, text: str }
 /// `at`: minutes after midnight, or -1 for the whole day.
@@ -381,14 +394,23 @@ pub struct State {
     notes_rev: u32 = 0
     /// How many came since they were last on screen.
     unseen: u64 = 0
-    /// The one that has just come and stands in the bar until then, or 0.
-    news: u32 = 0
-    news_until: u64 = 0
+    /// What the pill of Home tells of, the first of these now, and until when it is lit up for that. See `news.blood`.
+    news: Vec<News> = []
+    lit_until: u64 = 0
+    /// What the island of Home holds: Home, or the card of a notification. That one, what is typed there, and how sending it goes.
+    home_is: Panel = .Home
+    answering: Option<Note> = .None
+    answer_text: str = ""
+    /// The field in the card is out of sight while the pill grows, and takes the keyboard as soon as it can: until then it is offered.
+    focus_until: u64 = 0
+    sent: u32 = 0
+    /// What `Desk.voice` says.
+    voice: u32 = 0
     /// Home shows: 0 the overview, 1 the notifications, 2 the settings.
     home_tab: u64 = 0
     /// What `Desk.quiet` says, while the notifications are on screen.
     quiet: u32 = 0
-    set: [u32; 40] = [0u32; 40]
+    set: [u32; 42] = [0u32; 42]
     page: u64 = 0
     /// What the island of the clock holds: the calendar, or the controls.
     clock_is: Panel = .Days
@@ -489,7 +511,7 @@ pub struct State {
 }
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.6.22"
+const VERSION: str = "0.6.23"
 const WIDE: f32 = 2900.0
 /// Rows that fit in Start.
 const ROWS: u64 = 10
@@ -506,7 +528,7 @@ fn look(mut s: State) needs { User32 } {
     s.clock = "${hour}:${two(s.now.minute.to_u64())}"
     if has(s, P_SECONDS) { s.clock.push(":${two(s.now.second.to_u64())}") }
     if s.loud_until != 0 && User32.ticks() >= s.loud_until { s.loud_until = 0 }
-    if s.news != 0u32 && User32.ticks() >= s.news_until { s.news = 0u32 }
+    if telling(s) || s.lit_until != 0 { turn_news(mut s) }
     if s.ends != 0 {
         let t = User32.ticks()
         s.left = if s.ends > t { s.ends - t } else { 0 }
@@ -514,6 +536,7 @@ fn look(mut s: State) needs { User32 } {
             s.ends = 0
             s.left = s.whole
             let _ = User32.beep(0x40u32)
+            tell(mut s, News { kind: N_TIMER, title: "Time is up", body: if s.whole < 120000 { "A minute of focus" } else { "${s.whole / 60000} minutes of focus" } })
         }
     }
 }
@@ -556,26 +579,25 @@ fn sync_notes(mut s: State, mut sh: ui.Window) needs { Desk, User32, ui.WindowHo
     let next: Vec<Note> = []
     let info = NoteInfo {}
     let first = s.notes_rev == 0u32
-    let told = false
+    let fresh: Vec<u32> = []
     while Desk.note_at(next.len(), mut info) != 0u32 {
         let image = ui.ImageId.none()
         let known = false
-        for o in s.notes { if o.info.id == info.id { image = o.image; known = true } }
+        let color: u32 = 0
+        for o in s.notes { if o.info.id == info.id { image = o.image; color = o.color; known = true } }
         if !known {
             if !first {
                 s.unseen += 1
-                // The newest comes first.
-                if !told && info.minutes < 2u32 && has(s, P_BELL) && has(s, P_NEWS) && s.open != .Home && Desk.quiet() == 0u32 {
-                    told = true
-                    s.news = info.id
-                    s.news_until = User32.ticks() + NEWS_MS
-                }
+                if info.minutes < 2u32 && fresh.len() < 4 { fresh.push(info.id) }
             }
             let px: Vec<u8> = Vec.filled(64 * 64 * 4, 0u8)
             let n = Desk.note_pixels(info.id, mut px)
-            if n > 0 { image = sh.replace_image(image, px[0..n], info.side.to_u64(), info.side.to_u64()) }
+            if n > 0 {
+                image = sh.replace_image(image, px[0..n], info.side.to_u64(), info.side.to_u64())
+                color = main_color(px[0..n])
+            }
         }
-        next.push(Note { info, image, app: name_of(info.app), title: name_of(info.title), body: name_of(info.body) })
+        next.push(Note { info, image, color, app: name_of(info.app), title: name_of(info.title), body: name_of(info.body), hint: name_of(info.hint) })
     }
     for o in s.notes {
         let kept = false
@@ -583,7 +605,19 @@ fn sync_notes(mut s: State, mut sh: ui.Window) needs { Desk, User32, ui.WindowHo
         if !kept { sh.release_image(o.image) }
     }
     s.notes = move next
-    if news_note(s).is_none() { s.news = 0u32 }
+    let there: Vec<u32> = [0u32]
+    for n in s.notes { there.push(n.info.id) }
+    s.news = s.news.filter({ n => there.any({ i => i == n.id }) })
+    // The card goes with what it is about, but for an answer that is on its way.
+    if s.answering is .Some(n) { if s.open == .Answer && s.sent != SENT_BUSY && !there.any({ i => i == n.info.id }) { s.open = .None } }
+    // The newest is the first in the list; they are told in the order they came.
+    if has(s, P_BELL) && fresh.len() > 0 && may_tell(s) {
+        for i in 0..fresh.len() {
+            let n = note_with(s, fresh[fresh.len() - 1 - i]) ?? continue
+            let (kind, code) = kind_of(n)
+            tell(mut s, News { kind, id: n.info.id, color: n.color, title: if n.title.len() > 0 { n.title.clone() } else { n.app.clone() }, body: n.body.clone(), code })
+        }
+    }
     s.unseen = if s.open == .Home && s.home_tab == 1 { 0 } else { std.num.min<u64>(s.unseen, s.notes.len()) }
 }
 
@@ -639,6 +673,7 @@ fn look_ahead(mut s: State) needs { User32 } {
         if s.events[i].day == today && s.events[i].at == minute {
             s.due = s.events[i].text.clone()
             s.due_until = User32.ticks() + 600000
+            tell(mut s, News { kind: N_DUE, key: s.due.clone(), title: s.due.clone(), body: "now" })
             let _ = User32.beep(0x40u32)
         }
     }
@@ -821,6 +856,7 @@ fn sync(mut s: State, mut sh: ui.Window) needs { Sys, User32, ui.WindowHost } {
     // Turned with a key or a knob: say so, unless there is a slider on screen or it is another device's volume.
     let turned = std.f32.abs(s.sys.volume - was.volume) > 0.004 || s.sys.muted != was.muted
     if turned && s.open != .Controls && was.has_sound != 0u32 && s.sys.has_sound != 0u32 && was.fixed == s.sys.fixed && from == s.device { s.loud_until = User32.ticks() + 1600 }
+    if from.len() > 0 && s.device.len() > 0 && from != s.device && s.open != .Controls { tell(mut s, News { kind: N_SOUND, title: s.device.clone(), body: "has the sound now" }) }
     if s.sys.cover_rev == 0u32 {
         sh.release_image(s.cover)
         s.cover = ui.ImageId.none()
@@ -987,7 +1023,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Sky, User32, Sys, 
         }
         .Press => c.send(press(s))
         .Update { go } => if go { Update.go() } else { Update.look(std.bytes.of_str(VERSION), 1u32) }
-        .Focus => c.focus(if s.open == .Home { seek_id() } else if s.open == .Controls { pass_id() } else { search_id() })
+        .Focus => c.focus(if s.open == .Answer { answer_id() } else if s.open == .Home { seek_id() } else if s.open == .Controls { pass_id() } else { search_id() })
         .Hover { id, x } => {
             s.hover = id
             Apps.peek(id, x, 0u32)
@@ -1352,9 +1388,40 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Sky, User32, Sys, 
         }
         .MonthMove { by } => { s.month += by }
         .Note { id, what } => {
-            Desk.note(id, what)
-            if what == 0u32 { s.open = .None }
-            if id == s.news { s.news = 0u32 }
+            Desk.note(id, what, [])
+            if what == 0u32 || what >= 10u32 || s.open == .Answer { s.open = .None }
+            s.news = s.news.filter({ n => n.id != id || n.id == 0u32 })
+        }
+        .Answer { id } => if note_with(s, id) is .Some(n) {
+            s.open = .Answer
+            s.focus_until = if replies(n) { User32.ticks() + 400 } else { 0 }
+            s.answering = .Some(move n)
+            s.answer_text = ""
+            s.sent = 0u32
+            s.unseen = if s.unseen > 0 { s.unseen - 1 } else { 0 }
+            s.news = s.news.filter({ n => n.id != id })
+        }
+        .AnswerDraft { text } => { s.answer_text = move text }
+        .AnswerSend => if s.answering is .Some(n) {
+            if s.sent != SENT_BUSY && s.answer_text.trim().len() > 0 {
+                s.sent = SENT_BUSY
+                Desk.note(n.info.id, 20u32, std.bytes.of_str(s.answer_text.trim()))
+            }
+        }
+        .NewsOff => {
+            if s.news.len() > 0 { let _ = try s.news.remove(0) }
+            turn_news(mut s)
+        }
+        .NewsCopy => {
+            if s.news.len() > 0 {
+                Clips.copy(std.bytes.of_str(s.news[0].code))
+                let _ = try s.news.remove(0)
+            }
+            turn_news(mut s)
+        }
+        .VoiceShow => {
+            Desk.voice_show()
+            s.open = .None
         }
         .Bell => {
             s.open = if s.open == .Home && s.home_tab == 1 { .None } else { .Home }
@@ -1447,7 +1514,9 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Sky, User32, Sys, 
 
 /// Tells the window and the C side what the open panel needs. Runs between turns.
 fn follow(mut s: State, host: u64) needs { Sys, Apps, Net, Far, Files, Ai, T3, Log, Cli } {
-    if s.open == .Home { s.news = 0u32 }
+    // Home has it all; only what waits for the user is still there afterwards.
+    if s.open == .Home && telling(s) { s.news = s.news.filter({ n => news_stays(n) }) }
+    if s.open == .Home || s.open == .Answer { s.home_is = s.open }
     if Sys.left() != 0u32 { s.open = .None }
     if s.open != s.was_open {
         if s.open != .None {
@@ -1520,7 +1589,7 @@ pub fn main() -> u8 {
                 sh.window_with(.Bar, "Aorta", ui.app.WindowSpec { kind: .OverlayHud { size: ui.app.Size { w: first_wide, h: SHORT }, origin: .Some(ui.app.Point { x, y }) }, capacity: 128u64 })
                 sh.every("tick", std.time.millis(1000), .Tick)
                 if s.sys.playing != 0u32 && s.open == .Music { sh.every("song", std.time.millis(250), .Song) }
-                if s.news != 0u32 { sh.every("news", std.time.millis(200), .Tick) }
+                if telling(s) && (s.lit_until != 0 || !news_stays(s.news[0])) { sh.every("news", std.time.millis(200), .Tick) }
                 if Update.waiting() != 0u32 { sh.every("wait", std.time.millis(50), .Tick) }
                 if s.loud_until != 0 { sh.every("loud", std.time.millis(200), .Tick) }
                 if s.tall && s.open == .None { sh.every("shrink", std.time.millis(700), .Shrink) }
@@ -1569,7 +1638,21 @@ pub fn main() -> u8 {
                 let _ = r.send(mut s, .Bar, pressed(s, key), { mut s, move m, mut c => on(mut s, move m, mut c) })
                 r.invalidate(.Bar)
             }
-            if s.open == .Home && s.home_tab == 1 { s.quiet = Desk.quiet() }
+            if s.focus_until != 0 {
+                if s.open != .Answer || User32.ticks() > s.focus_until { s.focus_until = 0 }
+                if s.open == .Answer { let _ = r.send(mut s, .Bar, .Focus, { mut s, move m, mut c => on(mut s, move m, mut c) }) }
+            }
+            if s.sent == SENT_BUSY {
+                let how = Desk.sent()
+                if how == SENT_WELL || how == SENT_FAILED {
+                    s.sent = if how == SENT_WELL { 0u32 } else { how }
+                    if how == SENT_WELL && s.open == .Answer { s.open = .None }
+                    r.invalidate(.Bar)
+                }
+            }
+            let voice = Desk.voice()
+            if voice != s.voice { s.voice = voice; r.invalidate(.Bar) }
+            if s.open == .Home && s.home_tab > 0 { s.quiet = Desk.quiet() }
             if s.open == .Home && s.home_tab == 2 {
                 s.replacing = Desk.replacing()
                 let there = Cli.there() != 0u32

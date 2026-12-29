@@ -12,7 +12,7 @@ fn note_row(mut v: ui.View<Msg>, n: Note, w: f32) {
     let look = v.style(ui.Style { radius: 15.0, corners: .Squircle, bg: .Some(card_color()), hover_bg: .Some(lifted()), pressed_bg: .Some(rim()) })
     let room = w - 116.0
     v.row_at("note", id.to_u64(), ui.Box { w: .Fixed(w), h: .Fixed(NOTE_H), gap: 13.0, align: .Center, pad: ui.Insets { left: 14.0, right: 8.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
-        v.on_click(.Note { id, what: 0u32 })
+        v.on_click(note_press(n))
         v.describe_click_label(n.title)
         if !n.image.is_none() { v.image("i", ui.Size { w: 28.0, h: 28.0 }, n.image) } else { v.row("i", ui.Box { w: .Fixed(28.0), justify: .Center }) { mut v => sign(mut v, "s", "bell", 18.0, white(0.7)) } }
         v.col("t", ui.Box { w: .Fixed(room), gap: 2.0 }) { mut v =>
@@ -32,7 +32,7 @@ fn notes_list(mut v: ui.View<Msg>, s: State, w: f32, h: f32, a: f32) {
     v.col("notes", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { opacity: a }) }) { mut v =>
         if s.notes.len() == 0 && s.quiet == 2u32 {
             v.col("off", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 14.0, align: .Center, justify: .Center }) { mut v =>
-                nothing(mut v, "bell", "Notifications are off", "They are switched off in Windows, so none arrive", w, 70.0)
+                nothing(mut v, "bell", "Notifications are off", "They are switched off in Windows, so no app can send any", w, 70.0)
                 words_button(mut v, "on", "Windows settings", false, .Act { what: 13u32 })
             }
         } else if s.notes.len() == 0 { nothing(mut v, "bell", "Nothing new", "What your programs tell you waits here", w, h) } else {
@@ -58,32 +58,170 @@ fn bell(mut v: ui.View<Msg>, s: State, p: Place) {
     }
 }
 
-/// How long a new one stands in the pill of Home, in milliseconds.
-const NEWS_MS: u64 = 7000
-fn news_note(s: State) -> Option<Note> {
-    for n in s.notes { if n.info.id == s.news { return .Some(n.clone()) } }
+/// A card of its own for what can be answered here; anything else opens where it leads.
+fn note_press(n: Note) -> Msg { if n.info.flags & T_REPLY != 0u32 || n.info.count > 0u32 { .Answer { id: n.info.id } } else { .Note { id: n.info.id, what: 0u32 } } }
+fn note_with(s: State, id: u32) -> Option<Note> {
+    if id != 0u32 { for n in s.notes { if n.info.id == id { return .Some(n.clone()) } } }
     .None
 }
-/// What it says, and more of it if there is.
-fn news_words(s: State) -> (str, str) {
-    if news_note(s) is .Some(n) { if n.title.len() > 0 { (n.title.clone(), n.body.clone()) } else { (n.app.clone(), n.body.clone()) } } else { ("", "") }
+
+// ---- What the pill of Home tells of ----
+
+fn telling(s: State) -> bool { s.news.len() > 0 }
+/// Has the pill say something, unless the user doesn't want that or has Home in front already.
+fn tell(mut s: State, move n: News) needs { User32 } {
+    if !has(s, P_NEWS) || (s.open == .Home && !news_stays(n)) { return }
+    n.from = User32.ticks()
+    news_add(mut s.news, move n)
+    turn_news(mut s)
 }
-fn news_widths(mut v: ui.View<Msg>, s: State) -> (f32, f32) {
-    let (title, body) = news_words(s)
-    (wide(mut v, s, title, 220.0), if body.len() > 0 { z(s, 8.0) + wide(mut v, s, body, 280.0) } else { 0.0 })
+/// Whether what others say may light up the bar now. With Windows' notifications off there still are agents.
+fn may_tell(s: State) -> bool needs { Desk } { has(s, P_ALWAYS) || Desk.quiet() != 1u32 }
+fn turn_news(mut s: State) needs { User32 } {
+    let now = User32.ticks()
+    if news_turn(mut s.news, now) { s.lit_until = now + 1100 } else if s.lit_until != 0 && now >= s.lit_until { s.lit_until = 0 }
 }
-/// A notification that has just come: a click opens what sent it.
+/// The kind of a notification, and the code in it.
+fn kind_of(n: Note) -> (u32, str) {
+    if n.info.flags & T_CALL != 0u32 { return (N_CALL, "") }
+    if n.info.flags & T_STAYS != 0u32 { return (N_REMIND, "") }
+    let code = code_in("${n.title}. ${n.body}")
+    (if code.len() > 0 { N_CODE } else { N_NOTE }, code)
+}
+/// What a click on the pill does.
+fn news_press(s: State, n: News) -> Msg {
+    if note_with(s, n.id) is .Some(note) { return note_press(note) }
+    if n.kind == N_AGENT || n.kind == N_DONE { for i in 0..s.agents.len() { if name_of(s.agents[i].id) == n.key { return .Thread { ix: i } } } }
+    if n.kind == N_DUE { return .Show { panel: .Days } }
+    if n.kind == N_SOUND { return .Open { to: .Sound } }
+    .NewsOff
+}
+/// The button in the pill: what it says, and does.
+fn news_chip(s: State, n: News) -> (str, Msg) {
+    if n.kind == N_CODE { return ("Copy ${n.code}", .NewsCopy) }
+    if n.kind == N_AGENT { return ("Open", news_press(s, n)) }
+    if note_with(s, n.id) is .Some(note) { if note.info.flags & T_REPLY != 0u32 { return ("Reply", .Answer { id: n.id }) } }
+    ("", .None)
+}
+fn news_color(s: State, n: News) -> ui.Color {
+    if n.kind == N_CALL || n.kind == N_DONE { green() } else if n.kind == N_AGENT || n.kind == N_TIMER || n.kind == N_DUE || n.kind == N_REMIND { orange() } else if n.color != 0u32 { ui.Color.from_rgb(n.color, 1.0) } else { accent(s) }
+}
+/// What the pill of Home is made of: for a moment it lights up when it has something to tell, and what waits for the user keeps some of that.
+fn home_shade(mut v: ui.View<Msg>, s: State) -> ui.Color {
+    let k = v.spring("news.lit", if s.lit_until != 0 && telling(s) { 0.03 } else if telling(s) && news_stays(s.news[0]) { 0.012 } else { 0.0 }, motion.REFLOW) / 0.03
+    if !telling(s) || k < 0.01 { return base(s) }
+    ui.Color.mix_srgb(base(s), news_color(s, s.news[0]), 0.55 * ui.clamp01(k))
+}
+
+/// How wide its parts are: the title, the rest of it, the button and the X. Nothing is there with its gap.
+fn news_parts(mut v: ui.View<Msg>, s: State) -> [f32; 4] {
+    let n = s.news[0]
+    let (chip, _msg) = news_chip(s, n)
+    let gap = z(s, 8.0)
+    [wide(mut v, s, n.title, 220.0),
+        if n.body.len() > 0 { gap + wide(mut v, s, n.body, 280.0) } else { 0.0 },
+        if chip.len() > 0 { gap + wide(mut v, s, chip, 160.0) + 2.0 * z(s, 10.0) } else { 0.0 },
+        if news_stays(n) { z(s, 4.0) + even(s, 24.0) } else { 0.0 }]
+}
+fn news_width(mut v: ui.View<Msg>, s: State) -> f32 {
+    let w = news_parts(mut v, s)
+    z(s, 14.0) + even(s, 18.0) + z(s, 8.0) + w[0] + w[1] + w[2] + w[3] + (if w[2] + w[3] > 0.0 { z(s, 7.0) } else { z(s, 14.0) })
+}
 fn news(mut v: ui.View<Msg>, s: State, p: Place) {
-    let (title, body) = news_words(s)
-    let (w, more) = news_widths(mut v, s)
-    let image = if news_note(s) is .Some(n) { n.image } else { ui.ImageId.none() }
-    let all = even(s, 18.0) + z(s, 8.0) + w + more
-    v.row("news", ui.Box { w: .Fixed(all), h: .Fixed(pill_high(s)), align: .Center, gap: z(s, 8.0) }) { mut v =>
-        v.on_click(.Note { id: s.news, what: 0u32 })
-        grab(mut v, s, p, .Note { id: s.news, what: 0u32 })
-        v.describe_click_label("${title}. ${body}")
-        if !image.is_none() { v.image("i", ui.Size { w: even(s, 18.0), h: even(s, 18.0) }, image) } else { sign(mut v, "s", "bell", even(s, 14.0), orange()) }
-        v.row("t", ui.Box { w: .Fixed(w) }) { mut v => line(mut v, "t", title, type_pt(s), ui.FACE_SEMIBOLD, white(0.96)) }
-        if body.len() > 0 { v.row("b", ui.Box { w: .Fixed(more - z(s, 8.0)) }) { mut v => line(mut v, "t", body, type_pt(s), 0u8, white(0.6)) } }
+    let n = s.news[0]
+    let w = news_parts(mut v, s)
+    let image = if note_with(s, n.id) is .Some(note) { note.image } else { ui.ImageId.none() }
+    let press = news_press(s, n)
+    let (chip, does) = news_chip(s, n)
+    let pad = ui.Insets { left: z(s, 14.0), right: 0.0, top: 0.0, bottom: 0.0 }
+    v.row("news", ui.Box { w: .Fixed(news_width(mut v, s)), h: .Fixed(pill_high(s)), align: .Center, pad }) { mut v =>
+        v.on_click(press.clone())
+        grab(mut v, s, p, press.clone())
+        v.describe_click_label("${n.title}. ${n.body}")
+        v.row("i", ui.Box { w: .Fixed(even(s, 18.0) + z(s, 8.0)) }) { mut v =>
+            if !image.is_none() { v.image("i", ui.Size { w: even(s, 18.0), h: even(s, 18.0) }, image) } else { sign(mut v, "s", if n.kind == N_TIMER { "timer" } else if n.kind == N_DUE { "calendar" } else if n.kind == N_AGENT || n.kind == N_DONE { T3_SIGN } else if n.kind == N_SOUND { speaker(s.sys) } else { "bell" }, even(s, 14.0), if n.kind == N_SOUND { white(0.9) } else { news_color(s, n) }) }
+        }
+        v.row("t", ui.Box { w: .Fixed(w[0]) }) { mut v => line(mut v, "t", n.title, type_pt(s), ui.FACE_SEMIBOLD, white(0.96)) }
+        if w[1] > 0.0 { v.row("b", ui.Box { w: .Fixed(w[1]), pad: ui.Insets { left: z(s, 8.0), right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v => line(mut v, "t", n.body, type_pt(s), 0u8, white(0.68)) } }
+        if w[2] > 0.0 {
+            v.row("go", ui.Box { w: .Fixed(w[2]), h: .Fixed(even(s, 26.0)), pad: ui.Insets { left: z(s, 8.0), right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+                let look = v.style(ui.Style { radius: even(s, 26.0) / 2.0, bg: .Some(white(0.94)), hover_bg: .Some(white(1.0)), pressed_bg: .Some(white(0.8)) })
+                v.row("c", ui.Box { w: .Fixed(w[2] - z(s, 8.0)), h: .Fixed(even(s, 26.0)), align: .Center, justify: .Center, style: look }) { mut v =>
+                    v.on_click(does.clone())
+                    grab(mut v, s, p, does.clone())
+                    v.describe_click_label(chip)
+                    line(mut v, "t", chip, type_pt(s) - 0.5, ui.FACE_SEMIBOLD, ink())
+                }
+            }
+        }
+        if w[3] > 0.0 {
+            v.row("off", ui.Box { w: .Fixed(w[3]), h: .Fixed(even(s, 24.0)), pad: ui.Insets { left: z(s, 4.0), right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+                let look = v.style(ui.Style { corners: .Circle, hover_bg: .Some(white(0.16)), pressed_bg: .Some(white(0.26)) })
+                v.row("c", ui.Box { w: .Fixed(even(s, 24.0)), h: .Fixed(even(s, 24.0)), align: .Center, justify: .Center, style: look }) { mut v =>
+                    v.on_click(.NewsOff)
+                    grab(mut v, s, p, .NewsOff)
+                    v.describe_click_label("Not now")
+                    sign(mut v, "i", "xmark", even(s, 10.0), white(0.75))
+                }
+            }
+        }
+    }
+}
+
+// ---- Answering ----
+
+/// `State.sent`, and what `Desk.sent` says. Same numbers as in `win/notes_win.c`.
+const SENT_BUSY: u32 = 1
+const SENT_WELL: u32 = 2
+const SENT_FAILED: u32 = 3
+const ANSWER_W: f32 = 400.0
+const ANSWER_IN: f32 = ANSWER_W - 32.0
+fn answer_id() -> ui.Id {
+    ui.Id.root().child("root").child("all").child("bar").child("home").child("island").child("panel").child("answer").child("say").child("field")
+}
+fn replies(n: Note) -> bool { n.info.flags & T_REPLY != 0u32 }
+/// As many lines as it needs, but not more than five.
+fn answer_lines(mut v: ui.View<Msg>, n: Note) -> f32 {
+    if n.body.len() == 0 { return 0.0 }
+    std.num.clamp<f32>(std.f32.ceil(v.measure_text(n.body, ui.Font.sized(13.5, 0u8)) * 1.06 / ANSWER_IN), 1.0, 5.0)
+}
+fn answer_height(mut v: ui.View<Msg>, s: State) -> f32 {
+    let n = s.answering ?? return 100.0
+    let body = answer_lines(mut v, n) * 19.0
+    16.0 + 36.0 + (if body > 0.0 { 10.0 + body } else { 0.0 }) + (if replies(n) { 12.0 + 38.0 } else { 0.0 }) + (if s.sent == SENT_FAILED { 24.0 } else { 0.0 }) + 12.0 + 28.0 + 14.0
+}
+fn answer_panel(mut v: ui.View<Msg>, s: State, q: f32) {
+    let n = s.answering ?? return
+    let id = n.info.id
+    let a = part(s, q, 0, 2)
+    let b = part(s, q, 1, 2)
+    v.col("answer", ui.Box { w: .Fixed(ANSWER_W), pad: ui.Insets { left: 16.0, right: 16.0, top: 16.0, bottom: 0.0 } }) { mut v =>
+        v.row("head", ui.Box { w: .Fixed(ANSWER_IN), h: .Fixed(36.0), gap: 11.0, align: .Center, style: v.style(ui.Style { opacity: a }) }) { mut v =>
+            if !n.image.is_none() { v.image("i", ui.Size { w: 32.0, h: 32.0 }, n.image) } else { v.row("i", ui.Box { w: .Fixed(32.0), justify: .Center }) { mut v => sign(mut v, "s", "bell", 20.0, white(0.7)) } }
+            v.col("t", ui.Box { w: .Fixed(ANSWER_IN - 90.0), gap: 1.0 }) { mut v =>
+                line(mut v, "t", if n.title.len() > 0 { n.title } else { n.app }, 15.0, ui.FACE_SEMIBOLD, white(1.0))
+                line(mut v, "w", "${n.app}  ·  ${ago(n.info.minutes)}", 11.5, 0u8, white(0.5))
+            }
+            v.space()
+            glyph(mut v, "x", "xmark", "Remove", 28.0, 11.0, 0.7, .Note { id, what: 1u32 })
+        }
+        let lines = answer_lines(mut v, n)
+        if lines > 0.0 {
+            let look = v.style(ui.Style { opacity: a, font: ui.Font.sized(13.5, 0u8), color: .Some(white(0.88)) })
+            v.col("body", ui.Box { w: .Fixed(ANSWER_IN), h: .Fixed(10.0 + lines * 19.0), pad: ui.Insets { left: 0.0, right: 0.0, top: 10.0, bottom: 0.0 } }) { mut v => v.text_box("t", n.body, .Fixed(ANSWER_IN), .Fixed(lines * 19.0), look) }
+        }
+        if replies(n) {
+            let look = text_box(mut v, b, s.answer_text.len() > 0)
+            v.row("say", ui.Box { w: .Fixed(ANSWER_IN), h: .Fixed(50.0), gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: 12.0, bottom: 0.0 } }) { mut v =>
+                v.field("field", if n.hint.len() > 0 { n.hint } else { "Reply" }, s.answer_text, ui.FieldSpec { w: .Fixed(ANSWER_IN - 46.0), h: .Fixed(38.0), style: look }) { move text => .AnswerDraft { text: move text } }
+                v.on_key(.Enter, ui.Mods {}, .AnswerSend)
+                v.row("s", ui.Box { w: .Hug, style: v.style(ui.Style { opacity: b * (if s.answer_text.trim().len() == 0 || s.sent == SENT_BUSY { 0.4 } else { 1.0 }) }) }) { mut v => round(mut v, "send", "arrow.up", "Send", 38.0, 15.0, accent(s), .AnswerSend) }
+            }
+            if s.sent == SENT_FAILED { v.row("ill", ui.Box { w: .Fixed(ANSWER_IN), h: .Fixed(24.0), align: .End }) { mut v => line(mut v, "t", "${n.app} didn't take it. Open it to answer there.", 12.0, 0u8, orange()) } }
+        }
+        v.row("do", ui.Box { w: .Fixed(ANSWER_IN), h: .Fixed(40.0), gap: 8.0, align: .End, style: v.style(ui.Style { opacity: b, clip_children: true }) }) { mut v =>
+            words_button(mut v, "open", "Open ${n.app}", !replies(n), .Note { id, what: 0u32 })
+            for i in 0..n.info.count.to_u64() { v.row_ix(i, ui.Box { w: .Hug }) { mut v => words_button(mut v, "b", label_of(n.info.labels, i), false, .Note { id, what: 10u32 + i.to_u32() }) } }
+        }
     }
 }

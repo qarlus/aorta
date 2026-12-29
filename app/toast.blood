@@ -1,0 +1,269 @@
+/// What is in a notification: its words, where a click leads, its buttons, and the field to answer in. Apps hand Windows a bit
+/// of XML for each. The rules for buttons and answers come from Pilune (GPL-3.0), `notices/toast.rs`; see NOTICE.md.
+namespace aorta
+
+/// Same layout as `BarToast` in `win/bar_win.h`. `how`: of each button, `A_APP` or `A_LINK`. `open` is the same for a click on the
+/// notification itself, which `launch` is for. `field` and `send`: what the app calls its text field, and what to hand it with the text.
+@repr(C) @derive(Copy)
+pub struct Toast {
+    flags: u32 = 0
+    open: u32 = 0
+    count: u32 = 0
+    how: [u32; 3] = [0u32; 3]
+    title: [u8; 128] = [0u8; 128]
+    body: [u8; 256] = [0u8; 256]
+    hint: [u8; 64] = [0u8; 64]
+    /// Three of 40.
+    labels: [u8; 120] = [0u8; 120]
+    field: [u8; 128] = [0u8; 128]
+    send: [u8; 1024] = [0u8; 1024]
+    launch: [u8; 1024] = [0u8; 1024]
+    /// Three of 1024.
+    args: [u8; 3072] = [0u8; 3072]
+}
+/// `Toast.flags`, and those of a notification. Same numbers as in `win/bar_win.h`.
+const T_CALL: u32 = 1
+/// It waits for the user, however long that takes: a reminder or an alarm.
+const T_STAYS: u32 = 2
+const T_REPLY: u32 = 4
+const A_APP: u32 = 1
+const A_LINK: u32 = 2
+
+/// Where the tag that `i` is in ends, or the end of it all. A '>' inside of quotes does not end one.
+fn tag_end(b: [u8], i: u64) -> u64 {
+    let quote: u8 = 0
+    let k = i
+    while k < b.len() {
+        if quote != 0u8 { if b[k] == quote { quote = 0u8 } } else if b[k] == '>' { return k } else if b[k] == '"' || b[k] == '\'' { quote = b[k] }
+        k += 1
+    }
+    k
+}
+/// The place of `what` from `i` on, or the end.
+fn place_of(b: [u8], i: u64, what: str) -> u64 {
+    let w = std.bytes.of_str(what)
+    let k = i
+    while k + w.len() <= b.len() {
+        let n: u64 = 0
+        while n < w.len() && b[k + n] == w[n] { n += 1 }
+        if n == w.len() { return k }
+        k += 1
+    }
+    b.len()
+}
+fn push_letter(mut out: Vec<u8>, c: u32) {
+    if c < 0x80u32 { out.push(c.to_u8()); return }
+    if c < 0x800u32 { out.push((0xc0u32 | (c >> 6)).to_u8()) } else {
+        if c < 0x10000u32 { out.push((0xe0u32 | (c >> 12)).to_u8()) } else {
+            out.push((0xf0u32 | (c >> 18)).to_u8())
+            out.push((0x80u32 | ((c >> 12) & 63u32)).to_u8())
+        }
+        out.push((0x80u32 | ((c >> 6) & 63u32)).to_u8())
+    }
+    out.push((0x80u32 | (c & 63u32)).to_u8())
+}
+/// The letter an entity like `&amp;` or `&#x41;` at `i` stands for, and where it ends. No entity: nothing.
+fn entity(b: [u8], i: u64, to: u64) -> Option<(u32, u64)> {
+    let end = i + 1
+    while end < to && b[end] != ';' && end - i < 10 { end += 1 }
+    if end >= to || b[end] != ';' || end == i + 1 { return .None }
+    let name = std.text.from_utf8_lossy(b[i + 1..end])
+    for (n, c) in [("quot", 34u32), ("apos", 39u32), ("lt", 60u32), ("gt", 62u32), ("amp", 38u32)] { if name == n { return .Some((c, end + 1)) } }
+    if b[i + 1] != '#' { return .None }
+    let hex = i + 2 < end && (b[i + 2] == 'x' || b[i + 2] == 'X')
+    let k = if hex { i + 3 } else { i + 2 }
+    if k == end { return .None }
+    let c: u32 = 0
+    while k < end {
+        let d = b[k]
+        let low = d | 32u8
+        if d >= '0' && d <= '9' { c = c * (if hex { 16u32 } else { 10u32 }) + (d - 48u8).to_u32() } else if hex && low >= 'a' && low <= 'f' { c = c * 16u32 + (low - 87u8).to_u32() } else { return .None }
+        k += 1
+        if c > 0x10ffffu32 { return .None }
+    }
+    if c == 0u32 || (c >= 0xd800u32 && c < 0xe000u32) { .None } else { .Some((c, end + 1)) }
+}
+/// Text with its entities resolved. `tidy`: every run of white space is one space, and none are at the ends.
+fn xml_words(b: [u8], from: u64, to: u64, tidy: bool) -> str {
+    let out: Vec<u8> = []
+    let i = from
+    while i < to {
+        if b[i] == '&' { if entity(b, i, to) is .Some(e) { let (c, next) = e; push_letter(mut out, if tidy && c <= 32u32 { 32u32 } else { c }); i = next; continue } }
+        if !tidy || b[i] > 32u8 { out.push(b[i]) } else if out.len() > 0 && out[out.len() - 1] != 32u8 { out.push(32u8) }
+        i += 1
+    }
+    let t = std.text.from_utf8_lossy(out)
+    if tidy { t.trim().clone() } else { t }
+}
+/// The value of `name` in the tag from `from` to `to`.
+fn xml_value(b: [u8], from: u64, to: u64, name: str) -> Option<str> {
+    let n = std.bytes.of_str(name)
+    let quote: u8 = 0
+    let k = from
+    while k + n.len() < to {
+        let c = b[k]
+        if quote != 0u8 { if c == quote { quote = 0u8 }; k += 1; continue }
+        if c == '"' || c == '\'' { quote = c; k += 1; continue }
+        let same = k > from && b[k - 1] <= 32u8
+        for i in 0..n.len() { if same && b[k + i] != n[i] { same = false } }
+        k += 1
+        if !same { continue }
+        let v = k - 1 + n.len()
+        while v < to && b[v] <= 32u8 { v += 1 }
+        if v >= to || b[v] != '=' { continue }
+        v += 1
+        while v < to && b[v] <= 32u8 { v += 1 }
+        if v >= to || (b[v] != '"' && b[v] != '\'') { return .None }
+        let end = v + 1
+        while end < to && b[end] != b[v] { end += 1 }
+        return if end < to { .Some(xml_words(b, v + 1, end, false)) } else { .None }
+    }
+    .None
+}
+
+/// An address anybody can open: no file, and nothing that starts a program by its path.
+fn good_link(t: str) -> bool {
+    let b = std.bytes.of_str(t)
+    let n: u64 = 0
+    while n < b.len() && b[n] != ':' {
+        let low = b[n] | 32u8
+        let letter = low >= 'a' && low <= 'z'
+        if !letter && (n == 0 || !((b[n] >= '0' && b[n] <= '9') || b[n] == '+' || b[n] == '-' || b[n] == '.')) { return false }
+        n += 1
+    }
+    if n < 2 || n + 1 >= b.len() { return false }
+    for c in b { if c <= 32u8 || c == '"' { return false } }
+    let head = t[0..n].clone()
+    let kind = std.text.ascii_lower_str(head)
+    kind != "file" && kind != "shell" && kind != "javascript" && kind != "vbscript" && kind != "data"
+}
+
+struct Act { label: str, args: str, how: u32, field: str, menu: bool }
+
+/// Fits what is no longer than its field; half of an order for an app is worse than none.
+fn whole(mut out: [u8], t: str) -> bool {
+    if t.len() >= out.len() { return false }
+    put(mut out, t)
+    true
+}
+fn toast_in(b: [u8]) -> Toast {
+    let t = Toast {}
+    let title = ""
+    let body = ""
+    let field = ""
+    let acts: Vec<Act> = []
+    // Buttons and fields come after the visible part.
+    let seen = true
+    let i = place_of(b, 0, "<")
+    while i < b.len() {
+        if i + 4 <= b.len() && b[i + 1] == '!' && b[i + 2] == '-' { i = place_of(b, place_of(b, i, "-->"), "<"); continue }
+        let from = i + 1
+        let n = from
+        while n < b.len() && b[n] > 32u8 && b[n] != '>' && (b[n] != '/' || n == from) { n += 1 }
+        let name = std.text.from_utf8_lossy(b[from..n])
+        let end = tag_end(b, n)
+        if end >= b.len() { break }
+        i = place_of(b, end, "<")
+        if name == "/visual" { seen = false } else if name == "toast" {
+            let kind = xml_value(b, n, end, "scenario") ?? ""
+            if kind == "incomingCall" { t.flags = T_CALL | T_STAYS } else if kind == "reminder" || kind == "alarm" { t.flags = T_STAYS }
+            let launch = xml_value(b, n, end, "launch") ?? ""
+            let way = std.text.ascii_lower_str(xml_value(b, n, end, "activationType") ?? "foreground")
+            if way == "protocol" { if good_link(launch) && whole(mut t.launch, launch) { t.open = A_LINK } } else if whole(mut t.launch, launch) { t.open = A_APP }
+        } else if name == "text" && seen && b[end - 1] != '/' {
+            let to = place_of(b, end, "</text")
+            let a = end + 1
+            let z = to
+            if to >= b.len() { break }
+            while a < z && b[a] <= 32u8 { a += 1 }
+            while z > a && b[z - 1] <= 32u8 { z -= 1 }
+            // Marked as raw, what is in it is no XML.
+            let raw = z - a >= 12 && place_of(b, a, "<![CDATA[") == a && place_of(b, z - 3, "]]>") == z - 3
+            let words = if raw { one_line(std.text.from_utf8_lossy(b[a + 9..z - 3])) } else { xml_words(b, a, z, true) }
+            if title.len() == 0 { title = move words } else if words.len() > 0 { body.push("${if body.len() > 0 { " " } else { "" }}${words}") }
+            i = to
+        } else if name == "input" {
+            if field.len() == 0 && (xml_value(b, n, end, "type") ?? "") == "text" {
+                field = xml_value(b, n, end, "id") ?? ""
+                put(mut t.hint, one_line(xml_value(b, n, end, "placeHolderContent") ?? (xml_value(b, n, end, "title") ?? "")))
+            }
+        } else if name == "action" {
+            let args = xml_value(b, n, end, "arguments") ?? ""
+            let way = std.text.ascii_lower_str(xml_value(b, n, end, "activationType") ?? "foreground")
+            // What Windows itself would do, later or never, it does no more once the notification is here.
+            let how = if way == "protocol" { if good_link(args) { A_LINK } else { 0u32 } } else if way == "foreground" || way == "background" { A_APP } else { 0u32 }
+            if how != 0u32 { acts.push(Act { label: one_line(xml_value(b, n, end, "content") ?? ""), args, how, field: xml_value(b, n, end, "hint-inputId") ?? "", menu: (xml_value(b, n, end, "placement") ?? "") == "contextMenu" }) }
+        }
+    }
+    put(mut t.title, title)
+    put(mut t.body, body)
+    // The button that sends says which field it is for. If none does and there is only one, that is it.
+    let send = acts.len()
+    if field.len() > 0 {
+        let apps: u64 = 0
+        let last: u64 = 0
+        for k in 0..acts.len() {
+            if acts[k].how != A_APP || acts[k].menu { continue }
+            if acts[k].field == field && send == acts.len() { send = k }
+            apps += 1
+            last = k
+        }
+        if send == acts.len() && apps == 1 { send = last }
+        if send < acts.len() && whole(mut t.field, field) && whole(mut t.send, acts[send].args) { t.flags = t.flags | T_REPLY }
+    }
+    for k in 0..acts.len() {
+        if k == send || t.count == 3u32 || acts[k].menu || acts[k].label.len() == 0 || acts[k].field.len() > 0 || acts[k].args.len() >= 1024 { continue }
+        let at = t.count.to_u64()
+        t.how[at] = acts[k].how
+        let label: [u8; 40] = [0u8; 40]
+        let args: [u8; 1024] = [0u8; 1024]
+        put(mut label, acts[k].label)
+        put(mut args, acts[k].args)
+        for j in 0..40u64 { t.labels[at * 40 + j] = label[j] }
+        for j in 0..1024u64 { t.args[at * 1024 + j] = args[j] }
+        t.count += 1u32
+    }
+    t
+}
+@export("aorta_toast")
+pub fn aorta_toast(xml: [u8], mut out: Toast) { out = toast_in(xml) }
+
+fn label_of(t: [u8], i: u64) -> str { name_of(t[i * 40..i * 40 + 40]) }
+
+fn leads(t: str) -> str { let r = toast_of(t); "${r.open} ${name_of(r.launch)}" }
+fn toast_of(t: str) -> Toast { toast_in(std.bytes.of_str(t)) }
+test "the words of a notification" {
+    let t = toast_of("<toast><visual><binding template='ToastGeneric'><text>Hi &amp; bye</text><text hint='a>b'> two\r\n lines </text><text/><text>three</text></binding></visual><actions><text>no</text></actions></toast>")
+    assert name_of(t.title) == "Hi & bye" && name_of(t.body) == "two lines three" && t.open == A_APP && t.flags == 0u32
+    let c = toast_of("<toast><!-- <text>not this</text> --><visual><text><![CDATA[<b> &amp;]]></text><textual>x</textual><text>&#x41;&#66;&#128512;&#xD800;&bogus;</text>")
+    assert name_of(c.title) == "<b> &amp;" && name_of(c.body) == "AB😀&#xD800;&bogus;"
+    let long = "<text>"
+    for _i in 0..400u64 { long.push("é") }
+    let l = toast_of("${long}</text>")
+    let n = name_of(l.title).len()
+    assert n > 120 && n < 128 && n % 2 == 0
+}
+test "where a click leads" {
+    assert leads("<toast activationType=\"protocol\" launch=\"https://a.b/?x=1&amp;y=2\">") == "2 https://a.b/?x=1&y=2"
+    assert leads("<toast activationType='protocol' launch='slack://channel?id=1'>") == "2 slack://channel?id=1"
+    for bad in ["file:///c:/x.exe", "C:\\x.exe", "SHELL:startup", "javascript:x", "a b:c", "https:", "", ":x", "x:y"] { assert leads("<toast activationType=\"protocol\" launch=\"${bad}\">") == "0 " }
+    assert leads("<toast launch='say  &quot;hi&quot;'>") == "1 say  \"hi\"" && leads("<toast>") == "1 "
+    assert leads("<toast x=\" launch='https://e.f'\" activationType='protocol'>") == "0 "
+}
+test "answers and buttons" {
+    let t = toast_of("<toast scenario=\"incomingCall\" launch=\"chat\"><actions><input type=\"text\" id=\"msg\" placeHolderContent=\"Reply to\nAnn\"/><input type=\"selection\" id=\"c\"><selection id=\"b\" content=\"Blue\"/></input><action content=\"Mute\" placement=\"contextMenu\" arguments=\"bad\"/><action content=\"Send\" hint-inputId=\"msg\" activationType=\"background\" arguments=\"send&amp;1\"/><action content=\"Open\" activationType=\"protocol\" arguments=\"chatapp:1\"/><action content=\"Bad\" activationType=\"protocol\" arguments=\"FILE:bad\"/><action content=\"Later\" activationType=\"system\" arguments=\"snooze\"/><action content=\"Mark as read\" arguments=\"read\"/><action arguments=\"no name\"/></actions></toast>")
+    assert t.flags == T_CALL | T_STAYS | T_REPLY && name_of(t.field) == "msg" && name_of(t.send) == "send&1" && name_of(t.hint) == "Reply to Ann"
+    assert t.count == 2u32 && label_of(t.labels, 0) == "Open" && t.how[0] == A_LINK && label_of(t.labels, 1) == "Mark as read" && t.how[1] == A_APP && name_of(t.args[1024..2048]) == "read"
+    // The only button of a notification with a field sends it. Of two, who knows.
+    assert toast_of("<toast><input id='1' type='text'/><action content='Send' arguments='x'/>").flags == T_REPLY
+    assert toast_of("<toast><input id='1' type='text'/><action content='A' arguments='x'/><action content='B' arguments='y'/>").flags == 0u32
+    assert toast_of("<toast><input id='1' type='selection'/><action content='A' arguments='x' hint-inputId='1'/>").count == 0u32
+    let long = ""
+    for _i in 0..200u64 { long.push("abcdef") }
+    let l = toast_of("<toast launch='${long}'><input id='1' type='text'/><action content='A' arguments='${long}' hint-inputId='1'/><action content='B' arguments='${long}'/>")
+    assert l.open == 0u32 && l.flags == 0u32 && l.count == 0u32
+}
+test "cut short anywhere" {
+    let b = std.bytes.of_str("<toast launch='a&#x4;' scenario='reminder'><!-- x --><visual><text a='>'>&am;<![CDATA[x]]></text></visual><input type='text' id='&#x41;'/><action content='é' arguments='&lt;'/>")
+    for n in 0..b.len() + 1 { let _ = toast_in(b[0..n]) }
+}

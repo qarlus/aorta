@@ -1,0 +1,167 @@
+/// What the pill of Home tells of: things that have just happened, one at a time, the most pressing first. How long each stands
+/// there follows Pilune (GPL-3.0), `crates/core/src/pill.rs`; see NOTICE.md.
+namespace aorta
+
+/// The kinds, the most pressing first.
+const N_CALL: u32 = 0
+const N_CODE: u32 = 1
+/// The focus timer is over, and an appointment has come.
+const N_TIMER: u32 = 2
+const N_DUE: u32 = 3
+/// A reminder, which stays.
+const N_REMIND: u32 = 4
+const N_AGENT: u32 = 5
+const N_DONE: u32 = 6
+const N_NOTE: u32 = 7
+/// The sound comes out of something else.
+const N_SOUND: u32 = 8
+const N_KINDS: u64 = 9
+/// How long, in milliseconds. 0: until the user has seen to it.
+const N_FOR: [u64; 9] = [0, 60000, 60000, 60000, 0, 12000, 8000, 7000, 5000]
+/// Calls and what the user has set a time for come before what others say, whatever came last.
+const N_RANK: [u32; 9] = [0u32, 1u32, 2u32, 2u32, 3u32, 4u32, 5u32, 5u32, 6u32]
+/// What had to wait longer than this is no news any more.
+const N_STALE: u64 = 30000
+const N_MOST: u64 = 8
+
+/// `id`: of its notification, or 0. `key`: tells two of a kind apart. `from`: when it came; `until`: when it goes, once it has been
+/// on screen. `color`: 0xRRGGBB, what the pill lights up in.
+pub struct News { kind: u32 = 0, id: u32 = 0, from: u64 = 0, until: u64 = 0, color: u32 = 0, key: str = "", title: str = "", body: str = "", code: str = "" }
+
+fn news_stays(n: News) -> bool { N_FOR[n.kind.to_u64()] == 0 }
+/// Adds one, in place of an older one about the same thing.
+fn news_add(mut all: Vec<News>, move n: News) {
+    let i: u64 = 0
+    while i < all.len() {
+        let same = all[i].kind == n.kind && all[i].id == n.id && all[i].key == n.key
+        // The next message takes over from the one that is on screen; that one has been seen.
+        let over = all[i].until != 0 && !news_stays(all[i]) && N_RANK[all[i].kind.to_u64()] == N_RANK[n.kind.to_u64()]
+        if same || over { let _ = try all.remove(i) } else { i += 1 }
+    }
+    if all.len() >= N_MOST { let _ = try all.remove(all.len() - 1) }
+    all.push(move n)
+}
+/// Puts what is to be on screen now in front, and leaves out what has been there. True when that is another one than before.
+fn news_turn(mut all: Vec<News>, now: u64) -> bool {
+    let was = if all.len() > 0 { all[0].from } else { 0 }
+    let shown = all.len() > 0 && all[0].until != 0
+    let i: u64 = 0
+    while i < all.len() {
+        let old = if all[i].until != 0 { !news_stays(all[i]) && now >= all[i].until } else { !news_stays(all[i]) && now >= all[i].from + N_STALE }
+        if old { let _ = try all.remove(i); if i == 0 { shown = false } } else { i += 1 }
+    }
+    if all.len() == 0 { return false }
+    let best: u64 = 0
+    for k in 1..all.len() {
+        let a = N_RANK[all[k].kind.to_u64()]
+        let b = N_RANK[all[best].kind.to_u64()]
+        if a < b || (a == b && all[k].from < all[best].from) { best = k }
+    }
+    while best > 0 { all.swap(best, best - 1); best -= 1 }
+    let fresh = all[0].until == 0
+    // What stays has no end, but it has been on screen.
+    if fresh { all[0].until = now + (if news_stays(all[0]) { 1 } else { N_FOR[all[0].kind.to_u64()] }) }
+    fresh || !shown || all[0].from != was
+}
+
+// ---- Sign-in codes ----
+
+const CODE_WORDS: [str; 16] = ["verification", "verify", "security code", "login code", "log-in code", "sign-in code", "signin code", "one-time", "one time", "passcode", "code is", "your code", "access code", "authentication code", "confirmation code", "2fa"]
+/// The code in a message that brings one: four to eight digits, maybe in two groups. "" for any other message.
+fn code_in(text: str) -> str {
+    let low = std.text.ascii_lower_str(text)
+    let about_one = false
+    for w in CODE_WORDS { if low.contains(w) { about_one = true } }
+    if !about_one { return "" }
+    let b = std.bytes.of_str(text)
+    let i: u64 = 0
+    while i < b.len() {
+        let digit = b[i] >= '0' && b[i] <= '9'
+        if !digit { i += 1; continue }
+        let out = ""
+        let k = i
+        while k < b.len() && ((b[k] >= '0' && b[k] <= '9') || ((b[k] == ' ' || b[k] == '-') && k - i == 3 && k + 3 < b.len() && b[k + 1] >= '0' && b[k + 1] <= '9' && b[k + 2] >= '0' && b[k + 2] <= '9' && b[k + 3] >= '0' && b[k + 3] <= '9')) {
+            if b[k] >= '0' && b[k] <= '9' { out.push_byte(b[k]) }
+            k += 1
+        }
+        // Sums, times, dates and numbers of phones and orders are something else.
+        let before: u8 = if i > 0 { b[i - 1] } else { 32u8 }
+        let after: u8 = if k < b.len() { b[k] } else { 32u8 }
+        let next: u8 = if k + 1 < b.len() { b[k + 1] } else { 32u8 }
+        let inside = (after == '.' || after == ',' || after == ':' || after == '/' || after == '-') && next >= '0' && next <= '9'
+        let odd = before == 36u8 || (before == '-' && i > 1 && b[i - 2] >= '0' && b[i - 2] <= '9') || before == '+' || before == '#' || before == '.' || before == ',' || before == ':' || before == '/' || before >= 128u8 || (before | 32u8) >= 'a' && (before | 32u8) <= 'z' || (after | 32u8) >= 'a' && (after | 32u8) <= 'z' || after == '%' || inside
+        let year = out.len() == 4 && (out.starts_with("19") || out.starts_with("20"))
+        if out.len() >= 4 && out.len() <= 8 && !odd && !year { return out }
+        i = k
+    }
+    ""
+}
+
+// ---- Colours ----
+
+/// The colour a picture is mostly of, as 0xRRGGBB, or 0 for one in black and white. `px`: four bytes a dot, blue first.
+fn main_color(px: [u8]) -> u32 {
+    let sum: [f32; 3] = [0.0; 3]
+    let all: f32 = 0.0
+    let i: u64 = 0
+    while i + 3 < px.len() {
+        let most = std.num.max<u8>(px[i], std.num.max<u8>(px[i + 1], px[i + 2])).to_f32()
+        let least = std.num.min<u8>(px[i], std.num.min<u8>(px[i + 1], px[i + 2])).to_f32()
+        // Strong colours count, edges and shades of grey hardly do.
+        let k = (most - least) * (most - least) * px[i + 3].to_f32()
+        for c in 0..3u64 { sum[c] += px[i + c].to_f32() * k }
+        all += k
+        i += 4
+    }
+    if all < (px.len() / 4).to_f32() * 90000.0 { return 0u32 }
+    (std.f32.round(sum[2] / all).to_u32() << 16) | (std.f32.round(sum[1] / all).to_u32() << 8) | std.f32.round(sum[0] / all).to_u32()
+}
+
+// ---- In voice ----
+
+/// How long, for the bar: "now", "12 min", "1 h 05".
+fn long_text(minutes: u32) -> str {
+    if minutes == 0u32 { "now" } else if minutes < 60u32 { "${minutes} min" } else { "${minutes / 60u32} h ${if minutes % 60u32 < 10u32 { "0" } else { "" }}${minutes % 60u32}" }
+}
+
+test "the most pressing first" {
+    let all: Vec<News> = []
+    assert !news_turn(mut all, 1000)
+    news_add(mut all, News { kind: N_NOTE, id: 1u32, from: 1000 })
+    assert news_turn(mut all, 1000) && all[0].until == 8000 && !news_turn(mut all, 1200)
+    // A call is in front of it at once, and stays.
+    news_add(mut all, News { kind: N_CALL, id: 2u32, from: 2000 })
+    assert news_turn(mut all, 2000) && all[0].id == 2u32 && !news_turn(mut all, 60000) && all.len() == 1
+    news_add(mut all, News { kind: N_NOTE, id: 3u32, from: 61000 })
+    assert !news_turn(mut all, 61000) && all.len() == 2
+    // It has waited too long.
+    assert !news_turn(mut all, 95000) && all.len() == 1
+}
+test "one after the other" {
+    let all: Vec<News> = []
+    for i in 1..4u32 { news_add(mut all, News { kind: N_NOTE, id: i, from: 1000 + i.to_u64() }) }
+    assert news_turn(mut all, 1010) && all[0].id == 1u32
+    assert news_turn(mut all, 8010) && all[0].id == 2u32 && all.len() == 2
+    // Another message takes over, but the one that is waiting has its turn first.
+    news_add(mut all, News { kind: N_NOTE, id: 9u32, from: 9000 })
+    assert all.len() == 2 && news_turn(mut all, 9000) && all[0].id == 3u32
+    assert news_turn(mut all, 16000) && all[0].id == 9u32
+    // The same again.
+    news_add(mut all, News { kind: N_NOTE, id: 9u32, from: 17000 })
+    assert all.len() == 1 && news_turn(mut all, 17000)
+    for i in 0..20u32 { news_add(mut all, News { kind: N_AGENT, id: i, from: 18000 }) }
+    assert all.len() <= N_MOST
+}
+test "a code to sign in with" {
+    assert code_in("Your verification code is 482913. Don't share it") == "482913" && code_in("123 456 is your code") == "123456" && code_in("GitHub 2FA: 1234-5678 or 987-654") == "987654"
+    assert code_in("One-time passcode: 0042") == "0042" && code_in("Your code: 20261229") == "20261229"
+    for t in ["T3 Code finished 4821 lines", "Meet at 1530?", "Your code is on its way, 2026 edition", "Verify the order #48213", "Your code review: +441632960961", "Verify 1234.50 paid", "verification: ab1234", ""] { assert code_in(t) == "" }
+}
+test "the colour of an app" {
+    let blurple: Vec<u8> = []
+    for i in 0..64u64 { for c in (if i < 40 { [242u8, 101u8, 88u8, 255u8] } else { [255u8, 255u8, 255u8, 255u8] }) { blurple.push(c) } }
+    assert main_color(blurple) == 0x5865F2u32
+    let grey: Vec<u8> = Vec.filled(256, 120u8)
+    assert main_color(grey) == 0u32 && main_color([]) == 0u32
+}
+test "how long" { assert long_text(0u32) == "now" && long_text(59u32) == "59 min" && long_text(65u32) == "1 h 05" && long_text(600u32) == "10 h 00" }

@@ -55,15 +55,27 @@ size_t aorta_mcp_answer(const uint8_t *line, size_t line_n, uint32_t code, const
 void bar_name_of(const wchar_t *id, char *out, int cap);
 uint8_t *bar_icon_of(const wchar_t *id, uint32_t *side);
 
-// Same layout as `aorta.NoteInfo`: a notification. minutes: how long ago it came.
-typedef struct BarNote { uint32_t id, side, minutes; char app[64], title[128], body[256]; } BarNote;
+bool bar_noted(const char *how, const uint8_t *what, size_t len);
+
+// Same layout as `aorta.Toast`: what is in a notification, from its XML. See toast.blood.
+typedef struct BarToast {
+    uint32_t flags, open, count, how[3];
+    char title[128], body[256], hint[64], labels[3][40], field[128], send[1024], launch[1024], args[3][1024];
+} BarToast;
+enum { T_CALL = 1, T_STAYS = 2, T_REPLY = 4 };
+enum { A_APP = 1, A_LINK };
+void aorta_toast(const uint8_t *xml, size_t len, BarToast *out);
+// Same layout as `aorta.NoteInfo`: a notification. minutes: how long ago it came. flags: T_CALL and so on.
+typedef struct BarNote { uint32_t id, side, minutes, flags, count; char app[64], title[128], body[256], hint[64], labels[3][40]; } BarNote;
 void bar_notes_start(void);
+void bar_voice_start(void);
+void bar_voice_prefs(void);
 void bar_desk_start(void);
 void bar_starts_look(void);
 uint32_t bar_bottom(void);
 
 // The settings, see settings.blood. Same order as the P_ constants in settings.blood.
-enum { P_BOTTOM, P_REPLACE, P_ROOM, P_HIDE, P_WIN, P_KEYS, P_MIDDLE, P_MUSIC, P_TRAY, P_CONTROLS, P_BELL, P_ICONS, P_H12, P_SECONDS, P_DATE, P_SUNDAY, P_ACCENT, P_SHADE, P_FOCUS, P_CLIPS, P_PEEK, P_CENTER, P_FAR, P_HOME, P_SIZE, P_NEWS, P_DRIVES, P_UPDATES, P_AI, P_CODEX, P_CLAUDE, P_AGY, P_VIBE, P_GROK, P_GO, P_T3, P_AI_EACH, P_WEATHER, P_UNITS, P_RECENT, P_N };
+enum { P_BOTTOM, P_REPLACE, P_ROOM, P_HIDE, P_WIN, P_KEYS, P_MIDDLE, P_MUSIC, P_TRAY, P_CONTROLS, P_BELL, P_ICONS, P_H12, P_SECONDS, P_DATE, P_SUNDAY, P_ACCENT, P_SHADE, P_FOCUS, P_CLIPS, P_PEEK, P_CENTER, P_FAR, P_HOME, P_SIZE, P_NEWS, P_DRIVES, P_UPDATES, P_AI, P_CODEX, P_CLAUDE, P_AGY, P_VIBE, P_GROK, P_GO, P_T3, P_AI_EACH, P_WEATHER, P_UNITS, P_RECENT, P_VOICE, P_ALWAYS, P_N };
 uint32_t bar_pref(uint32_t i);
 int bar_room(void);                               // Points from the edge that belong to the bar.
 void bar_desk_prefs(void);                        // Settings have changed: put the bar and the taskbar where they say.

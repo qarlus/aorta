@@ -458,5 +458,6 @@ void bar_set_pref(uint32_t i, uint32_t v) {
     bar_desk_prefs();
     if (i == P_CLIPS) bar_clips_prefs();
     if (i == P_FAR) bar_far_news();
+    if (i == P_VOICE) bar_voice_prefs();
     bar_changed();
 }

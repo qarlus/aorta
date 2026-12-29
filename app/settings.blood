@@ -2,10 +2,11 @@
 namespace aorta
 
 const PAGE_W: f32 = HOME_W - 32.0 - 162.0 - 14.0
-const PAGES: [str; 9] = ["Bar", "Pills", "AI Usage", "T3 Code", "Look", "Clock", "Weather", "Keys and mouse", "About"]
+const PAGES: [str; 10] = ["Bar", "Pills", "AI Usage", "T3 Code", "Look", "Clock", "Weather", "Keys and mouse", "Notifications", "About"]
 const PAGE_SKY: u64 = 6
-const PAGE_ABOUT: u64 = 8
-const PAGE_ICONS: [str; 9] = ["display", "list.bullet", "chart.bar", "chevron.left.forwardslash.chevron.right", "circle.lefthalf.filled", "timer", "sun.max", "globe", "gear"]
+const PAGE_NOTES: u64 = 8
+const PAGE_ABOUT: u64 = 9
+const PAGE_ICONS: [str; 10] = ["display", "list.bullet", "chart.bar", "chevron.left.forwardslash.chevron.right", "circle.lefthalf.filled", "timer", "sun.max", "globe", "bell", "gear"]
 
 /// The C side has a copy of them, because its threads need some.
 fn load_prefs(mut s: State) needs { Sys, Desk } {
@@ -165,8 +166,6 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
     } else if s.page == 1 {
         flip(mut v, s, "center", "Keep Home in the exact middle", if has(s, P_CENTER) && home_at_end(s) { "While it has pills on both sides" } else { "Otherwise the bar as a whole is centred" }, P_CENTER)
         for i in 0..s.order.len() { pill_row(mut v, s, i) }
-        flip(mut v, s, "bell", "Notifications in Home", "A tab of its own, and a bell in the pill while some wait", P_BELL)
-        if has(s, P_BELL) { flip(mut v, s, "news", "Show new ones in the bar", "For a moment. Not while Windows' do not disturb is on", P_NEWS) }
     } else if s.page == PAGE_AI { ai_page(mut v, s) } else if s.page == PAGE_T3 { t3_page(mut v, s) } else if s.page == 4 {
         colours(mut v, s, "shade", "Background", "Charcoal, black, midnight or see-through", P_SHADE, 4)
         colours(mut v, s, "accent", "Colour", "For switches and what is on", P_ACCENT, 6)
@@ -187,6 +186,18 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
         flip(mut v, s, "recent", "Recent files in Start", "The ones Windows keeps a list of", P_RECENT)
         flip(mut v, s, "peek", "Window previews", "While the pointer rests on an app", P_PEEK)
         choice(mut v, s, "middle", "Middle click on an app", "", P_MIDDLE, ["New window", "Close it"], 92.0)
+    } else if s.page == PAGE_NOTES {
+        if s.quiet == 2u32 {
+            v.row("off", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                about(mut v, "Windows' notifications are off", "So no app can send any. Discord's messages come this way too", 370.0)
+                v.space()
+                words_button(mut v, "on", "Windows settings", true, .Act { what: 13u32 })
+            }
+        }
+        flip(mut v, s, "bell", "Notifications in Home", "A tab of its own, and a bell in the pill while some wait", P_BELL)
+        flip(mut v, s, "news", "Home tells what happens", "New messages, agents that need you, a timer that is over", P_NEWS)
+        if has(s, P_NEWS) { flip(mut v, s, "always", "During do not disturb too", "Then Windows' own pop-ups stay away, and Home still tells", P_ALWAYS) }
+        flip(mut v, s, "voice", "In voice on Discord", "Home says so, and for how long", P_VOICE)
     } else {
         v.row("name", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), gap: 4.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
             about(mut v, "Aorta ${VERSION}", update_words(s), 270.0)
@@ -235,6 +246,7 @@ fn doing_now(s: State) -> str {
         .Controls => "sound and network"
         .Music => "music"
         .Home => if s.home_tab == 2 { "settings (${PAGES[s.page]})" } else { "Home (tab ${s.home_tab})" }
+        .Answer => "a notification"
         .Days => "the calendar"
         .Tray => "background programs"
         .Ai => "AI Usage"

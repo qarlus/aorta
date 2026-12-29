@@ -28,7 +28,24 @@ const PAIR_NONSENSE: u32 = 7
 const PAIR_NOBODY: u32 = 8
 const PAIR_MANY: u32 = 9
 
-fn sync_t3(mut s: State) needs { T3, Sys } {
+/// Has Home tell which agents have come to need the user, or are done, since the last look.
+fn agent_news(mut s: State, now: Vec<Agent>) needs { User32, Desk } {
+    // Somebody who has T3 Code in front of them sees it there.
+    let watching = false
+    for t in s.tasks { if t.info.active != 0u32 && t.name.starts_with("T3 Code") { watching = true } }
+    let quiet = watching || !may_tell(s)
+    for a in now {
+        let was: u32 = 0
+        for o in s.agents { if o.site == a.site && o.id == a.id { was = o.phase } }
+        let key = name_of(a.id)
+        if !g_waits(a.phase) { s.news = s.news.filter({ n => n.kind != N_AGENT || n.key != key }) }
+        if was == 0u32 || was == a.phase || quiet { continue }
+        let title = name_of(a.title)
+        if title.len() == 0 { title = "T3 Code" }
+        if g_waits(a.phase) { tell(mut s, News { kind: N_AGENT, key, title, body: if a.phase == G_APPROVAL { "asks for your approval" } else { "has a question" } }) } else if was == G_WORKING && (a.phase == G_DONE || a.phase == G_FAILED) { tell(mut s, News { kind: N_DONE, key, title, body: if a.phase == G_DONE { "is done" } else { "has failed" } }) }
+    }
+}
+fn sync_t3(mut s: State) needs { T3, Sys, User32, Desk } {
     s.t3_rev = T3.rev()
     s.pairing = T3.paired()
     let sites: Vec<Site> = []
@@ -41,6 +58,7 @@ fn sync_t3(mut s: State) needs { T3, Sys } {
         sites.push(c)
     }
     g_sort(mut all)
+    agent_news(mut s, all)
     s.sites = move sites
     s.agents = move all
     let from = TaskSource {}

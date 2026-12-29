@@ -778,6 +778,7 @@ void bar_start(void) {
     bar_front_start();
     bar_apps_start();
     bar_notes_start();
+    bar_voice_start();
     bar_clips_start();
     bar_desk_start();
     if (GetEnvironmentVariableW(L"AORTA_NO_TRAY", NULL, 0) == 0) bar_tray_start();

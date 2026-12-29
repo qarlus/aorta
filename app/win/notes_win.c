@@ -1,12 +1,17 @@
 // The notifications Windows keeps, for the panel behind the bell. Which there are comes from the official listener,
 // what they say from the list Windows itself keeps: the official way to the words brings some builds of Windows 11
-// down. The rules come from Smooth (GPL-3.0): crates/platform/src/notify.rs, sqlite.rs and crates/core/src/toast.rs.
-// Nothing here is ever written down or sent.
+// down. The rules come from Smooth (GPL-3.0): crates/platform/src/notify.rs, sqlite.rs and crates/core/src/toast.rs; how an
+// app gets an answer comes from Pilune (GPL-3.0): crates/platform/src/notices/toast.rs. What the XML means is in toast.blood.
+// Nothing here is ever written down, and only the app a notification is from is told anything.
 #include "bar_win.h"
 #include <roapi.h>
 #include <winstring.h>
 #include <shlwapi.h>
-#include <ctype.h>
+#include <shlobj.h>
+#include <knownfolders.h>
+#include <propkey.h>
+#include <appmodel.h>
+#include <notificationactivationcallback.h>
 #include <stdio.h>
 
 enum { MAX_NOTES = 40, MAX_GONE = 256, LOOK_MS = 1000, WM_REMOVE = WM_APP + 1, WM_REMOVE_ALL };
@@ -41,7 +46,16 @@ static bool finished(Any *op, DWORD most) {
 
 // ---- The list ----
 
-typedef struct Note { BarNote pub; int64_t at; wchar_t app[256]; char link[512]; uint8_t *px; } Note;
+typedef struct Note {
+    BarNote pub;
+    int64_t at;
+    wchar_t app[256];
+    bool heard;                                   // `ear` is the part of the app that hears about clicks and answers
+    GUID ear;
+    uint32_t open, how[3];                        // A_APP or A_LINK, what a click does and its buttons do
+    char launch[1024], args[3][1024], field[128], send[1024];
+    uint8_t *px;
+} Note;
 static SRWLOCK g_mu = SRWLOCK_INIT;
 static Note g_notes[MAX_NOTES];
 static uint32_t g_n;
@@ -74,127 +88,15 @@ static bool sqlite(void) {
     return q.open != NULL;
 }
 
-// ---- What a notification says, from its XML ----
-
-static const char *find(const char *from, const char *end, const char *what) {
-    size_t n = strlen(what);
-    for (const char *p = from; p + n <= end; p++) if (memcmp(p, what, n) == 0) return p;
-    return NULL;
-}
-// A '>' inside of quotes does not end a tag.
-static const char *end_of_tag(const char *p, const char *end) {
-    char quote = 0;
-    for (; p < end; p++) {
-        if (quote) { if (*p == quote) quote = 0; }
-        else if (*p == '>') return p;
-        else if (*p == '"' || *p == '\'') quote = *p;
-    }
-    return NULL;
-}
-static size_t put(uint32_t c, char *o) {
-    if (c < 0x80) { o[0] = (char)c; return 1; }
-    if (c < 0x800) { o[0] = (char)(0xc0 | c >> 6); o[1] = (char)(0x80 | (c & 63)); return 2; }
-    if (c < 0x10000) { o[0] = (char)(0xe0 | c >> 12); o[1] = (char)(0x80 | (c >> 6 & 63)); o[2] = (char)(0x80 | (c & 63)); return 3; }
-    o[0] = (char)(0xf0 | c >> 18); o[1] = (char)(0x80 | (c >> 12 & 63)); o[2] = (char)(0x80 | (c >> 6 & 63)); o[3] = (char)(0x80 | (c & 63));
-    return 4;
-}
-// Adds text with its entities resolved and every run of white space as one space. Cuts whole characters only.
-static void plain(const char *p, const char *end, char *out, size_t cap) {
-    size_t n = strlen(out);
-    static const struct { const char *name; char c; } k[] = { { "&quot;", '"' }, { "&apos;", '\'' }, { "&lt;", '<' }, { "&gt;", '>' }, { "&amp;", '&' } };
-    while (p < end) {
-        char one[4];
-        size_t len = 1, used = 1;
-        one[0] = *p;
-        if (*p == '&') {
-            for (size_t i = 0; i < 5; i++) { size_t l = strlen(k[i].name); if ((size_t)(end - p) >= l && memcmp(p, k[i].name, l) == 0) { one[0] = k[i].c; used = l; } }
-            if (used == 1 && end - p > 3 && p[1] == '#') {
-                bool hex = p[2] == 'x' || p[2] == 'X';
-                const char *d = p + (hex ? 3 : 2), *s = d;
-                uint32_t c = 0;
-                for (; d < end && d - s < 8 && (hex ? isxdigit((unsigned char)*d) : isdigit((unsigned char)*d)); d++)
-                    c = c * (hex ? 16 : 10) + (uint32_t)(isdigit((unsigned char)*d) ? *d - '0' : (*d | 32) - 'a' + 10);
-                if (d > s && d < end && *d == ';' && c > 0 && c < 0x110000 && (c < 0xd800 || c > 0xdfff)) { len = put(c, one); used = (size_t)(d + 1 - p); }
-            }
-        } else if ((unsigned char)*p >= 0xc0) {
-            size_t want = (unsigned char)*p >= 0xf0 ? 4 : (unsigned char)*p >= 0xe0 ? 3 : 2;
-            if ((size_t)(end - p) < want) return;
-            memcpy(one, p, want);
-            len = used = want;
-        }
-        if (len == 1 && (unsigned char)one[0] <= ' ') { one[0] = ' '; if (n == 0 || out[n - 1] == ' ') { p += used; continue; } }
-        if (n + len + 1 > cap) return;
-        memcpy(out + n, one, len);
-        out[n += len] = 0;
-        p += used;
-    }
-}
-static bool attr(const char *tag, const char *end, const char *name, char *out, size_t cap) {
-    size_t n = strlen(name);
-    char quote = 0;
-    out[0] = 0;
-    for (const char *p = tag; p + n < end; p++) {
-        if (quote) { if (*p == quote) quote = 0; continue; }
-        if (*p == '"' || *p == '\'') { quote = *p; continue; }
-        if (p == tag || (unsigned char)p[-1] > ' ' || memcmp(p, name, n) != 0) continue;
-        const char *v = p + n;
-        while (v < end && (unsigned char)*v <= ' ') v++;
-        if (v >= end || *v != '=') continue;
-        for (v++; v < end && (unsigned char)*v <= ' '; v++) {}
-        if (v >= end || (*v != '"' && *v != '\'')) return false;
-        const char *z = memchr(v + 1, *v, (size_t)(end - v - 1));
-        if (!z) return false;
-        plain(v + 1, z, out, cap);
-        return true;
-    }
-    return false;
-}
-// The first text is the title, the rest the body.
-static void words(const char *xml, size_t len, char *title, size_t tcap, char *body, size_t bcap) {
-    const char *p = xml, *end = xml + len, *stop = find(xml, end, "</visual");
-    title[0] = body[0] = 0;
-    if (stop) end = stop;                         // Buttons and fields come after the visible part.
-    while ((p = find(p, end, "<text")) != NULL) {
-        p += 5;
-        const char *z = end_of_tag(p, end);
-        if (!z) return;
-        bool other = z > p && (z[-1] == '/' || (unsigned char)*p > ' ');
-        p = z + 1;
-        if (other) continue;
-        const char *e = find(p, end, "</text");
-        if (!e) return;
-        const char *a = p, *b = e;
-        while (a < b && (unsigned char)*a <= ' ') a++;
-        while (b > a && (unsigned char)b[-1] <= ' ') b--;
-        bool raw = b - a >= 12 && memcmp(a, "<![CDATA[", 9) == 0 && memcmp(b - 3, "]]>", 3) == 0;
-        if (raw) { a += 9; b -= 3; }
-        char *to = title[0] ? body : title;
-        size_t cap = title[0] ? bcap : tcap;
-        if (to == body && body[0] && strlen(body) + 2 < cap && b > a) strcat_s(body, cap, " ");
-        plain(a, b, to, cap);
-        p = e;
-    }
-}
-// Where a click leads, if that is an address anybody can open: no file, and nothing that starts a program by its path.
-static void link_of(const char *xml, size_t len, char *out, size_t cap) {
-    const char *end = xml + len, *p = find(xml, end, "<toast");
-    char how[32];
-    out[0] = 0;
-    if (!p) return;
-    p += 6;
-    const char *z = end_of_tag(p, end);
-    if (!z || !attr(p, z, "activationType", how, sizeof how) || _stricmp(how, "protocol") != 0 || !attr(p, z, "launch", out, cap)) { out[0] = 0; return; }
-    size_t n = strcspn(out, ":");
-    bool ok = out[n] == ':' && n > 1 && isalpha((unsigned char)out[0]) && _strnicmp(out, "file:", 5) != 0 && _strnicmp(out, "shell:", 6) != 0;
-    for (size_t i = 0; i < n; i++) ok &= isalnum((unsigned char)out[i]) || out[i] == '+' || out[i] == '-' || out[i] == '.';
-    if (!ok || strlen(out) + 1 >= cap) out[0] = 0;
-}
-
 // ---- Reading ----
 
+// A test has a list of its own.
+static bool pretend(void) { return GetEnvironmentVariableW(L"AORTA_NOTES", NULL, 0) != 0; }
 static bool place(const wchar_t *file, wchar_t out[MAX_PATH]) {
     wchar_t dir[MAX_PATH];
-    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", dir, MAX_PATH);
+    DWORD n = GetEnvironmentVariableW(L"AORTA_NOTES", dir, MAX_PATH);
+    if (n) return n < MAX_PATH - 64 && swprintf_s(out, MAX_PATH, L"%s\\%s", dir, file) > 0;
+    n = GetEnvironmentVariableW(L"LOCALAPPDATA", dir, MAX_PATH);
     return n && n < MAX_PATH - 64 && swprintf_s(out, MAX_PATH, L"%s\\Microsoft\\Windows\\Notifications\\%s", dir, file) > 0;
 }
 // Changes whenever a notification comes or goes. The folder lags behind; only an open file tells its real time.
@@ -238,6 +140,98 @@ static void app_name(const wchar_t *id, char *out, int cap) {
     out[cap - 1] = 0;
 }
 
+// ---- Who hears about it ----
+
+static const GUID k_no_guid = { 0 };
+static bool guid_in(const wchar_t *t, GUID *o) {
+    wchar_t s[40];
+    size_t n = wcsnlen_s(t, 40);
+    if (n == 36) (void)swprintf_s(s, 40, L"{%s}", t); else (void)wcscpy_s(s, 40, n == 38 ? t : L"");
+    return SUCCEEDED(IIDFromString(s, o)) && !IsEqualGUID(o, &k_no_guid);
+}
+// An app from the Store says it in its manifest.
+static bool ear_of_package(const wchar_t *id, GUID *o) {
+    wchar_t family[PACKAGE_FAMILY_NAME_MAX_LENGTH + 1], names[PACKAGE_FULL_NAME_MAX_LENGTH + 1], path[MAX_PATH], *name = NULL;
+    const wchar_t *mark = wcschr(id, L'!');
+    UINT32 count = 1, len = ARRAYSIZE(names), room = MAX_PATH - 20;
+    if (!mark || wcsncpy_s(family, ARRAYSIZE(family), id, (size_t)(mark - id)) != 0 || GetPackagesByPackageFamily(family, &count, &name, &len, names) != ERROR_SUCCESS || !count
+        || GetPackagePathByFullName(name, &room, path) != ERROR_SUCCESS || wcscat_s(path, MAX_PATH, L"\\AppxManifest.xml") != 0) return false;
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    DWORD size = GetFileSize(f, NULL), got = 0;
+    char *t = size < 2u << 20 ? malloc(size + 1u) : NULL;
+    bool ok = t && ReadFile(f, t, size, &got, NULL);
+    (void)CloseHandle(f);
+    if (ok) {
+        static const char k_what[] = "ToastActivatorCLSID=";
+        t[got] = 0;
+        const char *p = strstr(t, k_what);
+        wchar_t w[37] = L"";
+        if (p) for (int i = 0; i < 36 && p[sizeof k_what + (size_t)i]; i++) w[i] = (wchar_t)(unsigned char)p[sizeof k_what + (size_t)i];
+        // With two of them there is no telling whose is whose.
+        ok = p && !strstr(p + 1, k_what) && guid_in(w, o);
+    }
+    free(t);
+    return ok;
+}
+// Any other has it in its shortcut in the Start menu, beside its id. Windows' list of apps doesn't pass it on. Going through all
+// of them takes a second when the disk is cold, so it is done once, and again for an app that isn't among them after a while.
+enum { MOST_EARS = 96, EARS_OLD_MS = 10 * 60 * 1000 };
+static struct { wchar_t app[128]; GUID g; } g_ears[MOST_EARS];
+static uint32_t g_ear_n;
+static void read_shortcuts(wchar_t path[MAX_PATH], int depth) {
+    WIN32_FIND_DATAW d;
+    size_t n = wcslen(path);
+    if (depth > 4 || wcscat_s(path, MAX_PATH, L"\\*") != 0) return;
+    HANDLE h = FindFirstFileW(path, &d);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        size_t len = wcslen(d.cFileName);
+        if (d.cFileName[0] == L'.' || n + len + 4 > MAX_PATH) continue;
+        path[n] = L'\\';
+        (void)wcscpy_s(path + n + 1, MAX_PATH - n - 1, d.cFileName);
+        if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { read_shortcuts(path, depth + 1); continue; }
+        if (len < 5 || _wcsicmp(d.cFileName + len - 4, L".lnk") != 0) continue;
+        IPropertyStore *st = NULL;
+        PROPVARIANT v = { 0 }, g = { 0 };
+        if (FAILED(SHGetPropertyStoreFromParsingName(path, NULL, GPS_DEFAULT, &IID_IPropertyStore, (void **)&st))) continue;
+        if (SUCCEEDED(IPropertyStore_GetValue(st, &PKEY_AppUserModel_ToastActivatorCLSID, &g)) && g.vt == VT_CLSID && !IsEqualGUID(g.puuid, &k_no_guid)
+            && SUCCEEDED(IPropertyStore_GetValue(st, &PKEY_AppUserModel_ID, &v)) && v.vt == VT_LPWSTR && v.pwszVal[0] && wcslen(v.pwszVal) < 128) {
+            uint32_t i = 0;
+            while (i < g_ear_n && _wcsicmp(g_ears[i].app, v.pwszVal) != 0) i++;
+            if (i == g_ear_n && i < MOST_EARS) { (void)wcscpy_s(g_ears[i].app, 128, v.pwszVal); g_ears[i].g = *g.puuid; g_ear_n++; }
+        }
+        (void)PropVariantClear(&v);
+        (void)PropVariantClear(&g);
+        (void)IPropertyStore_Release(st);
+    } while (FindNextFileW(h, &d));
+    (void)FindClose(h);
+}
+static bool ear_of_shortcut(const wchar_t *id, GUID *o) {
+    static ULONGLONG read;
+    for (;;) {
+        for (uint32_t i = 0; i < g_ear_n; i++) if (_wcsicmp(g_ears[i].app, id) == 0) { *o = g_ears[i].g; return true; }
+        if (read && GetTickCount64() - read < EARS_OLD_MS) return false;
+        static const GUID *const k_menus[] = { &FOLDERID_Programs, &FOLDERID_CommonPrograms };
+        g_ear_n = 0;
+        for (size_t i = 0; i < ARRAYSIZE(k_menus); i++) {
+            wchar_t *dir = NULL, path[MAX_PATH];
+            if (SUCCEEDED(SHGetKnownFolderPath(k_menus[i], 0, NULL, &dir)) && wcscpy_s(path, MAX_PATH, dir) == 0) read_shortcuts(path, 0);
+            CoTaskMemFree(dir);
+        }
+        read = GetTickCount64();
+    }
+}
+static bool ear_of(const wchar_t *id, GUID *o) {
+    wchar_t key[320], t[64] = L"";
+    DWORD n = sizeof t;
+    if (!id[0] || wcspbrk(id, L"\\/:")) return false;
+    if (swprintf_s(key, 320, L"Software\\Classes\\AppUserModelId\\%s", id) > 0
+        && (RegGetValueW(HKEY_CURRENT_USER, key, L"CustomActivator", RRF_RT_REG_SZ, NULL, t, &n) == 0 || (n = sizeof t, RegGetValueW(HKEY_LOCAL_MACHINE, key, L"CustomActivator", RRF_RT_REG_SZ, NULL, t, &n) == 0))
+        && guid_in(t, o)) return true;
+    return wcschr(id, L'!') ? ear_of_package(id, o) : ear_of_shortcut(id, o);
+}
+
 // The words of one notification. False when it isn't written down yet, or says nothing.
 static bool read_note(void *db, uint32_t id, Note *o) {
     void *st = NULL;
@@ -245,17 +239,36 @@ static bool read_note(void *db, uint32_t id, Note *o) {
     if (q.prepare(db, "SELECT n.Payload, h.PrimaryId, n.ArrivalTime FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Id = ?1 ORDER BY n.ArrivalTime DESC LIMIT 1", -1, &st, NULL) != 0) return false;
     (void)q.bind(st, 1, id);
     if (q.step(st) == 100) {
-        const char *xml = q.blob(st, 0), *who = NULL;
+        static BarToast t;                        // For the one thread that reads
+        const uint8_t *xml = q.blob(st, 0);
         size_t len = (size_t)q.bytes(st, 0);
-        if (xml && len) {
-            words(xml, len, o->pub.title, sizeof o->pub.title, o->pub.body, sizeof o->pub.body);
-            link_of(xml, len, o->link, sizeof o->link);
-        }
+        const char *who;
+        memset(&t, 0, sizeof t);
+        if (xml && len) aorta_toast(xml, len, &t);
         who = q.blob(st, 1);
         int n = q.bytes(st, 1);
         if (who && n > 0 && n < 255) o->app[MultiByteToWideChar(CP_UTF8, 0, who, n, o->app, 255)] = 0;
         o->at = q.num(st, 2);
         o->pub.id = id;
+        // Finding out takes a moment, so only for a notification that has something to say to its app.
+        bool talks = (t.flags & T_REPLY) || (t.open == A_APP && t.launch[0]);
+        for (uint32_t i = 0; i < t.count; i++) talks |= t.how[i] == A_APP;
+        o->heard = talks && ear_of(o->app, &o->ear);
+        memcpy(o->pub.title, t.title, sizeof t.title);
+        memcpy(o->pub.body, t.body, sizeof t.body);
+        memcpy(o->pub.hint, t.hint, sizeof t.hint);
+        memcpy(o->launch, t.launch, sizeof t.launch);
+        memcpy(o->field, t.field, sizeof t.field);
+        memcpy(o->send, t.send, sizeof t.send);
+        o->open = t.open == A_LINK || (t.open == A_APP && t.launch[0] && o->heard) ? t.open : 0;
+        // Nobody would hear about the rest.
+        o->pub.flags = o->heard ? t.flags : t.flags & ~(uint32_t)T_REPLY;
+        for (uint32_t i = 0; i < t.count && i < 3; i++) if (t.how[i] == A_LINK || o->heard) {
+            uint32_t k = o->pub.count++;
+            o->how[k] = t.how[i];
+            memcpy(o->pub.labels[k], t.labels[i], sizeof t.labels[i]);
+            memcpy(o->args[k], t.args[i], sizeof t.args[i]);
+        }
         ok = o->pub.title[0] || o->pub.body[0];
     }
     (void)q.finalize(st);
@@ -310,6 +323,18 @@ static bool look(Any *l, uint32_t *ids, uint32_t *count) {
     }
     drop(list);
     drop(op);
+    return ok;
+}
+
+// The same from the list of a test.
+static bool look_there(uint32_t *ids, uint32_t *count) {
+    void *db = open_list(), *st = NULL;
+    *count = 0;
+    if (!db) return false;
+    bool ok = q.prepare(db, "SELECT Id FROM Notification", -1, &st, NULL) == 0;
+    while (ok && *count < MAX_GONE && q.step(st) == 100) ids[(*count)++] = (uint32_t)q.num(st, 0);
+    if (st) (void)q.finalize(st);
+    (void)q.close(db);
     return ok;
 }
 
@@ -372,10 +397,11 @@ static DWORD WINAPI run(void *arg) {
     static const wchar_t k_class[] = L"Windows.UI.Notifications.Management.UserNotificationListener";
     Any *st = NULL, *l = NULL, *op = NULL;
     (void)WindowsCreateStringReference(k_class, ARRAYSIZE(k_class) - 1, &hd, &name);
-    if (FAILED(RoGetActivationFactory(name, &k_statics, (void **)&st)) || FAILED(CALL(st, 6, Any **)(st, &l)) || !l) return 1;
+    bool fake = pretend();
+    if (!fake && (FAILED(RoGetActivationFactory(name, &k_statics, (void **)&st)) || FAILED(CALL(st, 6, Any **)(st, &l)) || !l)) return 1;
     drop(st);
     // Windows asks the user the first time, or says no by itself. Settings, Privacy, Notifications changes it.
-    if (!allowed(l) && SUCCEEDED(request_access(l, &op)) && op) { (void)finished(op, 60000); drop(op); }
+    if (!fake && !allowed(l) && SUCCEEDED(request_access(l, &op)) && op) { (void)finished(op, 60000); drop(op); }
     uint64_t seen = 0, told = 0;
     uint32_t count = 0, late = 0;
     for (;;) {
@@ -383,9 +409,9 @@ static DWORD WINAPI run(void *arg) {
         if (now != seen || late) {
             uint64_t is = sum();
             seen = now;
-            if ((is != told || is == 0 || late) && allowed(l)) {
+            if ((is != told || is == 0 || late) && (fake || allowed(l))) {
                 // One that isn't written down yet is there the next time. If it never is, that is that.
-                late = look(l, ids, &count) && refresh(ids, count) ? 0 : late < 5 ? late + 1 : 0;
+                late = (fake ? look_there(ids, &count) : look(l, ids, &count)) && refresh(ids, count) ? 0 : late < 5 ? late + 1 : 0;
                 told = is;
             }
         }
@@ -393,8 +419,8 @@ static DWORD WINAPI run(void *arg) {
         MSG m;
         while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) {
             if (m.hwnd) { (void)DispatchMessageW(&m); continue; }
-            if (m.message == WM_REMOVE) { remove_note(l, (uint32_t)m.wParam); add_gone((uint32_t)m.wParam); (void)refresh(ids, count); }
-            if (m.message == WM_REMOVE_ALL) { clear_notes(l); for (uint32_t i = 0; i < count; i++) add_gone(ids[i]); (void)refresh(ids, count); }
+            if (m.message == WM_REMOVE) { if (!fake) remove_note(l, (uint32_t)m.wParam); add_gone((uint32_t)m.wParam); (void)refresh(ids, count); }
+            if (m.message == WM_REMOVE_ALL) { if (!fake) clear_notes(l); for (uint32_t i = 0; i < count; i++) add_gone(ids[i]); (void)refresh(ids, count); }
         }
     }
 }
@@ -430,19 +456,83 @@ size_t bar_note_pixels(uint32_t id, uint8_t *out, size_t cap) {
     ReleaseSRWLockShared(&g_mu);
     return n;
 }
-// 0: open where it leads, or the app that sent it. 1: remove it. 2: remove all.
-void bar_note_do(uint32_t id, uint32_t what) {
-    if (what == 0) {
-        wchar_t to[512] = L"";
-        AcquireSRWLockShared(&g_mu);
-        for (uint32_t i = 0; i < g_n; i++) if (g_notes[i].pub.id == id) {
-            if (g_notes[i].link[0]) (void)MultiByteToWideChar(CP_UTF8, 0, g_notes[i].link, -1, to, 512);
-            else (void)wcsncpy_s(to, 512, g_notes[i].app, _TRUNCATE);
-        }
-        ReleaseSRWLockShared(&g_mu);
-        if (to[0]) bar_open(to, wcschr(to, L':') != NULL);
+// ---- Telling the app ----
+
+// How the last answer went. Same numbers as in notes.blood.
+enum { SENT_NOT, SENT_BUSY, SENT, SENT_FAILED };
+static volatile LONG g_sent;
+typedef struct Job { uint32_t id; bool answer; GUID ear; wchar_t app[256], args[1024], field[128], *text; } Job;
+
+static DWORD WINAPI tell(void *arg) {
+    Job *j = arg;
+    INotificationActivationCallback *ear = NULL;
+    NOTIFICATION_USER_INPUT_DATA said = { j->field, j->text };
+    HRESULT up = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    // Starts the app if it doesn't run.
+    HRESULT hr = CoCreateInstance(&j->ear, NULL, CLSCTX_LOCAL_SERVER, &IID_INotificationActivationCallback, (void **)&ear);
+    if (SUCCEEDED(hr)) {
+        (void)CoAllowSetForegroundWindow((IUnknown *)ear, NULL);
+        hr = ear->lpVtbl->Activate(ear, j->app, j->args, j->answer ? &said : NULL, j->answer ? 1u : 0u);
+        (void)ear->lpVtbl->Release(ear);
     }
-    (void)PostThreadMessageW(g_thread, what == 2 ? WM_REMOVE_ALL : WM_REMOVE, id, 0);
+    if (SUCCEEDED(up)) CoUninitialize();
+    if (SUCCEEDED(hr)) (void)PostThreadMessageW(g_thread, WM_REMOVE, j->id, 0);
+    // An app that doesn't listen can still be opened, but an answer stays with the user, who has typed it.
+    else if (!j->answer) { bar_open(j->app, false); (void)PostThreadMessageW(g_thread, WM_REMOVE, j->id, 0); }
+    if (j->answer) { (void)InterlockedExchange(&g_sent, SUCCEEDED(hr) ? SENT : SENT_FAILED); bar_changed(); }
+    free(j->text);
+    free(j);
+    return 0;
+}
+static void wide(const char *t, wchar_t *out, int cap) { if (!MultiByteToWideChar(CP_UTF8, 0, t, -1, out, cap)) out[0] = 0; }
+
+// 0: open where it leads, or the app that sent it. 1: remove it. 2: remove all. 10 and up: press its button. 20: answer with `text`.
+void bar_note_do(uint32_t id, uint32_t what, const uint8_t *text, size_t len) {
+    enum { REMOVE = 1, REMOVE_ALL, BUTTON = 10, ANSWER = 20 };
+    if (what == REMOVE || what == REMOVE_ALL) { (void)PostThreadMessageW(g_thread, what == REMOVE_ALL ? WM_REMOVE_ALL : WM_REMOVE, id, 0); return; }
+    wchar_t to[1024] = L"";
+    Job *j = calloc(1, sizeof *j);
+    bool link = false, some = false;
+    if (!j) return;
+    AcquireSRWLockShared(&g_mu);
+    for (uint32_t i = 0; i < g_n && !some; i++) if (g_notes[i].pub.id == id) {
+        const Note *n = &g_notes[i];
+        const char *args = what == ANSWER ? n->send : what >= BUTTON && what - BUTTON < n->pub.count ? n->args[what - BUTTON] : n->launch;
+        uint32_t how = what == ANSWER ? (n->pub.flags & T_REPLY ? A_APP : 0) : what >= BUTTON ? (what - BUTTON < n->pub.count ? n->how[what - BUTTON] : 0) : n->open;
+        some = what == 0 || how != 0;
+        link = how == A_LINK;
+        if (link) wide(args, to, 1024); else if (how == 0) (void)wcsncpy_s(to, 1024, n->app, _TRUNCATE);
+        if (how == A_APP) { wide(args, j->args, 1024); wide(n->field, j->field, 128); j->ear = n->ear; (void)wcscpy_s(j->app, 256, n->app); }
+    }
+    ReleaseSRWLockShared(&g_mu);
+    j->id = id;
+    j->answer = what == ANSWER;
+    if (!some || (j->answer && (!len || len > 8000 || !(j->text = calloc(len + 1, sizeof *j->text)) || MultiByteToWideChar(CP_UTF8, 0, (const char *)text, (int)len, j->text, (int)len) <= 0))) {
+        if (what == ANSWER) (void)InterlockedExchange(&g_sent, SENT_FAILED);
+        free(j->text); free(j);
+        return;
+    }
+    char line[2100];
+    int n = to[0] ? snprintf(line, sizeof line, "%ls", to) : snprintf(line, sizeof line, "%ls %ls %ls=%ls", j->app, j->args, j->answer ? j->field : L"", j->answer ? j->text : L"");
+    if (bar_noted(j->answer ? "answer" : what ? "button" : "open", (const uint8_t *)line, n > 0 ? min((size_t)n, sizeof line - 1) : 0)) {
+        if (j->answer) { (void)InterlockedExchange(&g_sent, SENT); bar_changed(); }
+    } else if (!to[0]) {
+        if (j->answer) (void)InterlockedExchange(&g_sent, SENT_BUSY);
+        (void)AllowSetForegroundWindow(ASFW_ANY);
+        HANDLE t = CreateThread(NULL, 512 * 1024, tell, j, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+        if (t) { (void)CloseHandle(t); return; }  // The rest is up to it
+        if (j->answer) (void)InterlockedExchange(&g_sent, SENT_FAILED);
+        free(j->text); free(j);
+        return;
+    } else bar_open(to, link);
+    free(j->text);
+    free(j);
+    (void)PostThreadMessageW(g_thread, WM_REMOVE, id, 0);
+}
+// How the last answer went, or 0 once it has been asked.
+uint32_t bar_note_sent(void) {
+    LONG s = g_sent;
+    return (uint32_t)(s == SENT || s == SENT_FAILED ? InterlockedCompareExchange(&g_sent, SENT_NOT, s) : s);
 }
 
 // 0: a new one may be shown. 1: do not disturb is on. 2: Windows' notifications are switched off, so there never is one.
@@ -455,6 +545,7 @@ uint32_t bar_quiet(void) {
     ULONG turn = 0, n = sizeof(uint32_t);
     uint32_t v = 0;
     DWORD on = 1, len = sizeof on;
+    if (pretend()) return 0;
     if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications", L"ToastEnabled", RRF_RT_REG_DWORD, NULL, &on, &len) == ERROR_SUCCESS && on == 0) return 2;
     return q_state && q_state(&k_profile, NULL, NULL, &turn, &v, &n) >= 0 && n == sizeof v && v != 0;
 }

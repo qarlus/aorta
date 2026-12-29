@@ -971,8 +971,8 @@ uint32_t bar_icon(const uint8_t *s, size_t len, uint32_t big, uint8_t *px, size_
     ReleaseSRWLockShared(&g_mu);
     return side;
 }
-// In a test what Start would do is only written down.
-static bool noted(const char *how, const uint8_t *what, size_t len) {
+// In a test what would be done to other programs is only written down.
+bool bar_noted(const char *how, const uint8_t *what, size_t len) {
     if (!GetEnvironmentVariableW(L"AORTA_DATA", NULL, 0)) return false;
     char text[2200];
     wchar_t path[MAX_PATH + 40];
@@ -985,7 +985,7 @@ void bar_start_app(const uint8_t *what, size_t len, uint32_t how) {
     static const char *const k_how[] = { "start", "link", "admin" };
     wchar_t w[1024];
     int n = len ? MultiByteToWideChar(CP_UTF8, 0, (const char *)what, (int)len, w, 1023) : 0;
-    if (n > 0 && how < 3 && !noted(k_how[how], what, len)) { w[n] = 0; open_as(w, how == 1, how == 2); }
+    if (n > 0 && how < 3 && !bar_noted(k_how[how], what, len)) { w[n] = 0; open_as(w, how == 1, how == 2); }
 }
 
 // ---- What the menu of an app in Start can do ----
@@ -1064,7 +1064,7 @@ static DWORD WINAPI removing(void *arg) {
 // Takes an app from the Store off this PC.
 void bar_remove_package(const uint8_t *s, size_t len) {
     wchar_t id[KEY], full[PACKAGE_FULL_NAME_MAX_LENGTH + 1];
-    if (noted("remove", s, len) || !wide_id(s, len, id) || !package_of(id, full)) return;
+    if (bar_noted("remove", s, len) || !wide_id(s, len, id) || !package_of(id, full)) return;
     wchar_t *own = _wcsdup(full);
     HANDLE t = own ? CreateThread(NULL, 512 * 1024, removing, own, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL) : NULL;
     if (t) (void)CloseHandle(t); else free(own);
@@ -1082,7 +1082,7 @@ static DWORD WINAPI running(void *arg) {
 // Runs an uninstaller, which asks its own questions.
 void bar_run(const uint8_t *program, size_t len, const uint8_t *args, size_t args_len) {
     Command *c = calloc(1, sizeof *c);
-    if (!c || !len || args_len >= ADDRESS || noted("run", program, len) || MultiByteToWideChar(CP_UTF8, 0, (const char *)program, (int)len, c->program, MAX_PATH - 1) <= 0) { free(c); return; }
+    if (!c || !len || args_len >= ADDRESS || bar_noted("run", program, len) || MultiByteToWideChar(CP_UTF8, 0, (const char *)program, (int)len, c->program, MAX_PATH - 1) <= 0) { free(c); return; }
     if (args_len) (void)MultiByteToWideChar(CP_UTF8, 0, (const char *)args, (int)args_len, c->args, ADDRESS - 1);
     (void)AllowSetForegroundWindow(ASFW_ANY);
     HANDLE t = CreateThread(NULL, 512 * 1024, running, c, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);

@@ -14,10 +14,20 @@ These files follow the rules, and some of the code, of [Smooth](https://github.c
 | `app/win/files_win.c` (recent files) | `crates/platform/src/apps.rs` |
 | `app/win/keys_win.c` | `crates/platform/src/keys.rs` |
 | `app/win/net_win.c` | `crates/platform/src/net.rs` |
-| `app/win/notes_win.c` | `crates/platform/src/notify.rs`, `crates/platform/src/sqlite.rs`, `crates/core/src/toast.rs` |
+| `app/win/notes_win.c` | `crates/platform/src/notify.rs`, `crates/platform/src/sqlite.rs`, `crates/core/src/toast.rs` (its words are read in `app/toast.blood`) |
 | `app/win/tray_win.c` | `crates/platform/src/tray.rs` |
 
 The weather (`app/weather.blood`, `app/sky.blood`) follows its `feeds.rs` and `views/widgets.rs`. The home panel (`app/home.blood`) and the window previews (`app/win/peek_win.c`) follow its `views/home.rs` and `thumbs.rs`.
+
+## Pilune
+
+These follow the rules, and some of the code, of [Pilune](https://github.com/JunnDung/pilune) by JunnDung and contributors, under the GNU GPL version 3. They were rewritten from Rust to Blood and C and changed in December 2026.
+
+| File | From |
+|---|---|
+| `app/news.blood` | `crates/core/src/pill.rs` |
+| `app/toast.blood`, `app/win/notes_win.c` (answers and buttons) | `crates/platform/src/notices/toast.rs` |
+| `app/win/voice_win.c` | `crates/platform/src/status.rs` |
 
 ## The Arctis base station
 
