@@ -39,11 +39,6 @@ static volatile LONG g_want;                      // 0 nobody looks, 1 only the 
 static HANDLE g_here, g_far;
 static Peer *g_peer;                              // Belongs to the thread of the servers
 
-static int64_t now_s(void) {
-    FILETIME f;
-    GetSystemTimeAsFileTime(&f);
-    return (int64_t)(((uint64_t)f.dwHighDateTime << 32 | f.dwLowDateTime) / 10000000) - 11644473600;
-}
 static bool nobody(void) {
     LASTINPUTINFO in = { .cbSize = sizeof in };
     return GetLastInputInfo(&in) && GetTickCount() - in.dwTime > IDLE_MS;
@@ -74,7 +69,7 @@ static void tell(uint32_t site, uint32_t state, const BarAgent *rows, uint32_t n
 static bool home(const wchar_t *rest, wchar_t out[MAX_PATH]) {
     wchar_t dir[MAX_PATH] = L"";
     DWORD n = 0;
-    if (GetEnvironmentVariableW(L"AORTA_DATA", NULL, 0)) {
+    if (bar_testing()) {
         n = GetEnvironmentVariableW(L"AORTA_T3", dir, MAX_PATH);
         if (n == 0 || n >= MAX_PATH) return false;
         if (wcscmp(dir, L"real") != 0) return _snwprintf_s(out, MAX_PATH, _TRUNCATE, L"%s\\%s", dir, rest) >= 0;
@@ -125,7 +120,7 @@ static uint32_t read_here(const wchar_t *path, BarAgent rows[ROWS], uint32_t *n)
         if (sqlite3_prepare_v2(db, ask, -1, &st, NULL) == 1) state = T_NEW;
         else if (st && sqlite3_step(st) == 100) {
             const unsigned char *t = sqlite3_column_text(st, 0);
-            size_t got = t ? aorta_t3_threads(t, (size_t)sqlite3_column_bytes(st, 0), now_s(), 0, rows, ROWS) : ROWS + 1;
+            size_t got = t ? aorta_t3_threads(t, (size_t)sqlite3_column_bytes(st, 0), bar_now_s(), 0, rows, ROWS) : ROWS + 1;
             state = got > ROWS ? T_NEW : T_TOLD;
             *n = got > ROWS ? 0 : (uint32_t)got;
         }
@@ -240,7 +235,7 @@ static bool prove(const Peer *p, const char *method, const char *url, const char
     ULONG got = 0;
     if (BCryptGenRandom(NULL, chance, sizeof chance, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0 || (token && !sum(token, strlen(token), ath))) return false;
     for (int i = 0; i < 16; i++) { once[2 * i] = k_hex[chance[i] >> 4]; once[2 * i + 1] = k_hex[chance[i] & 15]; }
-    size_t n = aorta_t3_proof(TEXT_OF(method), TEXT_OF(url), p->key + sizeof(BCRYPT_ECCKEY_BLOB), 64, TEXT_OF(once), now_s(), ath, token ? 32 : 0, (uint8_t *)said, sizeof said - 1);
+    size_t n = aorta_t3_proof(TEXT_OF(method), TEXT_OF(url), p->key + sizeof(BCRYPT_ECCKEY_BLOB), 64, TEXT_OF(once), bar_now_s(), ath, token ? 32 : 0, (uint8_t *)said, sizeof said - 1);
     said[n] = 0;
     if (n == 0 || !sum(said, n, hash) || BCryptImportKeyPair(BCRYPT_ECDSA_P256_ALG_HANDLE, NULL, BCRYPT_ECCPRIVATE_BLOB, &k, (PUCHAR)p->key, sizeof p->key, 0) != 0) return false;
     bool ok = BCryptSignHash(k, NULL, hash, sizeof hash, sig, sizeof sig, &got, 0) == 0 && got == sizeof sig;
@@ -314,7 +309,7 @@ static int trade(Peer *p, bool first, const char *what) {
     if (code == 200) {
         int64_t until = 0;
         static char token[TOKEN];
-        size_t m = aorta_t3_token((const uint8_t *)t, n, now_s(), &until, (uint8_t *)token, sizeof token - 1);
+        size_t m = aorta_t3_token((const uint8_t *)t, n, bar_now_s(), &until, (uint8_t *)token, sizeof token - 1);
         token[m] = 0;
         if (m) { memcpy(p->token, token, sizeof token); p->until = until; } else code = 403;
         SecureZeroMemory(token, sizeof token);
@@ -459,7 +454,7 @@ size_t bar_t3_tasks(BarTasks *from, uint8_t *out, size_t cap) {
 static uint32_t read_far(Peer *p, uint32_t site, BarAgent rows[ROWS], uint32_t *n) {
     bool fresh = false;
     for (int turn = 0; turn < 2; turn++) {
-        if (p->until - now_s() < 300 || turn) {
+        if (p->until - bar_now_s() < 300 || turn) {
             if (fresh) break;
             char *old = _strdup(p->token);
             int code = old ? trade(p, false, old) : 0;
@@ -477,8 +472,8 @@ static uint32_t read_far(Peer *p, uint32_t site, BarAgent rows[ROWS], uint32_t *
         (void)_snprintf_s(full, sizeof full, _TRUNCATE, "%s?omitIdleSubagents=1&omitOlderSettled=1", url);
         int code = prove(p, "GET", url, p->token, head, sizeof head) ? bar_web("GET", full, head, NULL, &t, &len) : 0;
         SecureZeroMemory(head, sizeof head);
-        size_t got = code == 200 ? aorta_t3_threads((const uint8_t *)t, len, now_s(), site, rows, ROWS) : 0;
-        g_overs = code == 200 && got <= ROWS ? (uint32_t)aorta_t3_results((const uint8_t *)t, len, now_s(), g_over, RESULTS) : 0;
+        size_t got = code == 200 ? aorta_t3_threads((const uint8_t *)t, len, bar_now_s(), site, rows, ROWS) : 0;
+        g_overs = code == 200 && got <= ROWS ? (uint32_t)aorta_t3_results((const uint8_t *)t, len, bar_now_s(), g_over, RESULTS) : 0;
         free(t);
         if (code == 200) { *n = got > ROWS ? 0 : (uint32_t)got; return got > ROWS ? T_NEW : T_TOLD; }
         // The clocks may differ about when the token runs out.

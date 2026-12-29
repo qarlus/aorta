@@ -431,8 +431,7 @@ void bar_desk_start(void) {
 }
 void bar_desk_begin(void) {
     bar_orders_start();
-    HANDLE t = CreateThread(NULL, 256 * 1024, run, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-    if (t) (void)CloseHandle(t);
+    (void)bar_spawn(run, NULL, 256);
 }
 
 // ---- For the Blood side ----

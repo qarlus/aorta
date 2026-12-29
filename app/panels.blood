@@ -211,7 +211,7 @@ fn tray_input(mut v: ui.View<Msg>, id: u32) {
         match e.kind {
             .Down { button, clicks } => {
                 let b = match button { .Left => 0u32, .Right => 1u32, .Middle => 2u32 }
-                .Send(.Tray { id, button: b, again: if clicks % 2u32 == 0u32 { 1u32 } else { 0u32 }, x: e.x, y: e.y, w: e.rect.w, h: e.rect.h })
+                .Send(.Tray { id, button: b, again: flag(clicks % 2u32 == 0u32), x: e.x, y: e.y, w: e.rect.w, h: e.rect.h })
             }
             _ => .Pass
         }

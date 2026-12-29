@@ -17,7 +17,6 @@ const N_NOTE: u32 = 7
 const N_SOUND: u32 = 8
 /// A screenshot was taken.
 const N_SHOT: u32 = 9
-const N_KINDS: u64 = 10
 /// How long, in milliseconds. 0: until the user has seen to it.
 const N_FOR: [u64; 10] = [0, 60000, 60000, 60000, 0, 12000, 8000, 7000, 5000, 12000]
 /// Calls and what the user has set a time for come before what others say, whatever came last.

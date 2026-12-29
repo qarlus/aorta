@@ -36,11 +36,11 @@ fn is_light(s: State) -> bool { let t = pref(s, P_THEME); t == 1u32 || t == 2u32
 fn theme_of(s: State) -> ui.tokens.Theme { if is_light(s) { .Light } else { .Dark } }
 /// Whether there are other colours now. The C side is told what it draws with.
 fn sync_hue(mut s: State) -> bool needs { Looks } {
-    Looks.want(if pref(s, P_ACCENT) == ACCENT_WALL || pref(s, P_SHADE) == SHADE_WALL || s.open == .Home && s.home_tab == 2 && s.page == PAGE_LOOK { 1u32 } else { 0u32 })
+    Looks.want(flag(pref(s, P_ACCENT) == ACCENT_WALL || pref(s, P_SHADE) == SHADE_WALL || s.open == .Home && s.home_tab == 2 && s.page == PAGE_LOOK))
     let rev = Looks.rev()
     let other = rev != s.hue_rev
     if other { Looks.read(mut s.hue); s.hue_rev = rev }
-    let now = [if is_light(s) { 1u32 } else { 0u32 }, as_rgb(accent(s)), as_rgb(base(s))]
+    let now = [flag(is_light(s)), as_rgb(accent(s)), as_rgb(base(s))]
     if now != s.hue_told { s.hue_told = now; Looks.tell(now[0], now[1], now[2]); return true }
     other
 }

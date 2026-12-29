@@ -1,6 +1,9 @@
 /// Small things several of the files need.
 namespace aorta
 
+/// Yes and no as C has them.
+fn flag(yes: bool) -> u32 { if yes { 1u32 } else { 0u32 } }
+
 /// The text in a field of the C side, which ends at the first zero.
 fn name_of(name: [u8]) -> str {
     let n: u64 = 0

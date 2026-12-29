@@ -266,7 +266,7 @@ fn man_lines(procs: Vec<ManProc>, groups: Vec<ManGroup>, services: Vec<ManServic
             out.push(ManLine { kind: 7u32, at: 0, of: count })
             if !open.any({ k => k == WINDOWS_KEY }) && typed.len() == 0 { continue }
         } else { out.push(ManLine { kind: 0u32, at: kind.to_u64(), of: which.len() }) }
-        put_groups(mut out, which, if kind == IS_WINDOWS { 1u32 } else { 0u32 }, procs, groups, services, makers, open, typed, col, down)
+        put_groups(mut out, which, flag(kind == IS_WINDOWS), procs, groups, services, makers, open, typed, col, down)
     }
     out
 }

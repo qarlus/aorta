@@ -24,7 +24,6 @@ static wchar_t g_find[128];
 static HWND g_me;
 static bool g_test;
 
-static void drop(void *p) { if (p) (void)IUnknown_Release((IUnknown *)p); }
 static void news(void) { (void)InterlockedIncrement(&g_rev); bar_changed(); }
 static void forget(Clip *c) { SecureZeroMemory(c->data, c->data ? c->len : 0); free(c->data); free(c->px); free(c->path); memset(c, 0, sizeof *c); }
 
@@ -56,8 +55,8 @@ static IWICBitmapFrameDecode *frame_of(IWICImagingFactory *f, const uint8_t *fil
     if (FAILED(IWICImagingFactory_CreateStream(f, &s)) || FAILED(IWICStream_InitializeFromMemory(s, (BYTE *)file, (DWORD)len))
         || FAILED(IWICImagingFactory_CreateDecoderFromStream(f, (IStream *)s, NULL, WICDecodeMetadataCacheOnDemand, &d))
         || FAILED(IWICBitmapDecoder_GetFrame(d, 0, &frame)) || FAILED(IWICBitmapFrameDecode_GetSize(frame, w, h))
-        || *w == 0 || *h == 0 || *w > 20000 || *h > 20000) { drop(frame); frame = NULL; }
-    drop(d); drop(s);
+        || *w == 0 || *h == 0 || *w > 20000 || *h > 20000) { bar_drop(frame); frame = NULL; }
+    bar_drop(d); bar_drop(s);
     return frame;
 }
 // The middle of it, `to` pixels square.
@@ -73,7 +72,7 @@ static uint8_t *thumb_of(IWICImagingFactory *f, IWICBitmapFrameDecode *frame, UI
         || FAILED(IWICBitmapScaler_Initialize(fit, (IWICBitmapSource *)cut, to, to, WICBitmapInterpolationModeFant))
         || FAILED(IWICFormatConverter_Initialize(rgba, (IWICBitmapSource *)fit, &GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, NULL, 0, WICBitmapPaletteTypeCustom))
         || FAILED(IWICFormatConverter_CopyPixels(rgba, NULL, to * 4, to * to * 4, px)))) { free(px); px = NULL; }
-    drop(rgba); drop(fit); drop(cut);
+    bar_drop(rgba); bar_drop(fit); bar_drop(cut);
     return px;
 }
 static uint8_t *as_png(IWICImagingFactory *f, IWICBitmapFrameDecode *frame, size_t *len) {
@@ -91,7 +90,7 @@ static uint8_t *as_png(IWICImagingFactory *f, IWICBitmapFrameDecode *frame, size
         *len = (size_t)st.cbSize.QuadPart;
         if (FAILED(s->lpVtbl->Read(s, data, (ULONG)*len, &n)) || n != *len) { free(data); data = NULL; }
     }
-    drop(out); drop(e); drop(s);
+    bar_drop(out); bar_drop(e); bar_drop(s);
     return data;
 }
 uint8_t *bar_square(const uint8_t *file, size_t len, uint32_t side) {
@@ -99,7 +98,7 @@ uint8_t *bar_square(const uint8_t *file, size_t len, uint32_t side) {
     IWICImagingFactory *f = factory();
     IWICBitmapFrameDecode *frame = f ? frame_of(f, file, len, &w, &h) : NULL;
     uint8_t *px = frame ? thumb_of(f, frame, w, h, side) : NULL;
-    drop(frame); drop(f);
+    bar_drop(frame); bar_drop(f);
     return px;
 }
 // Fills in the size and the small picture of a clip whose data is a PNG file.
@@ -107,7 +106,7 @@ static bool look_at(Clip *c) {
     IWICImagingFactory *f = factory();
     IWICBitmapFrameDecode *frame = f ? frame_of(f, c->data, c->len, &c->w, &c->h) : NULL;
     if (frame) c->px = thumb_of(f, frame, c->w, c->h, SIDE);
-    drop(frame); drop(f);
+    bar_drop(frame); bar_drop(f);
     return c->px != NULL;
 }
 // The usual bitmap of the clipboard is a BMP file without its first 14 bytes.
@@ -126,7 +125,7 @@ static bool from_dib(Clip *c, const uint8_t *dib, size_t len) {
     IWICImagingFactory *f = factory();
     IWICBitmapFrameDecode *frame = f ? frame_of(f, file, 14 + len, &c->w, &c->h) : NULL;
     if (frame) { c->px = thumb_of(f, frame, c->w, c->h, SIDE); c->data = as_png(f, frame, &c->len); }
-    drop(frame); drop(f);
+    bar_drop(frame); bar_drop(f);
     free(file);
     return c->px && c->data;
 }
@@ -151,7 +150,7 @@ static uint8_t *to_dib(const Clip *c, size_t *len) {
         *len = 40 + n;
         if (!ok) { free(out); out = NULL; }
     }
-    drop(bgra); drop(frame); drop(f);
+    bar_drop(bgra); bar_drop(frame); bar_drop(f);
     return out;
 }
 
@@ -396,7 +395,7 @@ static DWORD WINAPI run(void *arg) {
     load();
     g_me = CreateWindowExW(0, L"AortaClips", NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, wc.hInstance, NULL);
     if (!g_me) return 1;
-    g_test = GetEnvironmentVariableW(L"AORTA_DATA", NULL, 0) != 0;
+    g_test = bar_testing();
     if (!g_test) (void)AddClipboardFormatListener(g_me); // What the user copies is none of a test's business.
     news();
     MSG m;
@@ -404,8 +403,7 @@ static DWORD WINAPI run(void *arg) {
     return 0;
 }
 void bar_clips_start(void) {
-    HANDLE t = CreateThread(NULL, 512 * 1024, run, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-    if (t) (void)CloseHandle(t);
+    (void)bar_spawn(run, NULL, 512);
 }
 void bar_clips_prefs(void) { if (g_me) (void)PostMessageW(g_me, DO_PREFS, 0, 0); }
 

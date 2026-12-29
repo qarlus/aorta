@@ -63,7 +63,7 @@ pub fn aorta_switch_after(n: u64, at: u64, way: u32) -> u64 { switch_after(n, at
 pub fn aorta_switch_first(n: u64, room: u64, at: u64, first: u64) -> u64 { switch_first(n, room, at, first) }
 @export("aorta_window_meant")
 pub fn aorta_window_meant(typed: [u8], title: [u8], app: [u8]) -> u32 {
-    if window_meant(std.text.from_utf8_lossy(typed), std.text.from_utf8_lossy(title), std.text.from_utf8_lossy(app)) { 1u32 } else { 0u32 }
+    flag(window_meant(std.text.from_utf8_lossy(typed), std.text.from_utf8_lossy(title), std.text.from_utf8_lossy(app)))
 }
 
 // ---- Tests ----

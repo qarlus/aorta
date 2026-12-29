@@ -48,7 +48,7 @@ static uint32_t g_code;
 static volatile LONG g_said_rev;
 static bool g_full;                               // We are an administrator, and Windows tells of the traffic.
 
-bool man_testing(void) { static int t = -1; if (t < 0) t = GetEnvironmentVariableW(L"AORTA_DATA", NULL, 0) != 0; return t != 0; }
+bool man_testing(void) { static int t = -1; if (t < 0) t = bar_testing(); return t != 0; }
 static void utf8(const wchar_t *t, char *out, int cap) {
     out[0] = 0;
     if (WideCharToMultiByte(CP_UTF8, 0, t, -1, out, cap, NULL, NULL)) return;

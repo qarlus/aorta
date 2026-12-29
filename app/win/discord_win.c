@@ -32,8 +32,6 @@ static bool g_ask;                                // The user has pressed the bu
 static wchar_t g_pipe[80] = L"\\\\.\\pipe\\discord-ipc-";
 static char g_web[80] = "https://discord.com";
 
-static uint64_t now(void) { FILETIME t; GetSystemTimeAsFileTime(&t); return (uint64_t)t.dwHighDateTime << 32 | t.dwLowDateTime; }
-static int64_t now_s(void) { return (int64_t)(now() / 10000000) - 11644473600; }
 static void news(void) {
     AcquireSRWLockExclusive(&g_mu);
     g_rev++;
@@ -85,7 +83,7 @@ static int trade(bool first, const char *what) {
     form[aorta_discord_form(first, TEXT_OF(g_kept.id), TEXT_OF(g_kept.secret), TEXT_OF(what), (uint8_t *)form, sizeof form - 1)] = 0;
     if (form[0]) code = bar_web("POST", url, "Content-Type: application/x-www-form-urlencoded\r\n", form, &t, &n);
     if (code == 200) {
-        if (aorta_discord_token((const uint8_t *)t, n, now_s(), &g_kept.until, (uint8_t *)g_kept.token, sizeof g_kept.token, (uint8_t *)g_kept.again, sizeof g_kept.again)) keep(); else code = 0;
+        if (aorta_discord_token((const uint8_t *)t, n, bar_now_s(), &g_kept.until, (uint8_t *)g_kept.token, sizeof g_kept.token, (uint8_t *)g_kept.again, sizeof g_kept.again)) keep(); else code = 0;
     }
     SecureZeroMemory(form, sizeof form);
     if (t) SecureZeroMemory(t, n);
@@ -179,7 +177,7 @@ static void share(const BarCall *c, const BarTold *told) {
     other = memcmp(&was, c, sizeof was) != 0;
     g_call = *c;
     memset(g_call.code, 0, sizeof g_call.code);
-    if (!c->inside) g_since = 0; else if (!g_since) g_since = now();
+    if (!c->inside) g_since = 0; else if (!g_since) g_since = bar_now();
     if (c->step == C_MESSAGE) {
         if (g_tolds == TOLDS) { memmove(g_told, g_told + 1, (TOLDS - 1) * sizeof *g_told); g_tolds--; }
         g_told[g_tolds++] = *told;
@@ -234,7 +232,7 @@ static DWORD talk(Pipe *p) {
             }
             if (c.step == C_READY || c.step == C_OLD || c.step == C_CODE) {
                 if (c.step == C_OLD && again) { is(D_OLD); return INFINITE; }
-                if (c.step != C_READY || g_kept.until - now_s() < A_DAY) {
+                if (c.step != C_READY || g_kept.until - bar_now_s() < A_DAY) {
                     bool first = c.step == C_CODE;
                     char what[512];
                     (void)strcpy_s(what, sizeof what, first ? c.code : g_kept.again);
@@ -245,7 +243,7 @@ static DWORD talk(Pipe *p) {
                     again = true;
                     // An old one that still has some hours will do when the web doesn't answer.
                     if (code >= 400 && code < 500 && code != 408 && code != 429) { is(first ? D_KEYS : D_OLD); return INFINITE; }
-                    if (code != 200 && (first || c.step == C_OLD || g_kept.until <= now_s())) { is(D_SILENT); return first ? INFINITE : FAIL_MS; }
+                    if (code != 200 && (first || c.step == C_OLD || g_kept.until <= bar_now_s())) { is(D_SILENT); return first ? INFINITE : FAIL_MS; }
                 }
                 if (!say(p, OP_TEXT, SAY_TOKEN, g_kept.token)) return AWAY_MS;
                 continue;
@@ -290,7 +288,7 @@ static DWORD WINAPI run(void *arg) {
 }
 void bar_discord_start(void) {
     // A test has a Discord of its own, or, with "real", the user's to look at only: what the user does is written down then.
-    if (GetEnvironmentVariableW(L"AORTA_DATA", NULL, 0)) {
+    if (bar_testing()) {
         wchar_t t[64];
         DWORD n = GetEnvironmentVariableW(L"AORTA_DISCORD", t, 64);
         if (n == 0 || n >= 64) return;
@@ -302,8 +300,7 @@ void bar_discord_start(void) {
         }
     }
     g_go = CreateEventW(NULL, FALSE, FALSE, NULL);
-    HANDLE h = g_go ? CreateThread(NULL, 256 * 1024, run, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL) : NULL;
-    if (h) (void)CloseHandle(h);
+    if (g_go) (void)bar_spawn(run, NULL, 256);
 }
 
 uint32_t bar_discord_inside(uint64_t *since, wchar_t app[80]) {

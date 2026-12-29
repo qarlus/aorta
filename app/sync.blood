@@ -1,0 +1,314 @@
+namespace aorta
+
+fn two(n: u64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
+
+fn look(mut s: State) needs { User32 } {
+    User32.now(mut s.now)
+    let hour = if has(s, P_H12) { (s.now.hour + 11u16) % 12u16 + 1u16 } else { s.now.hour }
+    s.clock = "${hour}:${two(s.now.minute.to_u64())}"
+    if has(s, P_SECONDS) { s.clock.push(":${two(s.now.second.to_u64())}") }
+    if s.loud_until != 0 && User32.ticks() >= s.loud_until { s.loud_until = 0 }
+    if telling(s) || s.lit_until != 0 { turn_news(mut s) }
+    if s.ends != 0 {
+        let t = User32.ticks()
+        s.left = if s.ends > t { s.ends - t } else { 0 }
+        if s.left == 0 {
+            s.ends = 0
+            s.left = s.whole
+            let _ = User32.beep(0x40u32)
+            tell(mut s, News { kind: N_TIMER, title: "Time is up", body: if s.whole < 120000 { "A minute of focus" } else { "${s.whole / 60000} minutes of focus" } })
+        }
+    }
+}
+
+/// What follows from the settings.
+fn use_prefs(mut s: State) {
+    s.bottom = has(s, P_BOTTOM)
+    let whole = pref(s, P_FOCUS).to_u64() * 60000
+    if whole != s.whole && s.ends == 0 && s.left == s.whole {
+        s.whole = whole
+        s.left = whole
+    }
+}
+
+fn sync_tasks(mut s: State, mut sh: ui.Window) needs { Apps, ui.WindowHost } {
+    let px: Vec<u8> = Vec.filled(64 * 64 * 4, 0u8)
+    let next: Vec<Task> = []
+    let t = TaskInfo {}
+    let i: u64 = 0
+    while Apps.at(i, mut t) != 0u32 {
+        i += 1
+        let image = ui.ImageId.none()
+        for o in s.tasks { if o.info.id == t.id { image = o.image } }
+        if image.is_none() {
+            let n = Apps.pixels(t.id, mut px)
+            if n > 0 { image = sh.replace_image(image, px[0..n], t.side.to_u64(), t.side.to_u64()) }
+        }
+        next.push(Task { info: t, image, name: name_of(t.name) })
+    }
+    let_go(mut sh, s.tasks.map({ o => (o.info.id, o.image) }), next.map({ n => n.info.id }))
+    s.tasks = move next
+    if s.open == .Menu { read_menu(mut s) }
+}
+
+fn sync_notes(mut s: State, mut sh: ui.Window) needs { Desk, User32, ui.WindowHost } {
+    let next: Vec<Note> = []
+    let info = NoteInfo {}
+    let first = s.notes_rev == 0u32
+    let fresh: Vec<u32> = []
+    while Desk.note_at(next.len(), mut info) != 0u32 {
+        let image = ui.ImageId.none()
+        let known = false
+        let color: u32 = 0
+        for o in s.notes { if o.info.id == info.id { image = o.image; color = o.color; known = true } }
+        if !known {
+            if !first {
+                s.unseen += 1
+                if info.minutes < 2u32 && fresh.len() < 4 { fresh.push(info.id) }
+            }
+            let px: Vec<u8> = Vec.filled(64 * 64 * 4, 0u8)
+            let n = Desk.note_pixels(info.id, mut px)
+            if n > 0 {
+                image = sh.replace_image(image, px[0..n], info.side.to_u64(), info.side.to_u64())
+                color = main_color(px[0..n])
+            }
+        }
+        next.push(Note { info, image, color, app: name_of(info.app), title: name_of(info.title), body: name_of(info.body), hint: name_of(info.hint) })
+    }
+    let_go(mut sh, s.notes.map({ o => (o.info.id, o.image) }), next.map({ n => n.info.id }))
+    for n in s.notes { if n.since != 0 { next.push(n.clone()) } }
+    s.notes = move next
+    place_told(mut s.notes)
+    let there: Vec<u32> = [0u32]
+    for n in s.notes { there.push(n.info.id) }
+    s.news = s.news.filter({ n => there.any({ i => i == n.id }) })
+    // The card goes with what it is about, but for an answer that is on its way.
+    if s.answering is .Some(n) { if s.open == .Answer && s.sent != SENT_BUSY && !there.any({ i => i == n.info.id }) { s.open = .None } }
+    // The newest is the first in the list; they are told in the order they came.
+    if has(s, P_BELL) && fresh.len() > 0 && may_tell(s) {
+        for i in 0..fresh.len() {
+            let n = note_with(s, fresh[fresh.len() - 1 - i]) ?? continue
+            let (kind, code) = kind_of(n)
+            tell(mut s, News { kind, id: n.info.id, color: n.color, title: if n.title.len() > 0 { n.title.clone() } else { n.app.clone() }, body: n.body.clone(), code })
+        }
+    }
+    s.unseen = if s.open == .Home && s.home_tab == 1 { 0 } else { std.num.min<u64>(s.unseen, s.notes.len()) }
+}
+
+/// The titles of the windows of the app whose menu is open.
+fn read_menu(mut s: State) needs { Apps } {
+    s.menu.clear()
+    if s.menu_id == 0u32 { return }
+    let here = false
+    for t in s.tasks {
+        if t.info.id == s.menu_id {
+            here = true
+            let buf: [u8; 512] = [0u8; 512]
+            for i in 0..std.num.min<u64>(t.info.windows.to_u64(), 10) {
+                let n = Apps.title(s.menu_id, i, mut buf)
+                s.menu.push(std.text.from_utf8_lossy(buf[0..n]))
+            }
+        }
+    }
+    if !here { s.open = .None }
+}
+
+/// The rows of the history, while Home is open.
+fn sync_clips(mut s: State, mut sh: ui.Window) needs { Clips, ui.WindowHost } {
+    let next: Vec<Clip> = []
+    let info = ClipInfo {}
+    while s.tall && Clips.at(next.len(), mut info) != 0u32 {
+        let image = ui.ImageId.none()
+        for o in s.clips { if o.info.id == info.id { image = o.image } }
+        if image.is_none() && info.side > 0u32 {
+            let px: Vec<u8> = Vec.filled(72 * 72 * 4, 0u8)
+            let n = Clips.pixels(info.id, mut px)
+            if n > 0 { image = sh.replace_image(image, px[0..n], info.side.to_u64(), info.side.to_u64()) }
+        }
+        next.push(Clip { info, image, text: name_of(info.text) })
+    }
+    let_go(mut sh, s.clips.map({ o => (o.info.id, o.image) }), next.map({ n => n.info.id }))
+    s.clips = move next
+    if s.clip_at >= s.clips.len() { s.clip_at = if s.clips.len() > 0 { s.clips.len() - 1 } else { 0 } }
+}
+
+/// Once a minute: has an appointment come?
+fn look_ahead(mut s: State) needs { User32 } {
+    let minute = s.now.hour.to_i64() * 60 + s.now.minute.to_i64()
+    if s.due.len() > 0 && User32.ticks() > s.due_until { s.due = "" }
+    if minute == s.minute { return }
+    s.minute = minute
+    let today = today_of(s)
+    for i in 0..s.events.len() {
+        if s.events[i].day == today && s.events[i].at == minute {
+            s.due = s.events[i].text.clone()
+            s.due_until = User32.ticks() + 600000
+            tell(mut s, News { kind: N_DUE, key: s.due.clone(), title: s.due.clone(), body: "now" })
+            let _ = User32.beep(0x40u32)
+        }
+    }
+}
+
+fn words(which: u32) -> str needs { Sys } {
+    let buf: [u8; 256] = [0u8; 256]
+    let n = Sys.text(which, mut buf)
+    std.text.from_utf8_lossy(buf[0..n])
+}
+
+/// Copies what changed since the last look, pictures included.
+fn sync(mut s: State, mut sh: ui.Window) needs { Sys, User32, ui.WindowHost } {
+    let was = s.sys
+    let from = move s.device
+    Sys.read(mut s.sys)
+    s.network = words(0u32)
+    s.title = words(1u32)
+    s.artist = words(2u32)
+    s.device = words(3u32)
+    // Turned with a key or a knob: say so, unless there is a slider on screen or it is another device's volume.
+    let turned = std.f32.abs(s.sys.volume - was.volume) > 0.004 || s.sys.muted != was.muted
+    if turned && s.open != .Controls && was.has_sound != 0u32 && s.sys.has_sound != 0u32 && was.fixed == s.sys.fixed && from == s.device { s.loud_until = User32.ticks() + 1600 }
+    if from.len() > 0 && s.device.len() > 0 && from != s.device && s.open != .Controls { tell(mut s, News { kind: N_SOUND, title: s.device.clone(), body: "has the sound now" }) }
+    if s.sys.cover_rev == 0u32 {
+        drop_image(mut sh, mut s.cover)
+    } else if s.sys.cover_rev != was.cover_rev {
+        let px: Vec<u8> = Vec.filled(56 * 56 * 4, 0u8)
+        let side = Sys.cover(mut px).to_u64()
+        if side > 0 { s.cover = sh.replace_image(s.cover, px[0..side * side * 4], side, side) }
+    }
+    if s.sys.big_rev != was.big_rev && s.sys.big_rev != 0u32 && s.open == .Music {
+        let px: Vec<u8> = Vec.filled(340 * 340 * 4, 0u8)
+        let side = Sys.big(mut px).to_u64()
+        if side > 0 { s.big = sh.replace_image(s.big, px[0..side * side * 4], side, side) }
+    }
+    if s.sys.big_rev == 0u32 || s.open != .Music {
+        drop_image(mut sh, mut s.big)
+    }
+    if s.sys.apps_rev != was.apps_rev { sync_players(mut s, mut sh); sync_outs(mut s) }
+    if s.sys.tray_rev != was.tray_rev { sync_tray(mut s, mut sh) }
+    if s.held < 0.0 { Sys.time(mut s.song) }
+    s.dark = Sys.dark() != 0u32
+}
+
+fn sync_outs(mut s: State) needs { Sys } {
+    let next: Vec<Out> = []
+    let o = Out {}
+    let i: u64 = 0
+    while Sys.out_at(i, mut o) != 0u32 { if o.used == 0u32 { next.push(o) }; i += 1 }
+    s.outs = move next
+}
+
+fn sync_players(mut s: State, mut sh: ui.Window) needs { Sys, ui.WindowHost } {
+    let next: Vec<Player> = []
+    let a = App {}
+    while Sys.app_at(next.len(), mut a) != 0u32 {
+        let image = ui.ImageId.none()
+        for o in s.players { if o.id == a.id { image = o.image } }
+        if image.is_none() && a.side > 0u32 {
+            let px: Vec<u8> = Vec.filled(64 * 64 * 4, 0u8)
+            let n = Sys.app_pixels(a.id, mut px)
+            if n > 0 { image = sh.replace_image(image, px[0..n], a.side.to_u64(), a.side.to_u64()) }
+        }
+        next.push(Player { id: a.id, active: a.active != 0u32, volume: a.volume, muted: a.muted != 0u32, image, name: name_of(a.name) })
+    }
+    let_go(mut sh, s.players.map({ o => (o.id, o.image) }), next.map({ n => n.id }))
+    s.players = move next
+}
+
+fn load(mut s: State) needs { Sys } {
+    let buf: Vec<u8> = Vec.filled(65536, 0u8)
+    let days = Sys.load(1u32, mut buf)
+    for l in std.text.from_utf8_lossy(buf[0..days]).lines() { if read_event(l.trim()) is .Some(e) { add_event(mut s, move e) } }
+    let n = Sys.load(0u32, mut buf)
+    for l in std.text.from_utf8_lossy(buf[0..n]).lines() {
+        let (t, gone) = todo_in(l) ?? continue
+        if gone { s.gone.push(move t) } else { s.todo.push(move t) }
+    }
+}
+fn drop_todo(mut s: State, i: u64) {
+    if s.todo[i].from.len() > 0 { s.gone.push(s.todo[i].clone()) }
+    let _ = try s.todo.remove(i)
+}
+fn save(s: State) needs { Sys } {
+    let out = ""
+    for t in s.todo { out.push(todo_line(t, false)) }
+    for t in s.gone { out.push(todo_line(t, true)) }
+    Sys.save(0u32, std.bytes.of_str(out))
+}
+/// Does what a terminal or an agent asks for, see `orders.blood`. 0 and what to say, or 1 and what is wrong.
+fn obey(mut s: State, w: Wish) -> (u32, str) needs { Sys, User32 } {
+    if w.what == O_LIST {
+        let out = ""
+        for i in 0..s.todo.len() { out.push("${if i > 0 { "\n" } else { "" }}${i + 1}. [${if s.todo[i].done { "x" } else { " " }}] ${s.todo[i].text}${if s.todo[i].place.len() > 0 { " (${s.todo[i].place})" } else { "" }}") }
+        return (0u32, if out.len() > 0 { out } else { "Nothing to do" })
+    }
+    if w.what == O_ADD {
+        if s.todo.len() >= TODO_MOST { return (1u32, "The list is full") }
+        s.todo.push(Todo { text: w.text.clone(), done: false })
+        save(s)
+        return (0u32, "Added as ${s.todo.len()}: ${w.text}")
+    }
+    if w.what == O_DONE || w.what == O_UNDO || w.what == O_REMOVE {
+        let all: Vec<str> = []
+        for t in s.todo { all.push(t.text.clone()) }
+        let (found, why) = which_todo(all, w.text)
+        let i = found ?? return (1u32, why)
+        if w.what == O_REMOVE { drop_todo(mut s, i) } else { s.todo[i].done = w.what == O_DONE }
+        save(s)
+        return (0u32, "${if w.what == O_REMOVE { "Removed" } else if w.what == O_DONE { "Done" } else { "To do again" }}: ${all[i]}")
+    }
+    if w.what == O_START {
+        if w.n > 0 {
+            s.whole = w.n.to_u64() * 60000
+            s.left = s.whole
+            s.ends = 0
+        }
+        if s.ends == 0 { s.ends = User32.ticks() + s.left }
+    }
+    if w.what == O_STOP {
+        s.ends = 0
+        s.left = s.whole
+        return (0u32, "Stopped")
+    }
+    if w.what == O_START || w.what == O_FOCUS {
+        look(mut s)
+        return (0u32, if s.ends == 0 { if s.left == s.whole { "The focus timer isn't running" } else { "Paused with ${countdown(s)} left" } } else { "Focus: ${countdown(s)} left" })
+    }
+    (1u32, w.text.clone())
+}
+fn save_events(s: State) needs { Sys } {
+    let out = ""
+    for e in s.events { out.push(write_event(e)) }
+    Sys.save(1u32, std.bytes.of_str(out))
+}
+
+fn sync_tray(mut s: State, mut sh: ui.Window) needs { Sys, ui.WindowHost } {
+    let px: Vec<u8> = Vec.filled(64 * 64 * 4, 0u8)
+    let tip: [u8; 512] = [0u8; 512]
+    let next: Vec<Shown> = []
+    let icon = Icon {}
+    let i: u64 = 0
+    while Sys.tray_at(i, mut icon) != 0u32 {
+        i += 1
+        let image = ui.ImageId.none()
+        let have = false
+        for o in s.tray { if o.icon.id == icon.id { image = o.image; have = o.icon.rev == icon.rev } }
+        if !have {
+            let n = Sys.tray_pixels(icon.id, mut px)
+            if n > 0 && n == (icon.w * icon.h * 4u32).to_u64() { image = sh.replace_image(image, px[0..n], icon.w.to_u64(), icon.h.to_u64()) }
+        }
+        let len = Sys.tray_tip(icon.id, mut tip)
+        next.push(Shown { icon, image, tip: std.text.from_utf8_lossy(tip[0..len]) })
+    }
+    let_go(mut sh, s.tray.map({ o => (o.icon.id, o.image) }), next.map({ n => n.icon.id }))
+    s.tray = move next
+}
+
+/// Releases a picture, if there is one.
+fn drop_image(mut sh: ui.Window, mut image: ui.ImageId) needs { ui.WindowHost } {
+    if !image.is_none() { sh.release_image(image) }
+    image = ui.ImageId.none()
+}
+/// Releases the pictures of what is no longer there.
+fn let_go(mut sh: ui.Window, was: Vec<(u32, ui.ImageId)>, now: Vec<u32>) needs { ui.WindowHost } {
+    for (id, image) in was { if !image.is_none() && !now.any({ n => n == id }) { sh.release_image(image) } }
+}

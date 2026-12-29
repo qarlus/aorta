@@ -22,6 +22,7 @@ typedef __x_ABI_CWindows_CStorage_CStreams_CIRandomAccessStreamReference StreamR
 enum { VOLUME = 1, DEVICE = 2, NET = 4, SESSION = 8, SONG = 16, PLAY = 32, SET_VOLUME = 64, SET_MUTE = 128, PREV = 256, TOGGLE = 512, NEXT = 1024, TIME = 2048, SEEK = 4096, BIG = 8192, APPS = 16384, APP_SET = 32768, OUTS = 65536, OUT_SET = 131072 };
 enum { COVER = 56, BIG_COVER = 340, MAX_APPS = 6, APPS_REFRESH_MS = 1000, WIFI_REFRESH_MS = 15000, WINRT_TIMEOUT_MS = 3000 };
 
+void bar_drop(void *p) { if (p) (void)IUnknown_Release((IUnknown *)p); }
 static SRWLOCK g_mu = SRWLOCK_INIT;
 static BarStatus g_now;
 static char g_text[4][256];                       // network, title, artist, what plays the sound
@@ -52,7 +53,6 @@ static void todo(LONG what) {
     (void)SetEvent(g_wake);
 }
 
-static void drop(void *p) { if (p) (void)IUnknown_Release((IUnknown *)p); }
 
 // ---- Events: one fit object per subscription, kept for as long as the program runs. ----
 
@@ -138,7 +138,7 @@ static void find_dial(IMMDeviceEnumerator *all, bool fixed) {
         && SUCCEEDED(IPropertyStore_GetValue(p, &k, &v)) && v.vt == VT_CLSID && v.puuid;
     bar_dial_use(ok ? v.puuid : NULL);
     (void)PropVariantClear(&v);
-    drop(p); drop(d);
+    bar_drop(p); bar_drop(d);
 }
 
 // "Speakers", "WH-1000XM5": the device itself, without what drives it.
@@ -158,7 +158,7 @@ static void device_name(IMMDeviceEnumerator *all, char out[256]) {
         bool dull = !part[1][0] || strstr(part[1], "High Definition") || strstr(part[1], "Realtek");
         memcpy(out, dull && part[0][0] ? part[0] : part[1], 128);
     }
-    drop(p); drop(d);
+    bar_drop(p); bar_drop(d);
 }
 
 // ---- The volume of each program ----
@@ -280,9 +280,9 @@ static uint32_t read_apps(IMMDeviceEnumerator *all, BarApp out[MAX_APPS], uint32
                 if (st == AudioSessionStateActive) g[at].a.active = 1;
             }
         }
-        drop(v); drop(c2); drop(c);
+        bar_drop(v); bar_drop(c2); bar_drop(c);
     }
-    drop(e); drop(m); drop(d);
+    bar_drop(e); bar_drop(m); bar_drop(d);
     // Many a service keeps sound open without ever making any: a silent one counts only if it has a window.
     (void)EnumWindows(has_window, (LPARAM)&(Groups){ g, n });
     qsort(g, n, sizeof *g, by_app);
@@ -323,7 +323,7 @@ static bool finished(void *op) {
     AsyncStatus st = Started;
     for (ULONGLONG end = GetTickCount64() + WINRT_TIMEOUT_MS; SUCCEEDED(i->lpVtbl->get_Status(i, &st)) && st == Started && GetTickCount64() < end;) Sleep(2);
     if (st == Started) (void)i->lpVtbl->Cancel(i);
-    drop(i);
+    bar_drop(i);
     return st == Completed;
 }
 
@@ -360,10 +360,10 @@ static void read_net(N(INetworkInformationStatics) *net, BarStatus *s, char name
         BYTE bars = 4;
         if (SUCCEEDED(q->lpVtbl->GetSignalBars(q, &r)) && r) (void)r->lpVtbl->get_Value(r, &bars);
         s->bars = bars > 4 ? 4 : bars;
-        drop(r);
-        drop(q);
+        bar_drop(r);
+        bar_drop(q);
     }
-    drop(p);
+    bar_drop(p);
 }
 
 // ---- Media ----
@@ -396,7 +396,7 @@ static uint8_t *decode(IStream *file, UINT size) {
             px = NULL;
         }
     }
-    drop(rgba); drop(fit); drop(cut); drop(frame); drop(d); drop(f);
+    bar_drop(rgba); bar_drop(fit); bar_drop(cut); bar_drop(frame); bar_drop(d); bar_drop(f);
     return px;
 }
 
@@ -411,7 +411,7 @@ static uint8_t *read_cover(StreamRef *ref, UINT size) {
     StreamOver over = m ? (StreamOver)(void *)GetProcAddress(m, "CreateStreamOverRandomAccessStream") : NULL;
     if (over && SUCCEEDED(ref->lpVtbl->OpenReadAsync(ref, &op)) && finished(op) && SUCCEEDED(op->lpVtbl->GetResults(op, &s)) && s
         && SUCCEEDED(over((IUnknown *)s, &IID_IStream, (void **)&file))) px = decode(file, size);
-    drop(file); drop(s); drop(op);
+    bar_drop(file); bar_drop(s); bar_drop(op);
     return px;
 }
 
@@ -428,10 +428,10 @@ static bool read_song(Session *s, Song *out) {
         if (SUCCEEDED(p->lpVtbl->get_Artist(p, &h))) take_text(h, out->artist);
         StreamRef *ref = NULL;
         if (SUCCEEDED(p->lpVtbl->get_Thumbnail(p, &ref)) && ref) out->cover = read_cover(ref, COVER);
-        drop(ref);
+        bar_drop(ref);
     }
     bool ok = p != NULL;
-    drop(p); drop(op);
+    bar_drop(p); bar_drop(op);
     return ok;
 }
 
@@ -443,7 +443,7 @@ static uint8_t *read_big(Session *s) {
     uint8_t *px = NULL;
     if (s && SUCCEEDED(s->lpVtbl->TryGetMediaPropertiesAsync(s, &op)) && finished(op) && SUCCEEDED(op->lpVtbl->GetResults(op, &p)) && p
         && SUCCEEDED(p->lpVtbl->get_Thumbnail(p, &ref)) && ref) px = read_cover(ref, BIG_COVER);
-    drop(ref); drop(p); drop(op);
+    bar_drop(ref); bar_drop(p); bar_drop(op);
     return px;
 }
 
@@ -478,7 +478,7 @@ static void read_time(Session *s, bool playing) {
         pos = (double)(at.Duration - from.Duration) / 1e7;
         if (playing && age > 0 && age < 86400) pos += age;
     }
-    drop(t);
+    bar_drop(t);
     AcquireSRWLockExclusive(&g_mu);
     g_len = len > 0 ? len : 0;
     g_pos = pos > 0 ? pos : 0;
@@ -501,7 +501,7 @@ static void read_play(Session *s, BarStatus *b) {
         yes = 0;
         b->can_seek = SUCCEEDED(c->lpVtbl->get_IsPlaybackPositionEnabled(c, &yes)) && yes;
     }
-    drop(c); drop(i);
+    bar_drop(c); bar_drop(i);
 }
 
 static volatile LONG g_held;                      // Paused from here.
@@ -514,7 +514,7 @@ static int status_of(Session *s) {
     M(PlaybackInfo) *i = NULL;
     enum __x_ABI_CWindows_CMedia_CControl_CGlobalSystemMediaTransportControlsSessionPlaybackStatus st = 0;
     bool ok = s && SUCCEEDED(s->lpVtbl->GetPlaybackInfo(s, &i)) && i && SUCCEEDED(i->lpVtbl->get_PlaybackStatus(i, &st));
-    drop(i);
+    bar_drop(i);
     return ok ? (int)st : -1;
 }
 static bool alive(Session *s) { int st = status_of(s); return st == 2 || st == 4 || st == 5; }
@@ -541,19 +541,19 @@ static bool watch(Watched *w, Media *m) {
         bool same = same_app(w->s, now), plays = status_of(now) == 4;
         bool knew = before ? w->other_played && same_app(before, now) : g_held != 0;
         if (same || !plays || knew) {
-            drop(before);
-            if (same) drop(now);
+            bar_drop(before);
+            if (same) bar_drop(now);
             else { w->other = now; w->other_played = plays; (void)now->lpVtbl->add_PlaybackInfoChanged(now, (void *)&starts, &w->starts); }
             return false;
         }
     }
-    drop(before);
+    bar_drop(before);
     (void)InterlockedExchange(&g_held, 0);
     if (w->s) {
         (void)w->s->lpVtbl->remove_MediaPropertiesChanged(w->s, w->song);
         (void)w->s->lpVtbl->remove_PlaybackInfoChanged(w->s, w->play);
         (void)w->s->lpVtbl->remove_TimelinePropertiesChanged(w->s, w->time);
-        drop(w->s);
+        bar_drop(w->s);
     }
     w->s = now;
     if (now) {
@@ -574,7 +574,7 @@ static Media *open_media(void) {
     if (m) (void)m->lpVtbl->add_CurrentSessionChanged(m, (void *)&changed, &t);
     static Ear list = { &k_ear, &IID_SessionsChanged, SESSION };
     if (m) (void)m->lpVtbl->add_SessionsChanged(m, (void *)&list, &t);
-    drop(op); drop(st);
+    bar_drop(op); bar_drop(st);
     return m;
 }
 
@@ -591,7 +591,7 @@ static bool is_playing(Session *s) {
     M(PlaybackInfo) *i = NULL;
     enum __x_ABI_CWindows_CMedia_CControl_CGlobalSystemMediaTransportControlsSessionPlaybackStatus st = 0;
     bool yes = SUCCEEDED(s->lpVtbl->GetPlaybackInfo(s, &i)) && i && SUCCEEDED(i->lpVtbl->get_PlaybackStatus(i, &st)) && st == GlobalSystemMediaTransportControlsSessionPlaybackStatus_Playing;
-    drop(i);
+    bar_drop(i);
     return yes;
 }
 static bool took(HRESULT hr, __FIAsyncOperation_1_boolean *op) {
@@ -601,11 +601,11 @@ static bool took(HRESULT hr, __FIAsyncOperation_1_boolean *op) {
     if (FAILED(hr) || !op) return false;
     if (SUCCEEDED(IUnknown_QueryInterface((IUnknown *)op, &IID_AsyncInfo_, (void **)&i))) {
         for (ULONGLONG end = GetTickCount64() + ANSWER_MS; SUCCEEDED(i->lpVtbl->get_Status(i, &st)) && st == Started && GetTickCount64() < end;) Sleep(2);
-        drop(i);
+        bar_drop(i);
     }
     // A slow program has at least been told, and the next press must not wait for it.
     bool ok = st == Started || (st == Completed && SUCCEEDED(op->lpVtbl->GetResults(op, &yes)) && yes);
-    drop(op);
+    bar_drop(op);
     return ok;
 }
 // Says which of the two it should be. "The other one" would undo itself when pressed twice or when the state is old.
@@ -637,7 +637,7 @@ static DWORD WINAPI buttons(void *arg) {
         if (s && (what & PREV)) { HRESULT hr = s->lpVtbl->TrySkipPreviousAsync(s, &op); (void)took(hr, op); }
         op = NULL;
         if (s && (what & NEXT)) { HRESULT hr = s->lpVtbl->TrySkipNextAsync(s, &op); (void)took(hr, op); }
-        drop(s);
+        bar_drop(s);
     }
 }
 
@@ -659,7 +659,7 @@ static DWORD WINAPI run(void *arg) {
     for (LONG what = DEVICE;;) {
         if ((what & OUT_SET) && bar_out_use(all, (uint32_t)g_out_id)) what |= DEVICE;
         if (what & DEVICE) {
-            if (vol) { (void)IAudioEndpointVolume_UnregisterControlChangeNotify(vol, &g_on_volume); drop(vol); }
+            if (vol) { (void)IAudioEndpointVolume_UnregisterControlChangeNotify(vol, &g_on_volume); bar_drop(vol); }
             vol = open_sound(all);
         }
         if (what & DEVICE) { read_sound(vol, &s); find_dial(all, s.fixed != 0); }
@@ -679,7 +679,7 @@ static DWORD WINAPI run(void *arg) {
             g_session = at.s;
             g_hope_until = 0;
             ReleaseSRWLockExclusive(&g_mu);
-            drop(was);
+            bar_drop(was);
         }
         uint8_t *old = NULL;
         bool new_song = (what & (SESSION | SONG)) != 0;
@@ -694,7 +694,7 @@ static DWORD WINAPI run(void *arg) {
         if (at.s && (what & SEEK)) {
             __FIAsyncOperation_1_boolean *op = NULL;
             (void)at.s->lpVtbl->TryChangePlaybackPositionAsync(at.s, (INT64)g_want_seek * 10000LL, &op);
-            drop(op);
+            bar_drop(op);
         }
         if (what & (SESSION | SONG | PLAY | TIME)) read_time(at.s, s.playing != 0);
         uint8_t *big = NULL;
@@ -765,8 +765,7 @@ static DWORD WINAPI run(void *arg) {
 // ---- For the Blood side ----
 
 static void thread(LPTHREAD_START_ROUTINE f) {
-    HANDLE h = CreateThread(NULL, 256 * 1024, f, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-    if (h) (void)CloseHandle(h);
+    (void)bar_spawn(f, NULL, 256);
 }
 
 void bar_start(void) {

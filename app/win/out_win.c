@@ -21,7 +21,6 @@ struct Policy { const PolicyVtbl *vt; };
 static const GUID k_policy_class = { 0x870af99c, 0x171d, 0x4f9e, { 0xaf, 0x0d, 0xe6, 0x3d, 0xf4, 0x0c, 0x2b, 0xc9 } };
 static const GUID k_policy = { 0xf8679f50, 0x850a, 0x41cf, { 0x9c, 0x72, 0x43, 0x0f, 0x29, 0x02, 0x90, 0xc8 } };
 
-static void drop(void *p) { if (p) (void)IUnknown_Release((IUnknown *)p); }
 
 static void text_in(IPropertyStore *p, const PROPERTYKEY *k, char *out, int cap) {
     PROPVARIANT v = { 0 };
@@ -38,7 +37,7 @@ static bool describe(IMMDevice *d, BarOut *o) {
     PROPVARIANT v = { 0 };
     if (SUCCEEDED(IPropertyStore_GetValue(p, &form, &v)) && v.vt == VT_UI4) o->form = v.ulVal;
     (void)PropVariantClear(&v);
-    drop(p);
+    bar_drop(p);
     return true;
 }
 static bool used(IMMDeviceEnumerator *all, ERole role, wchar_t out[ID]) {
@@ -47,7 +46,7 @@ static bool used(IMMDeviceEnumerator *all, ERole role, wchar_t out[ID]) {
     bool ok = SUCCEEDED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(all, eRender, role, &d)) && d && SUCCEEDED(IMMDevice_GetId(d, &id)) && wcscpy_s(out, ID, id) == 0;
     if (!ok) out[0] = 0;
     CoTaskMemFree(id);
-    drop(d);
+    bar_drop(d);
     return ok;
 }
 
@@ -75,9 +74,9 @@ bool bar_out_look(void *enumerator) {
             n++;
         }
         CoTaskMemFree(id);
-        drop(d);
+        bar_drop(d);
     }
-    drop(c);
+    bar_drop(c);
     // The one in use is always among those that are kept.
     for (uint32_t i = MAX_OUTS; i < n; i++) if (now[i].o.used) now[MAX_OUTS - 1] = now[i];
     if (n > MAX_OUTS) n = MAX_OUTS;
@@ -101,7 +100,7 @@ bool bar_out_use(void *enumerator, uint32_t id) {
     bool ok = SUCCEEDED(p->vt->SetDefaultEndpoint(p, to, eConsole));
     ok = SUCCEEDED(p->vt->SetDefaultEndpoint(p, to, eMultimedia)) && ok;
     if (along) ok = SUCCEEDED(p->vt->SetDefaultEndpoint(p, to, eCommunications)) && ok;
-    drop(p);
+    bar_drop(p);
     return ok;
 }
 

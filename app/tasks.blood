@@ -14,7 +14,6 @@ pub struct Result { ended: i64 = 0, id: [u8; 96] = [0u8; 96], title: [u8; 120] =
 
 /// From one thread, and how long one may be.
 const ASKED_MOST: u64 = 30
-const ASKED_LONGEST: u64 = 240
 /// How far back a thread may have ended for its list to be read.
 const ASKED_KEPT: i64 = 1209600
 

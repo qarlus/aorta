@@ -11,6 +11,12 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+// A test has its files in a folder of its own, and leaves the user's things alone.
+static inline bool bar_testing(void) { return GetEnvironmentVariableW(L"AORTA_DATA", NULL, 0) != 0; }
+// The clock as Windows counts it, in tenths of a microsecond, and as the web does, in seconds since 1970.
+static inline uint64_t bar_now(void) { FILETIME t; GetSystemTimeAsFileTime(&t); return (uint64_t)t.dwHighDateTime << 32 | t.dwLowDateTime; }
+static inline int64_t bar_now_s(void) { return (int64_t)(bar_now() / 10000000) - 11644473600; }
+
 // Same layout as `aorta.Status`.
 typedef struct BarStatus {
     float    volume;                              // 0 to 1
@@ -97,7 +103,7 @@ uint32_t bar_pref(uint32_t i);
 int bar_room(void);                               // Points from the edge that belong to the bar.
 void bar_desk_prefs(void);                        // Settings have changed: put the bar and the taskbar where they say.
 
-// What `bar_key` hands over. Same numbers as in main.blood.
+// What `bar_key` hands over. Same numbers as in on.blood.
 enum { KEY_START = 1, KEY_CONTROLS, KEY_NOTES, KEY_TRAY, KEY_CLIPS, KEY_TASKS, KEY_APP = 10, KEY_NEW = 20 };
 void bar_keys(bool on);
 
@@ -251,3 +257,5 @@ size_t aorta_t3_letters(const uint8_t *b, size_t n, uint8_t *out, size_t cap);
 size_t aorta_t3_form(uint32_t first, const uint8_t *token, size_t token_n, uint8_t *out, size_t cap);
 size_t aorta_t3_token(const uint8_t *text, size_t text_n, int64_t now, int64_t *until, uint8_t *out, size_t cap);
 wchar_t *bar_env_with(const wchar_t *extra);      // Our environment and one more NAME=value, to be freed.
+bool bar_spawn(LPTHREAD_START_ROUTINE f, void *arg, uint32_t stack_kb);  // A thread nobody waits for. False: there is none.
+void bar_drop(void *p);                           // Releases a COM object, if there is one.

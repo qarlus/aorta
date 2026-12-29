@@ -31,9 +31,8 @@ static void say(uint32_t state, uint32_t done) {
     ReleaseSRWLockExclusive(&g_mu);
     if (new) bar_changed();
 }
-static bool testing(void) { return GetEnvironmentVariableW(L"AORTA_DATA", NULL, 0) > 0; }
 static bool base(wchar_t out[300]) {
-    DWORD n = testing() ? GetEnvironmentVariableW(L"AORTA_UPDATES", out, 300) : 0;
+    DWORD n = bar_testing() ? GetEnvironmentVariableW(L"AORTA_UPDATES", out, 300) : 0;
     if (n == 0 || n >= 300) (void)wcscpy_s(out, 300, HOME);
     return n > 0;
 }
@@ -212,8 +211,7 @@ void bar_update_ready(uint64_t host) {
     if (me) (void)SetWindowPos(me, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     (void)DwmFlush();
     (void)SetEvent(g_ready_ev);
-    HANDLE h = CreateThread(NULL, 256 * 1024, follow_on, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-    if (h) (void)CloseHandle(h);
+    (void)bar_spawn(follow_on, NULL, 256);
 }
 
 // ---- The older one, that goes ----
@@ -227,15 +225,14 @@ void bar_update_keep(uint64_t ends, uint64_t left, uint64_t whole) { g_keep[0] =
 
 static void start(LPTHREAD_START_ROUTINE f, void *arg) {
     if (InterlockedExchange(&g_busy, 1)) return;
-    HANDLE h = CreateThread(NULL, 512 * 1024, f, arg, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-    if (h) (void)CloseHandle(h); else (void)InterlockedExchange(&g_busy, 0);
+    if (!bar_spawn(f, arg, 512)) (void)InterlockedExchange(&g_busy, 0);
 }
 // `now`: the user asks. Otherwise once a day, and not while the PC is still starting.
 void bar_update_look(const uint8_t *mine, size_t len, uint32_t now) {
     wchar_t at[300];
     ULONGLONG t = GetTickCount64();
     if (g_busy || len >= sizeof g_mine) return;
-    if (!now && (t - g_began < SETTLE_MS || (g_looked && t - g_looked < DAY_MS) || (testing() && !base(at)))) return;
+    if (!now && (t - g_began < SETTLE_MS || (g_looked && t - g_looked < DAY_MS) || (bar_testing() && !base(at)))) return;
     memcpy(g_mine, mine, len);
     g_mine[len] = 0;
     g_looked = t;

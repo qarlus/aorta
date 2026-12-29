@@ -364,8 +364,7 @@ static DWORD WINAPI run(void *arg) {
 }
 
 void bar_tray_start(void) {
-    HANDLE t = CreateThread(NULL, 256 * 1024, run, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-    if (t) (void)CloseHandle(t);
+    (void)bar_spawn(run, NULL, 256);
 }
 
 // ---- For the Blood side ----

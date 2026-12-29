@@ -59,11 +59,7 @@ fn sync_shots(mut s: State, mut sh: ui.Window) needs { Shots, User32, ui.WindowH
         }
         next.push(Shot { info, small })
     }
-    for o in s.shots {
-        let kept = false
-        for n in next { if n.info.id == o.info.id { kept = true } }
-        if !kept && !o.small.is_none() { sh.release_image(o.small) }
-    }
+    let_go(mut sh, s.shots.map({ o => (o.info.id, o.small) }), next.map({ n => n.info.id }))
     s.shots = move next
     if fresh {
         s.shot = s.shots[0].info.id
@@ -87,7 +83,7 @@ fn sync_shots(mut s: State, mut sh: ui.Window) needs { Shots, User32, ui.WindowH
 /// The large picture is only there while the card is.
 fn sync_big_shot(mut s: State, mut sh: ui.Window) needs { Shots, ui.WindowHost } {
     let want = if s.open == .Shot { s.shot } else { 0u32 }
-    if !s.shot_big.is_none() { sh.release_image(s.shot_big); s.shot_big = ui.ImageId.none() }
+    drop_image(mut sh, mut s.shot_big)
     s.shot_big_of = want
     let .Some(i) = shot_with(s, want) else { return }
     let px: Vec<u8> = Vec.filled((i.big_w * i.big_h * 4u32).to_u64(), 0u8)

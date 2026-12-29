@@ -64,7 +64,7 @@ static DWORD WINAPI serve(void *arg) {
 // The `aorta` command: this program, marked as one for a terminal so that shells wait for it, in a folder that is in the PATH.
 static bool command_path(wchar_t out[MAX_PATH + 40]) {
     wchar_t dir[MAX_PATH];
-    if (GetEnvironmentVariableW(L"AORTA_DATA", NULL, 0)) return bar_data_path(L"aorta.exe", out, true);
+    if (bar_testing()) return bar_data_path(L"aorta.exe", out, true);
     DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", dir, MAX_PATH);
     return n && n < MAX_PATH && swprintf_s(out, MAX_PATH + 40, L"%s\\Microsoft\\WindowsApps\\aorta.exe", dir) > 0;
 }
@@ -128,8 +128,7 @@ static DWORD WINAPI command(void *arg) {
     return 0;
 }
 static void do_command(size_t what) {
-    HANDLE h = CreateThread(NULL, 256 * 1024, command, (void *)what, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-    if (h) (void)CloseHandle(h);
+    (void)bar_spawn(command, (void *)what, 256);
 }
 uint32_t bar_command(void) { return g_command != 0; }
 void bar_set_command(uint32_t on) { do_command(on ? 2 : 1); }
@@ -137,8 +136,7 @@ void bar_set_command(uint32_t on) { do_command(on ? 2 : 1); }
 void bar_orders_start(void) {
     if (g_done) return;
     if ((g_done = CreateEventW(NULL, TRUE, FALSE, NULL)) == NULL) return;
-    HANDLE h = CreateThread(NULL, 128 * 1024, serve, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-    if (h) (void)CloseHandle(h);
+    (void)bar_spawn(serve, NULL, 128);
     do_command(0);
 }
 // What somebody asks for, one word per line. 0: nothing.

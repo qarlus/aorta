@@ -207,7 +207,7 @@ fn heard(block: str, mut v: Vitals) -> bool {
     true
 }
 @export("aorta_vitals")
-pub fn aorta_vitals(block: [u8], mut v: Vitals) -> u32 { if heard(std.text.from_utf8_lossy(block), mut v) { 1u32 } else { 0u32 } }
+pub fn aorta_vitals(block: [u8], mut v: Vitals) -> u32 { flag(heard(std.text.from_utf8_lossy(block), mut v)) }
 @export("aorta_vitals_ask")
 pub fn aorta_vitals_ask(mut out: [u8]) -> u64 { hand(mut out, ASK) }
 

@@ -174,7 +174,7 @@ size_t bar_ended_read(uint8_t *out, size_t cap) {
 void bar_ended_show(void) {
     wchar_t path[MAX_PATH + 40];
     if (!bar_data_path(L"ended.txt", path, false)) return;
-    if (GetEnvironmentVariableW(L"AORTA_DATA", NULL, 0)) bar_link((const uint8_t *)"ended.txt", 9); else bar_open(path, true);
+    if (bar_testing()) bar_link((const uint8_t *)"ended.txt", 9); else bar_open(path, true);
 }
 // Kept, but no longer spoken of.
 void bar_ended_forget(void) {
@@ -185,7 +185,7 @@ void bar_ended_forget(void) {
 void bar_link(const uint8_t *text, size_t n) {
     wchar_t wide[2100], path[MAX_PATH + 40];
     if (n == 0 || n >= ARRAYSIZE(wide)) return;
-    if (GetEnvironmentVariableW(L"AORTA_DATA", NULL, 0)) { if (bar_data_path(L"opened.txt", path, true)) bar_write(path, text, n); return; }
+    if (bar_testing()) { if (bar_data_path(L"opened.txt", path, true)) bar_write(path, text, n); return; }
     int k = MultiByteToWideChar(CP_UTF8, 0, (const char *)text, (int)n, wide, ARRAYSIZE(wide) - 1);
     wide[k] = 0;
     if (k > 0) bar_open(wide, true);

@@ -41,7 +41,7 @@ fn release_in(text: str, mine: str) -> Option<Release> {
     let hex = std.bytes.of_str(words[1])
     let size = count_of(words, 2)
     if hex.len() != 64 || size < 100000 || size > MOST_BYTES { return .None }
-    let out = Release { size, newer: if is_newer(own, v) { 1u32 } else { 0u32 } }
+    let out = Release { size, newer: flag(is_newer(own, v)) }
     for i in 0..32u64 {
         let hi = hex_digit(hex[i * 2]) ?? return .None
         let lo = hex_digit(hex[i * 2 + 1]) ?? return .None

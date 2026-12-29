@@ -26,7 +26,7 @@ static bool take(void *who, const uint8_t *b, DWORD n) {
 static bool get(const char *host, const char *path, Text *out) {
     wchar_t url[900], base[200];
     // A test only ever asks a server of its own.
-    if (GetEnvironmentVariableW(L"AORTA_DATA", NULL, 0)) {
+    if (bar_testing()) {
         DWORD n = GetEnvironmentVariableW(L"AORTA_SKY", base, ARRAYSIZE(base));
         if (n == 0 || n >= ARRAYSIZE(base)) return false;
         if (wcscmp(base, L"real") == 0) (void)swprintf_s(base, ARRAYSIZE(base), L"https://%hs", host);
@@ -93,8 +93,7 @@ static DWORD WINAPI run(void *arg) {
 static void wake(void) {
     if (g_wake) { (void)SetEvent(g_wake); return; }
     g_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
-    HANDLE h = g_wake ? CreateThread(NULL, 256 * 1024, run, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL) : NULL;
-    if (h) (void)CloseHandle(h);
+    if (g_wake) (void)bar_spawn(run, NULL, 256);
 }
 
 void bar_sky_town(const uint8_t *path, size_t n) {

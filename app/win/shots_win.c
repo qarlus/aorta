@@ -25,7 +25,6 @@ static volatile LONG g_rev, g_dragging;
 static HWND g_me;
 static bool g_test;
 
-static void drop(void *p) { if (p) (void)IUnknown_Release((IUnknown *)p); }
 static void news(void) { (void)InterlockedIncrement(&g_rev); bar_changed(); }
 
 // ---- A picture of the screen ----
@@ -78,12 +77,12 @@ static uint8_t *scaled(IWICImagingFactory *f, IWICBitmapSource *from, const WICR
         || FAILED(IWICBitmapScaler_Initialize(s, (IWICBitmapSource *)c, w, h, WICBitmapInterpolationModeFant))
         || FAILED(IWICFormatConverter_Initialize(rgba, (IWICBitmapSource *)s, &GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, NULL, 0, WICBitmapPaletteTypeCustom))
         || FAILED(IWICFormatConverter_CopyPixels(rgba, NULL, w * 4, w * h * 4, px)))) { free(px); px = NULL; }
-    drop(rgba); drop(s); drop(c);
+    bar_drop(rgba); bar_drop(s); bar_drop(c);
     return px;
 }
 static IWICBitmapSource *converted(IWICImagingFactory *f, IWICBitmapSource *from, const GUID *to) {
     IWICFormatConverter *c = NULL;
-    if (SUCCEEDED(IWICImagingFactory_CreateFormatConverter(f, &c)) && FAILED(IWICFormatConverter_Initialize(c, from, to, WICBitmapDitherTypeNone, NULL, 0, WICBitmapPaletteTypeCustom))) { drop(c); c = NULL; }
+    if (SUCCEEDED(IWICImagingFactory_CreateFormatConverter(f, &c)) && FAILED(IWICFormatConverter_Initialize(c, from, to, WICBitmapDitherTypeNone, NULL, 0, WICBitmapPaletteTypeCustom))) { bar_drop(c); c = NULL; }
     return (IWICBitmapSource *)c;
 }
 static uint8_t *as_png(IWICImagingFactory *f, IWICBitmapSource *from, size_t *len) {
@@ -104,7 +103,7 @@ static uint8_t *as_png(IWICImagingFactory *f, IWICBitmapSource *from, size_t *le
         *len = (size_t)st.cbSize.QuadPart;
         if (FAILED(s->lpVtbl->Read(s, data, (ULONG)*len, &n)) || n != *len) { free(data); data = NULL; }
     }
-    drop(out); drop(e); drop(bgr); drop(s);
+    bar_drop(out); bar_drop(e); bar_drop(bgr); bar_drop(s);
     return data;
 }
 static bool put(UINT format, const void *data, size_t len, const void *more, size_t more_n) {
@@ -224,7 +223,7 @@ static void keep(RECT r) {
         to_board(png, len, px, w, h, s.path);
         (void)pictures(f, (IWICBitmapSource *)b, &s);
     }
-    drop(b); drop(f);
+    bar_drop(b); bar_drop(f);
     free(png);
     free(px);
     if (!s.big || !s.tiny) { forget(&s); return; }
@@ -450,7 +449,7 @@ static void copy_again(const Shot *s) {
         && SUCCEEDED(IWICBitmapSource_GetSize(all, &w, &h)) && w && h && w <= 30000 && h <= 30000 && (px = malloc((size_t)w * h * 4))
         && SUCCEEDED(IWICBitmapSource_CopyPixels(all, NULL, w * 4, w * h * 4, (BYTE *)px)) && (png = as_png(f, all, &len))) to_board(png, len, px, (int)w, (int)h, g_loose && s == &g_look ? L"" : s->path);
     free(png); free(px);
-    drop(all); drop(frame); drop(d); drop(f);
+    bar_drop(all); bar_drop(frame); bar_drop(d); bar_drop(f);
 }
 static bool opened(const wchar_t *how, const wchar_t *what, const wchar_t *with) { return (INT_PTR)ShellExecuteW(NULL, how, what, with, NULL, SW_SHOWNORMAL) > 32; }
 // A picture that was only looked at stays: it gets a file beside the screenshots.
@@ -504,7 +503,7 @@ static IDataObject *data_of(const wchar_t *files) {
     if (!ids) return NULL;
     for (const wchar_t *p = files; *p; p += wcslen(p) + 1) if ((ids[n] = ILCreateFromPathW(p))) n++;
     if (n && SUCCEEDED(SHCreateShellItemArrayFromIDLists(n, (PCIDLIST_ABSOLUTE *)ids, &all)) && FAILED(IShellItemArray_BindToHandler(all, NULL, &k_data, &IID_IDataObject, (void **)&data))) data = NULL;
-    drop(all);
+    bar_drop(all);
     for (UINT i = 0; i < n; i++) ILFree(ids[i]);
     free(ids);
     return data;
@@ -525,7 +524,7 @@ static void drag(const wchar_t *files, DWORD ui) {
             int n = sprintf_s(t, sizeof t, "drag %08lx %lu", (unsigned long)hr, (unsigned long)did);
             if (g_test && n > 0) (void)bar_noted("shot", (const uint8_t *)t, (size_t)n);
         }
-        drop(data);
+        bar_drop(data);
     }
     (void)InterlockedExchange(&g_dragging, 0);
     // The bar has seen the button go down but not up.
@@ -556,7 +555,7 @@ static bool look_at(const BarLook *l) {
     s.w = w;
     s.h = h;
     ok = ok && pictures(f, all, &s);
-    drop(all); drop(frame); drop(d); drop(f);
+    bar_drop(all); bar_drop(frame); bar_drop(d); bar_drop(f);
     if (!ok) { forget(&s); return false; }
     s.id = g_next++;
     AcquireSRWLockExclusive(&g_mu);
@@ -638,7 +637,7 @@ static DWORD WINAPI run(void *arg) {
     (void)OleInitialize(NULL);                    // More than COM: for dragging
     WNDCLASSW wc = { .lpfnWndProc = proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"AortaShots" };
     (void)RegisterClassW(&wc);
-    g_test = GetEnvironmentVariableW(L"AORTA_DATA", NULL, 0) != 0;
+    g_test = bar_testing();
     HWND me = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, L"AortaShots", L"Screenshot", WS_POPUP, 0, 0, 10, 10, NULL, NULL, wc.hInstance, NULL);
     if (!me) return 1;
     BOOL still = TRUE;
@@ -650,8 +649,7 @@ static DWORD WINAPI run(void *arg) {
     return 0;
 }
 void bar_shots_start(void) {
-    HANDLE t = CreateThread(NULL, 512 * 1024, run, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-    if (t) (void)CloseHandle(t);
+    (void)bar_spawn(run, NULL, 512);
 }
 bool bar_shots_ready(void) { return g_me != NULL; }
 

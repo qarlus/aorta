@@ -211,8 +211,8 @@ fn talk_heard(mut c: Call, mut told: Told, text: [u8]) -> str {
     }
     if cmd == "GET_GUILD" { put(mut c.place, one_line(text_in(d, "name"))); return "" }
     if cmd == "GET_VOICE_SETTINGS" || evt == "VOICE_SETTINGS_UPDATE" {
-        if (d.opt_bool("mute") catch { _ => .None }) is .Some(on) { c.mute = if on { 1u32 } else { 0u32 } }
-        if (d.opt_bool("deaf") catch { _ => .None }) is .Some(on) { c.deaf = if on { 1u32 } else { 0u32 } }
+        if (d.opt_bool("mute") catch { _ => .None }) is .Some(on) { c.mute = flag(on) }
+        if (d.opt_bool("deaf") catch { _ => .None }) is .Some(on) { c.deaf = flag(on) }
         return ""
     }
     if cmd != "DISPATCH" { return "" }
@@ -234,7 +234,7 @@ fn talk_heard(mut c: Call, mut told: Told, text: [u8]) -> str {
     if evt == "SPEAKING_START" || evt == "SPEAKING_STOP" {
         let channel = text_in(d, "channel_id")
         let i = person_at(c, text_in(d, "user_id"))
-        if i < CALL_MOST && (channel.len() == 0 || channel == name_of(c.channel)) { c.people[i].talks = if evt == "SPEAKING_START" { 1u32 } else { 0u32 } }
+        if i < CALL_MOST && (channel.len() == 0 || channel == name_of(c.channel)) { c.people[i].talks = flag(evt == "SPEAKING_START") }
         return ""
     }
     if evt == "VOICE_STATE_CREATE" || evt == "VOICE_STATE_UPDATE" { seat(mut c, person_in(d), evt == "VOICE_STATE_CREATE"); return "" }

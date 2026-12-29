@@ -16,12 +16,11 @@ static volatile LONG g_rev = 1, g_want;
 static HANDLE g_wake;
 static volatile LONG g_light, g_accent = 0x4a9eff, g_base = 0x0c0c0e;
 
-static void drop(void *p) { if (p) (void)IUnknown_Release((IUnknown *)p); }
-static bool test_has(const wchar_t *name, wchar_t *out, DWORD cap) { return GetEnvironmentVariableW(L"AORTA_DATA", NULL, 0) && GetEnvironmentVariableW(name, out, cap); }
+static bool test_has(const wchar_t *name, wchar_t *out, DWORD cap) { return bar_testing() && GetEnvironmentVariableW(name, out, cap); }
 
 static uint32_t windows_light(void) {
     DWORD light = 0, n = sizeof light;
-    if (GetEnvironmentVariableW(L"AORTA_DATA", NULL, 0)) { wchar_t t[8]; return test_has(L"AORTA_LIGHT", t, 8) && t[0] == L'1'; }
+    if (bar_testing()) { wchar_t t[8]; return test_has(L"AORTA_LIGHT", t, 8) && t[0] == L'1'; }
     (void)RegGetValueW(HKEY_CURRENT_USER, k_theme, L"SystemUsesLightTheme", RRF_RT_REG_DWORD, NULL, &light, &n);
     return light != 0;
 }
@@ -66,13 +65,13 @@ static bool colour_of(const wchar_t *path, uint32_t *out) {
         && SUCCEEDED(IWICImagingFactory_CreateFormatConverter(f, &c)) && SUCCEEDED(IWICFormatConverter_Initialize(c, (IWICBitmapSource *)s, &GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, NULL, 0, WICBitmapPaletteTypeCustom))
         && SUCCEEDED(IWICFormatConverter_CopyPixels(c, NULL, SIDE * 4, SIDE * SIDE * 4, px));
     if (ok) *out = main_colour(px, SIDE * SIDE);
-    drop(c); drop(s); drop(frame); drop(d); drop(f);
+    bar_drop(c); bar_drop(s); bar_drop(frame); bar_drop(d); bar_drop(f);
     free(px);
     return ok;
 }
 static bool wallpaper(uint32_t *out) {
     wchar_t path[MAX_PATH + 80] = { 0 }, copy[MAX_PATH + 80];
-    if (GetEnvironmentVariableW(L"AORTA_DATA", NULL, 0)) return test_has(L"AORTA_WALL", path, ARRAYSIZE(path)) && colour_of(path, out);
+    if (bar_testing()) return test_has(L"AORTA_WALL", path, ARRAYSIZE(path)) && colour_of(path, out);
     DWORD n = sizeof path;
     (void)RegGetValueW(HKEY_CURRENT_USER, k_desk, L"WallPaper", RRF_RT_REG_SZ, NULL, path, &n);
     if (path[0]) {
@@ -159,8 +158,7 @@ static void start(void) {
     g_now.light = windows_light();
     if (remembered(&rgb)) { g_now.wall = rgb; g_now.seen = 1; }
     g_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
-    HANDLE t = g_wake ? CreateThread(NULL, 256 * 1024, run, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL) : NULL;
-    if (t) (void)CloseHandle(t);
+    if (g_wake) (void)bar_spawn(run, NULL, 256);
 }
 uint32_t bar_hue_rev(void) { return (uint32_t)g_rev; }
 void bar_hue(BarHue *o) {

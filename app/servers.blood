@@ -345,7 +345,7 @@ fn look_around(status: [u8], config: str, book: str, history: str, now: i64) -> 
 
     let devices: Vec<Way> = []
     for p in net.peers {
-        let w = Way { row: FarRow { id: id_of(1u32, p.full), online: if p.online { 1u32 } else { 0u32 }, ago: p.ago, slow: if p.slow { 1u32 } else { 0u32 }, kind: p.os } }
+        let w = Way { row: FarRow { id: id_of(1u32, p.full), online: flag(p.online), ago: p.ago, slow: flag(p.slow), kind: p.os } }
         put(mut w.row.name, p.name)
         put(mut w.row.more, p.ip)
         devices.push(w)
@@ -380,7 +380,7 @@ fn look_around(status: [u8], config: str, book: str, history: str, now: i64) -> 
         if c.0 is .Some(p) {
             // A device counts as a server if it has a shell to sign in to, or somebody does.
             if !p.shell && c.1.is_none() && !logins.any({ l => named(l, names) }) { continue }
-            w.row = FarRow { id: id_of(2u32, p.full), online: if p.online { 1u32 } else { 0u32 }, ago: p.ago, slow: if p.slow { 1u32 } else { 0u32 } }
+            w.row = FarRow { id: id_of(2u32, p.full), online: flag(p.online), ago: p.ago, slow: flag(p.slow) }
             put(mut w.row.name, p.name)
             put(mut w.row.more, p.ip)
         } else if c.1 is .Some(h) {
@@ -450,9 +450,9 @@ fn machines_in(text: [u8]) -> Option<Vec<Way>> {
         if !plain(target) { continue }
         let st = text_in(c, "status")
         let at = if same(st, "running") { 0u32 } else if same(st, "standby") || same(st, "suspended") { 1u32 } else if same(st, "hibernated") { 2u32 } else if same(st, "stopped") { 3u32 } else { 4u32 }
-        let w = Way { row: FarRow { id: id_of(3u32, target), kind: at, online: if at == 0u32 { 1u32 } else { 0u32 }, ready: if at != 3u32 { 1u32 } else { 0u32 } } }
+        let w = Way { row: FarRow { id: id_of(3u32, target), kind: at, online: flag(at == 0u32), ready: flag(at != 3u32) } }
         let url = site(text_in(c, "url"))
-        w.row.site = if url.len() > 0 { 1u32 } else { 0u32 }
+        w.row.site = flag(url.len() > 0)
         put(mut w.url, url)
         put(mut w.target, target)
         put(mut w.row.name, name)

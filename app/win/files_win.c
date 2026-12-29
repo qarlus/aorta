@@ -23,7 +23,6 @@ static size_t g_len;
 static volatile LONG g_rev;
 static HANDLE g_wake;
 
-static void drop(void *p) { if (p) (void)IUnknown_Release((IUnknown *)p); }
 
 static IDBCreateCommand *connect_index(void) {
     IDBInitialize *db = NULL;
@@ -31,7 +30,7 @@ static IDBCreateCommand *connect_index(void) {
     IDBCreateCommand *c = NULL;
     if (SUCCEEDED(CoCreateInstance(&k_index, NULL, CLSCTX_INPROC_SERVER, &k_init, (void **)&db)) && SUCCEEDED(IDBInitialize_Initialize(db))
         && SUCCEEDED(IDBInitialize_QueryInterface(db, &k_sessions, (void **)&s))) (void)IDBCreateSession_CreateSession(s, NULL, &k_commands, (IUnknown **)&c);
-    drop(s); drop(db);
+    bar_drop(s); bar_drop(db);
     return c;
 }
 static bool newer(uint32_t than) { AcquireSRWLockShared(&g_mu); bool yes = g_asked != than; ReleaseSRWLockShared(&g_mu); return yes; }
@@ -68,7 +67,7 @@ static size_t query(IDBCreateCommand *index, const wchar_t *sql, uint32_t turn, 
         }
         (void)IAccessor_ReleaseAccessor(a, h, NULL);
     }
-    drop(a); drop(r); drop(t);
+    bar_drop(a); bar_drop(r); bar_drop(t);
     return n;
 }
 
@@ -93,7 +92,7 @@ static DWORD WINAPI run(void *arg) {
             if (index) n = query(index, sql, turn, out);
             if (!newer(turn) && ROOM - n > 64 * 1024 / 2) { out[n++] = 1; out[n++] = '\n'; n += bar_drives_find(words, out + n, ROOM - n); }
         } else if (index) {                       // Start has closed: what this needed goes.
-            drop(index);
+            bar_drop(index);
             index = NULL;
             CoFreeUnusedLibrariesEx(0, 0);
         }
@@ -119,8 +118,7 @@ void bar_file_ask(const uint8_t *sql, size_t len, const uint8_t *words, size_t w
     if (!g_wake) {
         if (!w[0]) return;
         g_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
-        HANDLE h = g_wake ? CreateThread(NULL, 256 * 1024, run, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL) : NULL;
-        if (h) (void)CloseHandle(h);
+        if (g_wake) (void)bar_spawn(run, NULL, 256);
     }
     AcquireSRWLockExclusive(&g_mu);
     if (wcscmp(w, g_ask) != 0) {
@@ -155,7 +153,7 @@ static DWORD WINAPI reveal(void *arg) {
 }
 // Shows a file in its folder.
 void bar_file_show(const uint8_t *path, size_t len) {
-    if (GetEnvironmentVariableW(L"AORTA_DATA", NULL, 0)) {
+    if (bar_testing()) {
         wchar_t at[MAX_PATH + 40];                // In a test it is only written down.
         char *text = malloc(len + 5);
         if (text && bar_data_path(L"opened.txt", at, true)) { memcpy(text, "show ", 5); memcpy(text + 5, path, len); bar_write(at, text, len + 5); }
@@ -165,8 +163,7 @@ void bar_file_show(const uint8_t *path, size_t len) {
     wchar_t *w = calloc(PATH, sizeof *w);
     if (!w || !len || MultiByteToWideChar(CP_UTF8, 0, (const char *)path, (int)len, w, PATH - 1) <= 0) { free(w); return; }
     (void)AllowSetForegroundWindow(ASFW_ANY);
-    HANDLE h = CreateThread(NULL, 512 * 1024, reveal, w, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-    if (h) (void)CloseHandle(h); else free(w);
+    if (!bar_spawn(reveal, w, 512)) free(w);
 }
 
 // ---- Files that were open lately ----
@@ -184,7 +181,7 @@ static size_t read_recent(char *out, size_t cap) {
     wchar_t dir[MAX_PATH + 40], path[2 * MAX_PATH + 48], to[PATH];
     size_t n = 0;
     uint32_t count = 0, given = 0;
-    if (GetEnvironmentVariableW(L"AORTA_DATA", NULL, 0)) { if (!bar_data_path(L"recent", dir, false)) return 0; }
+    if (bar_testing()) { if (!bar_data_path(L"recent", dir, false)) return 0; }
     else if (FAILED(SHGetFolderPathW(NULL, CSIDL_RECENT, NULL, SHGFP_TYPE_CURRENT, dir))) return 0;
     Link *v = malloc(LINKS * sizeof *v);
     WIN32_FIND_DATAW f;
@@ -217,7 +214,7 @@ static size_t read_recent(char *out, size_t cap) {
             given++;
         }
     }
-    drop(p); drop(l);
+    bar_drop(p); bar_drop(l);
     free(v);
     return n;
 }
@@ -249,8 +246,7 @@ void bar_recent_ask(uint32_t on) {
         return;
     }
     if (InterlockedExchange(&g_recent_busy, 1)) return;
-    HANDLE t = CreateThread(NULL, 512 * 1024, recent, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-    if (t) (void)CloseHandle(t); else (void)InterlockedExchange(&g_recent_busy, 0);
+    if (!bar_spawn(recent, NULL, 512)) (void)InterlockedExchange(&g_recent_busy, 0);
 }
 uint32_t bar_recent_rev(void) { return (uint32_t)g_recent_rev; }
 size_t bar_recent(uint8_t *out, size_t cap) {

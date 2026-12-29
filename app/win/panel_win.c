@@ -9,6 +9,12 @@
 extern uint64_t blood_ui_win_set_layer_frame(uint64_t host, int32_t x, int32_t y, uint32_t w_pt, uint32_t h_pt);
 extern uint64_t blood_ui_win_hwnd(uint64_t host);
 
+bool bar_spawn(LPTHREAD_START_ROUTINE f, void *arg, uint32_t stack_kb) {
+    HANDLE t = CreateThread(NULL, stack_kb * 1024, f, arg, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+    if (t) (void)CloseHandle(t);
+    return t != NULL;
+}
+
 static HWND g_me, g_before;
 static volatile LONG g_left, g_front_rev;
 static bool g_open, g_under;
@@ -139,8 +145,7 @@ void bar_do(uint32_t what) {
     char t[12];
     int n = sprintf_s(t, sizeof t, "%u", what);
     if (n > 0 && bar_noted("do", (const uint8_t *)t, (size_t)n)) return;
-    HANDLE h = CreateThread(NULL, 256 * 1024, act, (void *)(size_t)what, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-    if (h) (void)CloseHandle(h);
+    (void)bar_spawn(act, (void *)(size_t)what, 256);
 }
 
 // ---- The files Blood reads and writes: text, so they can be read and changed without the bar. ----

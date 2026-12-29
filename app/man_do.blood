@@ -593,8 +593,8 @@ fn file_of(m: Man, l: ManLine) -> u32 { if l.kind == 4u32 { m.starts[l.at].file 
 // ---- What it remembers ----
 
 fn man_text(m: Man) -> str {
-    let out = "page = ${m.first_page}\r\nspeed = ${m.speed}\r\ntop = ${if m.top { 1u32 } else { 0u32 }}\r\ncores = ${if m.per_core { 1u32 } else { 0u32 }}\r\ntree = ${if m.tree { 1u32 } else { 0u32 }}\r\n"
-    for i in 0..T_MANY { out.push("sort${i} = ${m.sort[i]}\r\ndown${i} = ${if m.down[i] { 1u32 } else { 0u32 }}\r\ncols${i} = ${m.shown[i]}\r\n") }
+    let out = "page = ${m.first_page}\r\nspeed = ${m.speed}\r\ntop = ${flag(m.top)}\r\ncores = ${flag(m.per_core)}\r\ntree = ${flag(m.tree)}\r\n"
+    for i in 0..T_MANY { out.push("sort${i} = ${m.sort[i]}\r\ndown${i} = ${flag(m.down[i])}\r\ncols${i} = ${m.shown[i]}\r\n") }
     for i in 0..4u64 { out.push("place${i} = ${std.f32.round(m.place[i]).to_i64()}\r\n") }
     out
 }
@@ -720,7 +720,7 @@ fn man_do(mut m: Man, what: u32, sure: bool, only: bool) needs { Tasks, Apps, Fi
     }
     else if what >= D_SVC_START && what <= D_SVC_AGAIN && l.kind == 3u32 { Tasks.service(what - D_SVC_START + 1u32, std.bytes.of_str(name_of(m.services[l.at].name))) }
     else if what == D_SVC_ALL { Tasks.run(0u32, std.bytes.of_str("services.msc")) }
-    else if (what == D_ON || what == D_OFF) && l.kind == 4u32 { Tasks.start_set(m.starts[l.at].id, if what == D_ON { 1u32 } else { 0u32 }) }
+    else if (what == D_ON || what == D_OFF) && l.kind == 4u32 { Tasks.start_set(m.starts[l.at].id, flag(what == D_ON)) }
     else if what == D_WHERE && l.kind == 4u32 { Files.show(std.bytes.of_str(name_of(m.starts[l.at].path))) }
     else if (what == D_LEAVE || what == D_SIGN_OUT) && l.kind == 5u32 { Tasks.session(what - D_LEAVE + 1u32, m.sessions[l.at].id) }
     else if what == D_ACCOUNTS { Tasks.run(0u32, std.bytes.of_str("ms-settings:otherusers")) }
@@ -840,7 +840,7 @@ fn man_on(mut m: Man, move msg: Msg, mut c: ui.Cmds<Msg>) needs { Tasks, Apps, F
         .Run => { m.dialog = 2u32; m.menu = 0u32; m.run_text = ""; m.focus = 2u32 }
         .RunText { text } => { m.run_text = move text }
         .RunAdmin => { m.run_admin = !m.run_admin }
-        .RunGo => if m.run_text.trim().len() > 0 { Tasks.run(if m.run_admin { 1u32 } else { 0u32 }, std.bytes.of_str(m.run_text.trim())); m.dialog = 0u32 }
+        .RunGo => if m.run_text.trim().len() > 0 { Tasks.run(flag(m.run_admin), std.bytes.of_str(m.run_text.trim())); m.dialog = 0u32 }
         .Core { ix } => { m.cores = m.cores ^ (1u64 << ix) }
         .CoresAll => { m.cores = if m.cores == m.cores_all { 0 } else { m.cores_all } }
         .CoresGo => if m.cores != 0 { m.dialog = 0u32; if chosen_line(m) is .Some(l) { for p in each_of(m, l) { Tasks.act(D_CORES, p.pid, p.born, m.cores) } } }
@@ -849,7 +849,7 @@ fn man_on(mut m: Man, move msg: Msg, mut c: ui.Cmds<Msg>) needs { Tasks, Apps, F
         .Top => { m.top = !m.top; man_save(m) }
         .PerCore => { m.per_core = !m.per_core; man_save(m) }
         .Look { id } => { m.look = id }
-        .Turn { key, on } => for s in m.starts { if hash_of("${name_of(s.name)}/${s.from}") == key { m.chosen = key; Tasks.start_set(s.id, if on { 1u32 } else { 0u32 }) } }
+        .Turn { key, on } => for s in m.starts { if hash_of("${name_of(s.name)}/${s.from}") == key { m.chosen = key; Tasks.start_set(s.id, flag(on)) } }
         .Admin => if Tasks.admin() != 0u32 { m.leave = true; c.quit() }
         .Old => Sys.act(8u32)
     }
@@ -881,7 +881,7 @@ fn task_manager() needs { Looks, Tasks, Apps, Files, Sys, User32, Far, ui.Window
         { w, m, mut v => man_draw(w, m, mut v) },
         { mut m, move x, mut c => man_on(mut m, move x, mut c) },
     ) {
-        Tasks.host(r.window_handle(.Man), if m.top { 1u32 } else { 0u32 })
+        Tasks.host(r.window_handle(.Man), flag(m.top))
         let was = (m.place[2], m.place[3])
         let _ = Tasks.place(mut m.place)
         if was.0 != m.place[2] || was.1 != m.place[3] { m.first = std.num.min<u64>(m.first, last_first(m)); r.invalidate(.Man) }

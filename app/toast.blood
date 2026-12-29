@@ -192,7 +192,7 @@ fn toast_in(b: [u8]) -> Toast {
         } else if name == "image" && seen {
             let what = std.text.ascii_lower_str(xml_value(b, n, end, "placement") ?? "")
             if t.picture[0] == 0u8 && (what == "applogooverride" || (old && what.len() == 0)) && whole(mut t.picture, xml_value(b, n, end, "src") ?? "") {
-                t.round = if std.text.ascii_lower_str(xml_value(b, n, end, "hint-crop") ?? "") == "circle" { 1u32 } else { 0u32 }
+                t.round = flag(std.text.ascii_lower_str(xml_value(b, n, end, "hint-crop") ?? "") == "circle")
             }
         } else if name == "input" {
             if field.len() == 0 && (xml_value(b, n, end, "type") ?? "") == "text" {

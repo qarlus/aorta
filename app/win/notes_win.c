@@ -22,7 +22,6 @@ typedef struct Any { void **v; } Any;             // Slots 0 to 2 are IUnknown, 
 #define CALL(o, slot, ...) (((HRESULT (STDMETHODCALLTYPE *)(void *, ##__VA_ARGS__))(o)->v[slot]))
 static const GUID k_statics = { 0xff6123cf, 0x4386, 0x4aa3, { 0xb7, 0x3d, 0xb8, 0x04, 0xe5, 0xb6, 0x3b, 0x23 } };
 static const GUID k_async = { 0x00000036, 0x0000, 0x0000, { 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
-static void drop(Any *o) { if (o) (void)((ULONG (STDMETHODCALLTYPE *)(void *))o->v[2])(o); }
 
 static HRESULT request_access(Any *l, Any **op) { return CALL(l, 6, Any **)(l, op); }
 static bool allowed(Any *l) { int32_t s = 0; return SUCCEEDED(CALL(l, 7, int32_t *)(l, &s)) && s == 1; }
@@ -40,7 +39,7 @@ static bool finished(Any *op, DWORD most) {
         (void)MsgWaitForMultipleObjects(0, NULL, FALSE, 5, QS_SENDMESSAGE);
         (void)PeekMessageW(&m, NULL, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
     }
-    drop(info);
+    bar_drop(info);
     return status == 1;
 }
 
@@ -364,10 +363,10 @@ static bool look(Any *l, uint32_t *ids, uint32_t *count) {
         Any *one = NULL;
         uint32_t id = 0;
         if (SUCCEEDED(CALL(list, 6, uint32_t, Any **)(list, i, &one)) && one && SUCCEEDED(CALL(one, 8, uint32_t *)(one, &id))) ids[(*count)++] = id;
-        drop(one);
+        bar_drop(one);
     }
-    drop(list);
-    drop(op);
+    bar_drop(list);
+    bar_drop(op);
     return ok;
 }
 
@@ -445,9 +444,9 @@ static DWORD WINAPI run(void *arg) {
     (void)WindowsCreateStringReference(k_class, ARRAYSIZE(k_class) - 1, &hd, &name);
     bool fake = pretend();
     if (!fake && (FAILED(RoGetActivationFactory(name, &k_statics, (void **)&st)) || FAILED(CALL(st, 6, Any **)(st, &l)) || !l)) return 1;
-    drop(st);
+    bar_drop(st);
     // Windows asks the user the first time, or says no by itself. Settings, Privacy, Notifications changes it.
-    if (!fake && !allowed(l) && SUCCEEDED(request_access(l, &op)) && op) { (void)finished(op, 60000); drop(op); }
+    if (!fake && !allowed(l) && SUCCEEDED(request_access(l, &op)) && op) { (void)finished(op, 60000); bar_drop(op); }
     uint64_t seen = 0, told = 0;
     uint32_t count = 0, late = 0;
     for (;;) {

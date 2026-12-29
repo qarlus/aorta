@@ -110,8 +110,7 @@ void bar_drives(uint32_t how) {
     if (how == 0) { if (!InterlockedExchange(&g_off, 1) && bar_data_path(L"files.idx", to, false)) (void)DeleteFileW(to); g_walked = 0; return; }
     (void)InterlockedExchange(&g_off, 0);
     if (how < 2 || (g_walked && GetTickCount64() - g_walked < OLD_MS) || InterlockedExchange(&g_walking, 1)) return;
-    HANDLE h = CreateThread(NULL, 512 * 1024, run, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-    if (h) (void)CloseHandle(h); else (void)InterlockedExchange(&g_walking, 0);
+    if (!bar_spawn(run, NULL, 512)) (void)InterlockedExchange(&g_walking, 0);
 }
 
 // What is there for `words`, a line each. The list is looked through where it is, so it takes no memory of ours.

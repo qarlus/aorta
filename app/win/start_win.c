@@ -125,8 +125,7 @@ static DWORD WINAPI work(void *arg) {
     return 0;
 }
 static void on_its_own(size_t what) {
-    HANDLE t = CreateThread(NULL, 256 * 1024, work, (void *)what, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-    if (t) (void)CloseHandle(t);
+    (void)bar_spawn(work, (void *)what, 256);
 }
 void bar_starts_look(void) { on_its_own(0); }
 uint32_t bar_starts(void) { return g_starts != 0; }

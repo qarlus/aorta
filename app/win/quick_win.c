@@ -193,11 +193,10 @@ void bar_quick_want(uint32_t on) {
         wchar_t t[16] = L"";
         started = true;
         (void)GetEnvironmentVariableW(L"AORTA_QUICK", t, 16);
-        if (GetEnvironmentVariableW(L"AORTA_DATA", NULL, 0) && wcscmp(t, L"real") != 0) g_test = wcscmp(t, L"none") == 0 ? 2 : 1;
+        if (bar_testing() && wcscmp(t, L"real") != 0) g_test = wcscmp(t, L"none") == 0 ? 2 : 1;
         if (g_test == 1) { g_now = (BarQuick){ 0.7f, 1, 1, 2 }; (void)InterlockedIncrement(&g_rev); }
         g_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
-        HANDLE h = g_wake ? CreateThread(NULL, 256 * 1024, run, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL) : NULL;
-        if (h) (void)CloseHandle(h);
+        if (g_wake) (void)bar_spawn(run, NULL, 256);
     }
     if (g_on == (on != 0)) return;
     AcquireSRWLockExclusive(&g_mu);

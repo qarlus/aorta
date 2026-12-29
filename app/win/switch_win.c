@@ -434,7 +434,7 @@ static DWORD WINAPI run(void *up) {
     WNDCLASSW wc = { .lpfnWndProc = proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"AortaSwitch", .hCursor = LoadCursorW(NULL, IDC_ARROW) };
     (void)CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     (void)RegisterClassW(&wc);
-    g_test = GetEnvironmentVariableW(L"AORTA_DATA", NULL, 0) != 0; // On a desktop of its own, where there is neither Alt nor a picture
+    g_test = bar_testing(); // On a desktop of its own, where there is neither Alt nor a picture
     HWND me = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, L"AortaSwitch", L"Open windows", WS_POPUP, 0, 0, 10, 10, NULL, NULL, wc.hInstance, NULL);
     if (me) {
         DWORD rounded = 2;                        // DWMWA_WINDOW_CORNER_PREFERENCE

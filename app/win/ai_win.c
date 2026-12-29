@@ -22,7 +22,7 @@ static HANDLE g_wake;
 // AORTA_AI: in a test, a program that plays all of the tools. "real": the user's own tools after all.
 static bool testing(wchar_t fake[MAX_PATH]) {
     fake[0] = 0;
-    if (GetEnvironmentVariableW(L"AORTA_DATA", NULL, 0) == 0) return false;
+    if (!bar_testing()) return false;
     DWORD n = GetEnvironmentVariableW(L"AORTA_AI", fake, MAX_PATH);
     if (n >= MAX_PATH) fake[0] = 0;
     return wcscmp(fake, L"real") != 0;
@@ -218,11 +218,6 @@ static void talk(int k, wchar_t *line, const wchar_t *dir, const wchar_t *extra,
     free(h.t);
 }
 
-static int64_t now_s(void) {
-    FILETIME f;
-    GetSystemTimeAsFileTime(&f);
-    return (int64_t)(((uint64_t)f.dwHighDateTime << 32 | f.dwLowDateTime) / 10000000) - 11644473600;
-}
 // Vibe keeps a folder for every conversation in its home. Ours are empty but for a note of its own, and of no use to anybody.
 static void tidy(const wchar_t *dir, int deep) {
     wchar_t one[MAX_PATH * 2];
@@ -277,7 +272,7 @@ static void ask(int k, BarUsage *u) {
         uint8_t *b = NULL;
         if (test) { if (bar_data_path(L"tokens.json", home, false)) b = read_all(home, &n); }
         else if (under(L"USERPROFILE", L".t3\\caches\\claudeAgent.json", exe)) b = read_all(exe, &n);
-        if (b) (void)aorta_ai_tokens(b, n, now_s(), u);
+        if (b) (void)aorta_ai_tokens(b, n, bar_now_s(), u);
         free(b);
     }
 }
@@ -314,7 +309,7 @@ static DWORD WINAPI look(void *arg) {
             ULONGLONG now = GetTickCount64(), slow = k == VIBE ? 3 : 1, due = asked[k] ? asked[k] + (want == 2 ? SEEN_MS : REST_MS) * slow : 0;
             LASTINPUTINFO in = { .cbSize = sizeof in };
             // Something has reset since: what we know is old.
-            int64_t t = now_s();
+            int64_t t = bar_now_s();
             for (uint32_t j = 0; j < g_all[k].n; j++) if (g_all[k].limits[j].resets > g_all[k].asked && g_all[k].limits[j].resets + 15 < t && asked[k] + SEEN_MS < now) due = 0;
             if (again & 1 << k && asked[k] + SOON_MS < now) due = 0;
             // Nobody is there to see it.
@@ -324,7 +319,7 @@ static DWORD WINAPI look(void *arg) {
                 busy(k, true);
                 ask(k, &u);
                 asked[k] = GetTickCount64();
-                u.asked = now_s();
+                u.asked = bar_now_s();
                 local(u.until, u.until_at);
                 for (uint32_t j = 0; j < u.n; j++) local(u.limits[j].resets, u.limits[j].at);
                 AcquireSRWLockExclusive(&g_mu);
@@ -353,14 +348,13 @@ void bar_ai_want(uint32_t what, uint32_t which) {
     if (same && g_wake) return;
     if (g_wake) { (void)SetEvent(g_wake); return; }
     g_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
-    HANDLE h = g_wake ? CreateThread(NULL, 512 * 1024, look, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL) : NULL;
-    if (h) (void)CloseHandle(h);
+    if (g_wake) (void)bar_spawn(look, NULL, 512);
 }
 void bar_ai_again(void) {
     (void)InterlockedExchange(&g_again, (1 << N) - 1);
     if (g_wake) (void)SetEvent(g_wake);
 }
-int64_t bar_ai_now(void) { return now_s(); }
+int64_t bar_ai_now(void) { return bar_now_s(); }
 uint32_t bar_ai_rev(void) {
     AcquireSRWLockShared(&g_mu);
     uint32_t r = g_rev;

@@ -1,0 +1,564 @@
+namespace aorta
+
+/// A key the bar answers instead of Windows. Same numbers as in `win/bar_win.h`.
+fn pressed(s: State, key: u32) -> Msg {
+    if key == 1u32 { return .Show { panel: .Start } }
+    if key == 2u32 { return .Show { panel: .Controls } }
+    if key == 3u32 { return if has(s, P_BELL) { .Bell } else { .None } }
+    if key == 4u32 { return if s.tray.len() > 0 { .Show { panel: .Tray } } else { .None } }
+    if key == 5u32 { return .Clips }
+    if key == 6u32 { return .ManOpen }
+    let at = (key % 10u32).to_u64()
+    if key >= 10u32 && at < s.tasks.len() { return .Task { id: s.tasks[at].info.id, what: flag(key >= 20u32), ix: 0 } }
+    .None
+}
+
+fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky, User32, Sys, Apps, Desk, Clips, Net, Far, Files, Update, Ai, T3, Talk, Log, Cli, Tasks } {
+    match m {
+        .None => {}
+        .Man { .. } => {}
+        .ManOpen => { s.open = .None; Tasks.open() }
+        .ShotTake => {
+            s.open = .None
+            Shots.take(SHOT_SOON)
+        }
+        .Shot { id, what } => {
+            Shots.act(id, what)
+            if what == SHOT_FORGET || what == SHOT_DELETE {
+                // From the list of what was copied, and back to it.
+                if id == s.look.id { s.open = .Home; s.home_tab = 0 }
+            } else if what != SHOT_SAVE { s.open = .None }
+        }
+        .ShotPick { id } => { s.shot = id }
+        .ShotDrag { id } => if !s.shot_drag {
+            // The card would be in the way of where it is going.
+            s.open = .None
+            s.shot_drag = true
+            Shots.drag(id)
+        }
+        .Step { way } => {
+            let next = step(mut s, way)
+            if !(next is .None) { c.send(move next) }
+        }
+        .Press => c.send(press(s))
+        .Update { go } => if go { Update.go() } else { Update.look(std.bytes.of_str(VERSION), 1u32) }
+        .Focus => c.focus(if s.open == .Answer { answer_id() } else if s.open == .Home { seek_id() } else if s.open == .Controls { pass_id() } else { search_id() })
+        .Hover { id, x } => {
+            s.hover = id
+            Apps.peek(id, x, 0u32)
+        }
+        .Clips => {
+            s.open = if s.open == .Home && s.home_tab == 0 { .None } else { .Home }
+            s.home_tab = 0
+            s.clip_paste = true
+            s.clip_at = 0
+            s.clip_query = ""
+            Clips.find(std.bytes.of_str(""))
+            s.focus = true
+        }
+        .ClipFind { text } => {
+            s.clip_query = move text
+            s.clip_at = 0
+            Clips.find(std.bytes.of_str(s.clip_query))
+        }
+        .ClipMove { by } => { s.clip_at = std.num.clamp<i64>(s.clip_at.to_i64() + by, 0, std.num.max<i64>(s.clips.len().to_i64() - 1, 0)).to_u64() }
+        .ClipRun => if s.clip_at < s.clips.len() {
+            Clips.act(s.clips[s.clip_at].info.id, flag(s.clip_paste))
+            s.open = .None
+        }
+        .ClipUse { id } => {
+            Clips.act(id, flag(s.clip_paste))
+            s.open = .None
+        }
+        .ClipDrag { id } => if !s.shot_drag {
+            s.open = .None
+            s.shot_drag = true
+            Clips.drag(id)
+        }
+        .Clip { id, what } => Clips.act(id, what)
+        .Day { day } => {
+            s.day = day
+            if day == 0 { s.month = 0 }
+        }
+        .EventDraft { text } => { s.event_draft = move text }
+        .EventAdd => {
+            let e = event_of(s.event_draft, chosen_day(s), today_of(s))
+            if e.text.len() > 0 {
+                s.day = e.day
+                add_event(mut s, move e)
+                save_events(s)
+                s.event_draft = ""
+            }
+        }
+        .EventDrop { ix } => if ix < s.events.len() {
+            let _ = try s.events.remove(ix)
+            save_events(s)
+        }
+        .Set { which, to } => {
+            set_pref(mut s, which, to)
+            use_prefs(mut s)
+            look(mut s)
+            if which == P_WEATHER { ask_sky(s) }
+            if which == P_DRIVES && to == 0u32 { Files.drives(0u32) }
+        }
+        .Page { page } => {
+            s.page = page
+            s.pass = ""
+            s.pairing = 0u32
+            s.town_draft = ""
+            Sky.find([])
+            if page == PAGE_ABOUT { read_ended(mut s) }
+        }
+        .Ended { what } => {
+            if s.ended is .Some(e) {
+                if what == 0u32 { Log.show() } else if what == 1u32 { Clips.copy(std.bytes.of_str(e.log)) } else if what == 2u32 { Log.link(std.bytes.of_str(report_link(e))) }
+            }
+            if what == 3u32 {
+                Log.forget()
+                s.ended = .None
+            }
+        }
+        .SetUp { page } => {
+            s.page = page
+            c.send(.HomeTab { to: 2 })
+        }
+        .AiAgain => Ai.again()
+        .Thread { ix } => if ix < s.agents.len() {
+            s.agents[ix].fresh = 0u32
+            T3.open(std.bytes.of_str(name_of(s.agents[ix].id)), s.agents[ix].site)
+            s.open = .None
+        }
+        .T3Drop { site } => {
+            if site.to_u64() < s.sites.len() {
+                let mark = "${name_of(s.sites[site.to_u64()].id)}/"
+                s.todo = s.todo.filter({ t => !t.from.starts_with(mark) })
+                s.gone = s.gone.filter({ t => !t.from.starts_with(mark) })
+                save(s)
+            }
+            T3.drop(site)
+        }
+        .AiKeyDrop => { let _ = Ai.key([]); s.go_key = false }
+        .Drag { id, by, done } => {
+            let at = s.tasks.len()
+            for i in 0..s.tasks.len() { if s.tasks[i].info.id == id { at = i } }
+            if at < s.tasks.len() {
+                if s.drag != id { s.drag = id; s.drag_from = at }
+                // Pins stay among themselves, in front of what is only open.
+                let pin = s.tasks[at].info.pinned
+                let to = std.num.clamp<i64>(s.drag_from.to_i64() + std.f32.round(by / task_wide(s)).to_i64(), 0, s.tasks.len().to_i64() - 1).to_u64()
+                while at < to && s.tasks[at + 1].info.pinned == pin { s.tasks.swap(at, at + 1); at += 1 }
+                while at > to && s.tasks[at - 1].info.pinned == pin { s.tasks.swap(at, at - 1); at -= 1 }
+                if done {
+                    s.drag = 0u32
+                    Apps.act(id, 6u32, at)
+                }
+            }
+        }
+        .Open { to } => {
+            s.open = if s.open == .Controls { .None } else { .Controls }
+            s.clock_is = .Controls
+            s.sub = to
+            s.sub_is = to
+            s.direct = true
+            s.copied = 0u32
+            s.who = 0u32
+        }
+        .Far { what, id } => {
+            Far.act(what, id)
+            if what == FAR_COPY { s.copied = id } else if what > FAR_COPY { s.open = .None }
+        }
+        .Visit { id } => {
+            // Back in the list the arrows stand on the one that was open.
+            s.at_key = if s.at_key == 0 { 0 } else if id == 0u32 { K_ROW + s.who.to_u64() } else { K_FOOT }
+            s.who = id
+            s.copied = 0u32
+        }
+        .Sub { to } => {
+            s.at_key = 0
+            s.sub = to
+            s.who = 0u32
+            s.direct = false
+            if to != .All { s.sub_is = to }
+            drop_ask(mut s)
+        }
+        .Radio { blue, on } => {
+            drop_ask(mut s)
+            Net.act((if blue { 2u32 } else { 0u32 }) + (flag(on)), 0u32, [])
+        }
+        .Join { id } => {
+            let at = net_at(s, id)
+            drop_ask(mut s)
+            if at < s.nets.len() {
+                let n = s.nets[at].info
+                if n.lock == 2u32 && n.known == 0u32 {
+                    // A company's network wants more than a password: Windows has the questions.
+                    Sys.act(0u32)
+                    s.open = .None
+                } else if n.lock == 1u32 && (n.known == 0u32 || n.state == 2u32) {
+                    s.ask = id
+                    s.focus = true
+                } else { Net.act(4u32, id, []) }
+            }
+        }
+        .Leave => Net.act(5u32, 0u32, [])
+        .Pass { text } => { s.pass = move text }
+        .PassShow => {
+            s.pass_shown = !s.pass_shown
+            // Back to typing.
+            s.focus = true
+        }
+        .Talk { what } => {
+            if what == DO_MUTE {
+                s.call.mute = flag(s.call.mute == 0u32)
+                Talk.act(if s.call.mute != 0u32 { SAY_MUTE } else { SAY_UNMUTE }, [])
+            } else if what == DO_DEAF {
+                s.call.deaf = flag(s.call.deaf == 0u32)
+                Talk.act(if s.call.deaf != 0u32 { SAY_DEAF } else { SAY_HEAR }, [])
+            } else {
+                Talk.act(SAY_LEAVE, [])
+                s.open = .None
+            }
+        }
+        .TalkId { text } => { s.talk_id = move text }
+        .TalkGo => talk_go(mut s)
+        .TalkDrop => {
+            Talk.drop()
+            s.talk_id = ""
+            s.pass = ""
+        }
+        .TalkSite => Log.link(std.bytes.of_str("https://discord.com/developers/applications"))
+        .PassGo => if s.open == .Home && s.page == PAGE_TALK { talk_go(mut s) } else if s.open == .Home && s.page == PAGE_T3 {
+            if T3.pair(std.bytes.of_str(s.pass.trim())) != 0u32 { s.pass = ""; s.pairing = PAIR_BUSY } else if s.pass.trim().len() > 0 { s.pairing = PAIR_NONSENSE }
+        } else if s.open == .Home {
+            if good_key(s.pass.trim()) && Ai.key(std.bytes.of_str(s.pass.trim())) != 0u32 { s.go_key = true }
+            s.pass = ""
+        } else if s.ask != 0u32 && s.pass.len() >= 8 {
+            Net.act(4u32, s.ask, std.bytes.of_str(s.pass))
+            drop_ask(mut s)
+        }
+        .Link { id, on } => Net.act(if on { 6u32 } else { 7u32 }, id, [])
+        .Pull { pill, from, by, past, done } => {
+            if s.pull != pill { s.pull = pill; s.moved = pill; s.held_from = from }
+            s.open = .None
+            s.held_x = s.held_from + by
+            if past < PILLS { move_past(mut s, pill, past) }
+            if done {
+                s.pull = PILLS
+                save_order(s)
+            }
+        }
+        .PillMove { pill, past } => {
+            move_past(mut s, pill, past)
+            save_order(s)
+        }
+        .Tick => {
+            look(mut s)
+            look_ahead(mut s)
+            let _ = age_told(mut s)
+            Sys.make_way()
+            if has(s, P_AI) || has(s, P_T3) { s.ai_now = Ai.now() }
+            if has(s, P_UPDATES) { Update.look(std.bytes.of_str(VERSION), 0u32) }
+            if s.open == .Home { Sys.shares(mut s.shares) }
+        }
+        .Song => if s.held < 0.0 { Sys.time(mut s.song) }
+        .Show { panel } => {
+            s.open = if s.open == panel { .None } else { panel }
+            s.armed = 0u32
+            s.month = 0
+            if s.open == .Shot && s.shots.len() > 0 { s.shot = s.shots[0].info.id }
+            if s.open == .Controls { s.sub = .All; s.direct = false }
+            if s.open == .Controls || s.open == .Days || s.open == .Weather { s.clock_is = s.open }
+            if s.open == .Days { s.due = ""; s.day = 0 }
+            if s.open == .Home {
+                s.home_tab = 0
+                s.clip_paste = false
+                s.clip_query = ""
+                Clips.find(std.bytes.of_str(""))
+            }
+            if s.open == .Start {
+                s.query = ""
+                s.total = 0
+                s.first = 0
+                s.chosen = NOWHERE
+                s.all_apps = false
+                s.pick = .None
+                read_pins(mut s)
+                if s.apps.len() > 0 { look_up(mut s) }
+                Files.recent_ask(flag(has(s, P_RECENT)))
+                c.focus(search_id())
+                s.focus = true
+            }
+        }
+        .Close => { s.open = .None }
+        .Shrink => { s.tall = false }
+        .Act { what } => {
+            Sys.act(what)
+            // Whatever opens now belongs in front.
+            if what != DARK { s.open = .None }
+        }
+        .Mute => {
+            s.sys.muted = flag(s.sys.muted == 0u32)
+            Sys.set_mute(s.sys.muted)
+        }
+        .Quick { what, to } => {
+            Dimmer.set(what, to)
+            Dimmer.read(mut s.quick)
+        }
+        .Volume { to } => {
+            s.sys.volume = ui.clamp01(to)
+            Sys.set_volume(s.sys.volume)
+            if s.sys.muted != 0u32 && s.sys.volume > 0.0 {
+                s.sys.muted = 0u32
+                Sys.set_mute(0u32)
+            }
+        }
+        .AppVolume { id, to } => {
+            for i in 0..s.players.len() { if s.players[i].id == id { if to < 0.0 { s.players[i].muted = !s.players[i].muted } else { s.players[i].volume = ui.clamp01(to); if to > 0.0 { s.players[i].muted = false } } } }
+            Sys.app_volume(id, to)
+        }
+        .PlayOn { id } => Sys.play_on(id)
+        .Seek { to, done } => {
+            s.held = if done { -1.0 } else { ui.clamp01(to) * s.song[1] }
+            s.song[0] = ui.clamp01(to) * s.song[1]
+            if done { Sys.seek(s.song[0]) }
+        }
+        .Media { button } => Sys.media(button)
+        .Tray { id, button, again, x, y, w, h } => Sys.tray_click(id, button, again, x, y, w, h)
+        .Task { id, what, ix } => {
+            Apps.peek(0u32, 0.0, 1u32)
+            s.hover = 0u32
+            if what != 5u32 && s.open != .None { s.open = .None }
+            Apps.act(id, what, ix)
+        }
+        .Menu { id, x } => {
+            s.open = if s.open == .Menu && s.menu_id == id { .None } else { .Menu }
+            s.menu_id = id
+            s.menu_x = x
+            read_menu(mut s)
+        }
+        .Find { text } => {
+            s.query = move text
+            s.first = 0
+            s.chosen = if on_shelf(s) { NOWHERE } else { 0 }
+            s.pick = .None
+            look_up(mut s)
+            // Files from the last answer that still fit stay until there is a new one.
+            Files.ask(std.bytes.of_str(file_question(s.query)), std.bytes.of_str(s.query))
+        }
+        .FindStep { x, y } => if on_shelf(s) {
+            let to = shelf_step(shelf_place(s), x, y, s.pinned, s.lately)
+            if to < s.total {
+                s.first = shelf_first(s.first, to, s.pinned, tile_rows(s.pinned, s.lately))
+                look_up(mut s)
+                s.chosen = if to < s.pinned { to - s.first } else { s.front + to - s.pinned }
+            }
+        } else {
+            // The row after the last app is the web.
+            let most = s.total.to_i64() - 1 + (if s.query.len() > 0 { 1i64 } else { 0i64 })
+            let to = std.num.clamp<i64>((s.first + s.chosen).to_i64() + y, 0, std.num.max<i64>(most, 0)).to_u64()
+            if to < s.first { s.first = to } else if to >= s.first + ROWS && to < s.total { s.first = to + 1 - ROWS }
+            s.chosen = to - s.first
+            look_up(mut s)
+        }
+        .FindWheel { by } => if s.pick.is_none() {
+            if on_shelf(s) {
+                let was = s.first
+                s.first = std.num.max<i64>(s.first.to_i64() + by * TILE_COLS.to_i64(), 0).to_u64()
+                look_up(mut s)
+                if s.first != was { s.chosen = NOWHERE }
+            } else {
+                s.first = std.num.clamp<i64>(s.first.to_i64() + by * 3, 0, std.num.max<i64>(s.total.to_i64() - ROWS.to_i64(), 0)).to_u64()
+                look_up(mut s)
+            }
+        }
+        .FindJump { at } => {
+            s.first = std.num.min<u64>(at, if s.total > ROWS { s.total - ROWS } else { 0 })
+            s.chosen = at - s.first
+            look_up(mut s)
+            c.focus(search_id())
+        }
+        .AllApps { on } => {
+            s.all_apps = on
+            s.first = 0
+            s.chosen = if on { 0 } else { NOWHERE }
+            look_up(mut s)
+            c.focus(search_id())
+        }
+        .Pick { row, x, y } => {
+            s.pick_x = x
+            s.pick_y = y
+            pick_row(mut s, row)
+        }
+        .PickOff => {
+            s.pick = .None
+            c.focus(search_id())
+        }
+        .PickDo { what } => {
+            let e = s.pick.clone() ?? return
+            let id = std.bytes.of_str(e.id)
+            if what == DO_REMOVE { remove_picked(mut s, e) } else if what == DO_SHELF || what == DO_FIRST {
+                let low = std.text.lower(e.id)
+                let there = shelf_has(s.pins, e.id)
+                s.pins = s.pins.filter({ p => std.text.lower(p) != low })
+                if what == DO_FIRST { let _ = try s.pins.insert(0, e.id.clone()) } else if !there { s.pins.push(e.id.clone()) }
+                save_pins(s)
+                look_up(mut s)
+                if on_shelf(s) { s.chosen = NOWHERE }
+                c.focus(search_id())
+            } else if what == DO_BAR {
+                Apps.pin(id)
+                c.focus(search_id())
+            } else if what == DO_PATH { Clips.copy(id); s.open = .None } else if what == DO_WHERE {
+                Files.show(if e.place.len() > 0 || !e.program.contains(":\\") { id } else { std.bytes.of_str(e.program) })
+                s.open = .None
+            } else {
+                Apps.start(id, if what == DO_ADMIN { 2u32 } else if e.page { 1u32 } else { 0u32 })
+                s.open = .None
+            }
+            s.pick = if what == DO_REMOVE && s.open == .Start { .Some(move e) } else { .None }
+        }
+        .Account => {
+            Apps.start(std.bytes.of_str("ms-settings:yourinfo"), 1u32)
+            s.open = .None
+        }
+        .FindRun { row } => {
+            if row < s.found.len() { run_app(s, s.found[row].app) } else if s.answer.len() > 0 { Clips.copy(std.bytes.of_str(s.answer)) } else if s.query.len() > 0 { Apps.start(std.bytes.of_str(web_address(s.query)), 1u32) }
+            s.open = .None
+        }
+        .FindShow { row } => if row < s.found.len() && s.found[row].app > 0 {
+            Files.show(std.bytes.of_str(s.apps[s.found[row].app - 1].id))
+            s.open = .None
+        }
+        .Power { what } => {
+            // Locking is easily undone; the others ask again. A PC going to sleep looks a lot like one that broke.
+            if what > 101u32 && s.armed != what { s.armed = what } else {
+                Sys.act(what)
+                s.open = .None
+            }
+        }
+        .MonthMove { by } => { s.month += by }
+        .Note { id, what } => {
+            if id >= TOLD_FIRST { told_do(mut s, id, what) } else { Desk.note(id, what, []) }
+            if id == 0u32 && what == 2u32 { s.notes = s.notes.filter({ n => n.since == 0 }) }
+            if what == 0u32 || what >= 10u32 || s.open == .Answer { s.open = .None }
+            s.news = s.news.filter({ n => n.id != id || n.id == 0u32 })
+        }
+        .Answer { id } => if note_with(s, id) is .Some(n) {
+            s.open = .Answer
+            s.focus_until = if replies(n) { User32.ticks() + 400 } else { 0 }
+            s.answering = .Some(move n)
+            s.answer_text = ""
+            s.sent = 0u32
+            s.unseen = if s.unseen > 0 { s.unseen - 1 } else { 0 }
+            s.news = s.news.filter({ n => n.id != id })
+        }
+        .AnswerDraft { text } => { s.answer_text = move text }
+        .AnswerSend => if s.answering is .Some(n) {
+            if s.sent != SENT_BUSY && s.answer_text.trim().len() > 0 {
+                s.sent = SENT_BUSY
+                Desk.note(n.info.id, 20u32, std.bytes.of_str(s.answer_text.trim()))
+            }
+        }
+        .NewsOff => {
+            if s.news.len() > 0 { let _ = try s.news.remove(0) }
+            turn_news(mut s)
+        }
+        .NewsCopy => {
+            if s.news.len() > 0 {
+                Clips.copy(std.bytes.of_str(s.news[0].code))
+                let _ = try s.news.remove(0)
+            }
+            turn_news(mut s)
+        }
+        .VoiceShow => {
+            Desk.voice_show()
+            s.open = .None
+        }
+        .Bell => {
+            s.open = if s.open == .Home && s.home_tab == 1 { .None } else { .Home }
+            s.home_tab = 1
+            s.unseen = 0
+        }
+        .HomeTab { to } => {
+            s.open = .Home
+            s.home_tab = to
+            if to == 1 { s.unseen = 0 } else if to == 2 {
+                s.replacing = Desk.replacing()
+                s.starts = Desk.starts() != 0u32
+            } else {
+                s.clip_paste = false
+                s.clip_query = ""
+                Clips.find(std.bytes.of_str(""))
+            }
+        }
+        .Starts => {
+            s.starts = !s.starts
+            Desk.set_starts(flag(s.starts))
+        }
+        .Command => {
+            s.command = !s.command
+            Cli.set(flag(s.command))
+        }
+        .Quit => {
+            Desk.leave()
+            c.quit()
+        }
+        .TimerRun => {
+            if s.ends == 0 { s.ends = User32.ticks() + s.left } else {
+                look(mut s)
+                s.ends = 0
+            }
+        }
+        .TimerReset => {
+            s.ends = 0
+            s.left = s.whole
+        }
+        .TimerAdd { minutes } => {
+            let next = s.whole.to_i64() + minutes * 60000
+            if next >= 60000 && next <= 10800000 && s.ends == 0 {
+                s.whole = next.to_u64()
+                s.left = s.whole
+            }
+        }
+        .Draft { text } => { s.draft = move text }
+        .TodoAdd => {
+            let text = s.draft.trim().clone()
+            if text.len() > 0 {
+                s.todo.push(Todo { text: move text, done: false })
+                save(s)
+            }
+            s.draft = ""
+        }
+        .TodoDone { ix } => if ix < s.todo.len() {
+            s.todo[ix].done = !s.todo[ix].done
+            save(s)
+        }
+        .TownFind { text } => {
+            s.town_draft = move text
+            s.towns = []
+            s.towns_told = false
+            Sky.find(std.bytes.of_str(town_path(s.town_draft)))
+        }
+        .TownPick { ix } => if ix < s.towns.len() {
+            s.town = .Some(s.towns[ix].clone())
+            Sys.save(4u32, std.bytes.of_str(town_line(s.towns[ix])))
+            s.town_draft = ""
+            s.towns = []
+            Sky.find([])
+            ask_sky(s)
+        }
+        .TownDrop => {
+            s.town = .None
+            Sys.save(4u32, [])
+            ask_sky(s)
+        }
+        .TodoDrop { ix } => if ix < s.todo.len() {
+            drop_todo(mut s, ix)
+            save(s)
+        }
+        .TodoGo { ix } => if ix < s.todo.len() {
+            let (env, id) = cut(s.todo[ix].from, "/")
+            for i in 0..s.sites.len() { if name_of(s.sites[i].id) == env { T3.open(std.bytes.of_str(id), i.to_u32()); s.open = .None } }
+        }
+    }
+}

@@ -1,0 +1,196 @@
+namespace aorta
+
+@repr(C) @derive(Copy)
+pub struct Now { year: u16, month: u16, weekday: u16, day: u16, hour: u16, minute: u16, second: u16, ms: u16 }
+
+/// Straight from Windows, without a line of C.
+pub extern service User32 {
+    fn metric(which: i32) -> i32 = "GetSystemMetrics"
+    fn now(mut t: Now) = "GetLocalTime"
+    /// Milliseconds since the PC started.
+    fn ticks() -> u64 = "GetTickCount64"
+    fn beep(kind: u32) -> i32 = "MessageBeep"
+}
+
+/// Same layout as `BarStatus` in `win/bar_win.h`.
+@repr(C) @derive(Copy)
+pub struct Status {
+    volume: f32 = 0.0, has_sound: u32 = 0, muted: u32 = 0, fixed: u32 = 0
+    online: u32 = 0, wireless: u32 = 0, bars: u32 = 0
+    has_media: u32 = 0, playing: u32 = 0, can_prev: u32 = 0, can_next: u32 = 0
+    cover_rev: u32 = 0
+    tray_rev: u32 = 0
+    accent: u32 = 0
+    big_rev: u32 = 0
+    apps_rev: u32 = 0
+    can_seek: u32 = 0
+}
+@repr(C) @derive(Copy)
+pub struct Icon { id: u32 = 0, rev: u32 = 0, w: u32 = 0, h: u32 = 0, tail: u32 = 0 }
+
+@repr(C) @derive(Copy)
+pub struct App { id: u32 = 0, active: u32 = 0, volume: f32 = 0.0, muted: u32 = 0, side: u32 = 0, name: [u8; 64] = [0u8; 64] }
+
+/// Same layout as `BarOut`: something sound can come out of.
+@repr(C) @derive(Copy)
+pub struct Out { id: u32 = 0, used: u32 = 0, form: u32 = 0, maker: [u8; 128] = [0u8; 128], part: [u8; 128] = [0u8; 128] }
+
+/// Same layout as `BarTask` in `win/bar_win.h`.
+@repr(C) @derive(Copy)
+pub struct TaskInfo { id: u32 = 0, side: u32 = 0, windows: u32 = 0, pinned: u32 = 0, active: u32 = 0, asks: u32 = 0, name: [u8; 96] = [0u8; 96] }
+/// Pinned and open apps, and the installed ones: `win/apps_win.c`.
+pub extern service Apps {
+    fn rev() -> u32 = "bar_task_rev"
+    fn at(i: u64, mut out: TaskInfo) -> u32 = "bar_task_at"
+    fn pixels(id: u32, mut out: [u8]) -> u64 = "bar_task_pixels"
+    fn title(id: u32, i: u64, mut out: [u8]) -> u64 = "bar_task_title"
+    fn act(id: u32, what: u32, i: u64) = "bar_task_do"
+    fn open(on: u32) = "bar_find_open"
+    fn list_rev() -> u32 = "bar_list_rev"
+    /// The installed apps, for `entries`. Says how long that is, also when it doesn't fit.
+    fn list(mut out: [u8]) -> u64 = "bar_list"
+    /// Fetches the icons of these apps, one id per line, `big` for the tiles of Start. `icon` has them when `icon_rev` changes: its side, or 0.
+    fn want_icons(ids: [u8], big: u32) = "bar_want_icons"
+    fn icon_rev() -> u32 = "bar_icon_rev"
+    fn icon(id: [u8], big: u32, mut px: [u8]) -> u32 = "bar_icon"
+    /// Starts an app by its id or opens a file, 1: opens a link, 2: starts an app as administrator.
+    fn start(what: [u8], how: u32) = "bar_start_app"
+    /// The ids of what is pinned to the bar, one per line, and to pin something there or no longer.
+    fn pins(mut out: [u8]) -> u64 = "bar_pins"
+    fn pin(id: [u8]) = "bar_pin_app"
+    /// It comes from the Store and can go: `remove_package` does it.
+    fn package(id: [u8]) -> u32 = "bar_package"
+    fn remove_package(id: [u8]) = "bar_remove_package"
+    /// The list for `removals_in`.
+    fn removals(mut out: [u8]) -> u64 = "bar_removals"
+    fn is_file(path: [u8]) -> u32 = "bar_is_file"
+    fn run(program: [u8], args: [u8]) = "bar_run"
+    /// The pictures of the windows of app `id`, whose button has its middle at `x`: `win/peek_win.c`.
+    fn peek(id: u32, x: f32, now: u32) = "bar_peek"
+}
+
+/// Files in Windows' search index: `win/files_win.c`.
+pub extern service Files {
+    /// The answer to `file_question` is there when `rev` changes; nothing lets go of it all.
+    fn ask(question: [u8], words: [u8]) = "bar_file_ask"
+    fn rev() -> u32 = "bar_file_rev"
+    fn read(mut out: [u8]) -> u64 = "bar_files"
+    /// Reads which files were open lately, or forgets them. They are there when `recent_rev` changes.
+    fn recent_ask(on: u32) = "bar_recent_ask"
+    fn recent_rev() -> u32 = "bar_recent_rev"
+    fn recent(mut out: [u8]) -> u64 = "bar_recent"
+    /// Opens the folder a file is in.
+    fn show(path: [u8]) = "bar_file_show"
+    /// The list of names on other drives: 0 forgets it, 2 sees to it that it isn't old.
+    fn drives(how: u32) = "bar_drives"
+}
+
+/// Same layout as `BarClip`.
+@repr(C) @derive(Copy)
+pub struct ClipInfo { id: u32 = 0, kind: u32 = 0, pinned: u32 = 0, side: u32 = 0, minutes: u32 = 0, text: [u8; 176] = [0u8; 176] }
+
+/// What was copied: `win/clips_win.c`.
+pub extern service Clips {
+    fn rev() -> u32 = "bar_clip_rev"
+    fn find(text: [u8]) = "bar_clip_find"
+    fn at(i: u64, mut out: ClipInfo) -> u32 = "bar_clip_at"
+    fn pixels(id: u32, mut out: [u8]) -> u64 = "bar_clip_pixels"
+    /// 0 copies it, 1 pastes it where the user was, 2 pins or unpins, 3 removes it, 4 removes all but the pinned.
+    fn act(id: u32, what: u32) = "bar_clip_do"
+    /// From now on the pointer has its files or its picture, until its button is up.
+    fn drag(id: u32) = "bar_clip_drag"
+    fn copy(text: [u8]) = "bar_copy"
+}
+
+/// Same layout as `BarNote`.
+@repr(C) @derive(Copy)
+pub struct NoteInfo { id: u32 = 0, side: u32 = 0, minutes: u32 = 0, flags: u32 = 0, count: u32 = 0, app: [u8; 64] = [0u8; 64], title: [u8; 128] = [0u8; 128], body: [u8; 256] = [0u8; 256], hint: [u8; 64] = [0u8; 64], labels: [u8; 120] = [0u8; 120] }
+
+/// Notifications, `win/notes_win.c`, and the bar's place on the desktop, `win/desk_win.c`.
+pub extern service Desk {
+    fn note_rev() -> u32 = "bar_note_rev"
+    fn note_at(i: u64, mut out: NoteInfo) -> u32 = "bar_note_at"
+    fn note_pixels(id: u32, mut out: [u8]) -> u64 = "bar_note_pixels"
+    /// 0 opens it, 1 removes it, 2 removes all, 10 to 12 press its buttons, 20 answers with `text`: see `sent`.
+    fn note(id: u32, what: u32, text: [u8]) = "bar_note_do"
+    fn sent() -> u32 = "bar_note_sent"
+    /// The minutes the user has been in voice on Discord and one, or 0; `win/voice_win.c`.
+    fn voice() -> u32 = "bar_voice"
+    fn voice_show() = "bar_voice_show"
+    /// Not 0: this copy only had an errand, or there is a bar already.
+    fn helper() -> u32 = "bar_helper"
+    fn replacing() -> u32 = "bar_replacing"
+    /// The bar's settings, by the constants in `settings.blood`: all of them at the start, and one that has changed.
+    fn take_prefs(all: [u32]) = "bar_take_prefs"
+    fn set_pref(which: u32, to: u32) = "bar_set_pref"
+    /// A key that was pressed for the bar, once: see `pressed`.
+    fn key() -> u32 = "bar_key"
+    fn leave() = "bar_leave"
+    /// The name of the user's account.
+    fn who(mut out: [u8]) -> u64 = "bar_who"
+    /// 1: the user doesn't want to be disturbed now, says Windows.
+    fn quiet() -> u32 = "bar_quiet"
+    fn starts() -> u32 = "bar_starts"
+    fn set_starts(on: u32) = "bar_set_starts"
+}
+
+/// The `aorta` command: `win/cli_win.c`.
+pub extern service Cli {
+    /// What somebody asks for, once; see `order_in`.
+    fn order(mut out: [u8]) -> u64 = "bar_order"
+    fn done(code: u32, said: [u8]) = "bar_order_done"
+    fn there() -> u32 = "bar_command"
+    fn set(on: u32) = "bar_set_command"
+}
+
+/// Sound, network, media and tray icons: `win/status_win.c` and `win/tray_win.c`. Two threads there sleep
+/// until Windows has news, then wake the window.
+/// How bright the screens are, night light and the power mode: `win/quick_win.c`.
+@repr(C) @derive(Copy)
+pub struct Quick { level: f32 = 0.0, bright: u32 = 0, night: u32 = 0, power: u32 = 0 }
+pub extern service Dimmer {
+    fn want(on: u32) = "bar_quick_want"
+    fn rev() -> u32 = "bar_quick_rev"
+    fn read(mut out: Quick) = "bar_quick"
+    fn set(what: u32, to: f32) = "bar_quick_set"
+}
+pub extern service Sys {
+    fn start() = "bar_start"
+    fn rev() -> u32 = "bar_rev"
+    fn read(mut s: Status) = "bar_read"
+    fn text(which: u32, mut out: [u8]) -> u64 = "bar_text"
+    fn cover(mut out: [u8]) -> u32 = "bar_cover"
+    fn set_volume(v: f32) = "bar_set_volume"
+    fn set_mute(on: u32) = "bar_set_mute"
+    fn media(button: u32) = "bar_media"
+    fn networks() = "bar_networks"
+    fn time(@ptr mut out: [f32]) = "bar_time"
+    fn seek(seconds: f32) = "bar_seek"
+    fn want_big(on: u32) = "bar_want_big"
+    fn big(mut out: [u8]) -> u32 = "bar_big"
+    fn want_apps(on: u32) = "bar_want_apps"
+    fn app_at(i: u64, mut out: App) -> u32 = "bar_app_at"
+    fn app_pixels(id: u32, mut out: [u8]) -> u64 = "bar_app_pixels"
+    /// Below 0: mutes it, or not.
+    fn app_volume(id: u32, v: f32) = "bar_app_volume"
+    fn out_at(i: u64, mut out: Out) -> u32 = "bar_out_at"
+    fn play_on(id: u32) = "bar_play_on"
+    fn front_rev() -> u32 = "bar_front_rev"
+    fn left() -> u32 = "bar_left"
+    fn host(host: u64) = "bar_host"
+    fn make_way() = "bar_make_way"
+    /// Puts the window at its edge, with room for a panel or not, and says how wide it is.
+    fn frame(host: u64, tall: u32) -> f32 = "bar_frame"
+    fn keyboard(on: u32) = "bar_keyboard"
+    fn shares(@ptr mut out: [f32]) = "bar_shares"
+    fn dark() -> u32 = "bar_dark"
+    /// Opens one of the pages in `win/panel_win.c`, or acts.
+    fn act(what: u32) = "bar_do"
+    /// 0: the to-do list. 1: the calendar. 2: the order of the pills. 3: the settings.
+    fn load(which: u32, mut out: [u8]) -> u64 = "bar_load"
+    fn save(which: u32, text: [u8]) = "bar_save"
+    fn tray_at(i: u64, mut icon: Icon) -> u32 = "bar_tray_at"
+    fn tray_pixels(id: u32, mut out: [u8]) -> u64 = "bar_tray_pixels"
+    fn tray_tip(id: u32, mut out: [u8]) -> u64 = "bar_tray_tip"
+    fn tray_click(id: u32, button: u32, again: u32, x: f32, y: f32, w: f32, h: f32) = "bar_tray_click"
+}

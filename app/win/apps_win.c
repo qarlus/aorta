@@ -69,7 +69,6 @@ uint32_t bar_task_rev(void) { return (uint32_t)g_rev; }
 uint32_t bar_list_rev(void) { return (uint32_t)g_list_rev; }
 uint32_t bar_icon_rev(void) { return (uint32_t)g_icon_rev; }
 
-static void drop(void *p) { if (p) (void)IUnknown_Release((IUnknown *)p); }
 static bool same(const wchar_t *a, const wchar_t *b) { return CompareStringOrdinal(a, -1, b, -1, TRUE) == CSTR_EQUAL; }
 static void utf8(const wchar_t *s, char *out, int cap) {
     // Cut whole characters, never half of one.
@@ -195,7 +194,7 @@ static uint8_t *item_icon(const wchar_t *key, int side) {
         }
         if (h) { px = from_icon(h, side); (void)DestroyIcon(h); }
         if (tiny) (void)DestroyIcon(tiny);
-        drop(x);
+        bar_drop(x);
     }
     IShellItemImageFactory *f = NULL;
     if (!px && SUCCEEDED(IShellItem2_QueryInterface(it, &k_factory, (void **)&f)) && f) {
@@ -214,9 +213,9 @@ static uint8_t *item_icon(const wchar_t *key, int side) {
             free(raw);
             (void)DeleteObject(b);
         }
-        drop(f);
+        bar_drop(f);
     }
-    drop(it);
+    bar_drop(it);
     return px;
 }
 
@@ -265,7 +264,7 @@ static void learn(Owner *o) {
         PropVariantInit(&v);
         if (SUCCEEDED(IPropertyStore_GetValue(s, &k_app_id, &v)) && v.vt == VT_LPWSTR && v.pwszVal) (void)wcsncpy_s(o->id, KEY, v.pwszVal, _TRUNCATE);
         (void)PropVariantClear(&v);
-        drop(s);
+        bar_drop(s);
     }
     HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (p) {
@@ -353,7 +352,7 @@ static bool make_task(Task *t, const wchar_t *key, HWND h, const wchar_t *exe) {
         text_of(it, &k_args, args, 8);
         // A shortcut that hands something to a common program must not claim all its windows.
         if (args[0] && StrStrIW(t->program, L"\\Windows\\")) t->program[0] = 0;
-        drop(it);
+        bar_drop(it);
         if (is_path(key)) program_name(key, t->pub.name);
         else utf8(name, t->pub.name, NAME);
         t->px = item_icon(key, (int)g_icon);
@@ -527,9 +526,9 @@ static void pins_of_windows(void) {
                 text_of(it, &k_app_id, key, KEY);
                 IShellItem2 *app = key[0] ? item(key) : NULL;
                 if (!app) text_of(it, &k_target, key, KEY);
-                drop(app);
+                bar_drop(app);
                 add_pin(key);
-                drop(it);
+                bar_drop(it);
             }
             i += 5 + (size_t)n;
         }
@@ -574,19 +573,19 @@ static void list_apps(void) {
                 if (id[0] && name[0]) {
                     if (n == cap) {
                         App *more = realloc(v, (cap = cap ? cap * 2 : 128) * sizeof(App));
-                        if (!more) { drop(it); drop(one); break; }
+                        if (!more) { bar_drop(it); bar_drop(one); break; }
                         v = more;
                     }
                     v[n++] = (App){ .id = copy(id), .program = copy(target), .name = copy(name), .borrowed = args[0] != 0 };
                 }
-                drop(it);
+                bar_drop(it);
             }
-            drop(one);
+            bar_drop(one);
             one = NULL;
         }
     }
-    drop(e);
-    drop(dir);
+    bar_drop(e);
+    bar_drop(dir);
     if (!v) return;
     AcquireSRWLockExclusive(&g_mu);
     App *old = g_apps;
@@ -858,7 +857,7 @@ void bar_name_of(const wchar_t *id, char *out, int cap) {
     wchar_t name[256];
     IShellItem2 *it = item(id);
     name_of(it, SIGDN_NORMALDISPLAY, name, 256);
-    drop(it);
+    bar_drop(it);
     utf8(name, out, cap);
 }
 uint8_t *bar_icon_of(const wchar_t *id, uint32_t *side) { *side = g_row_icon; return item_icon(id, (int)g_row_icon); }
@@ -882,8 +881,7 @@ static void open_as(const wchar_t *key, bool link, bool admin) {
     s->admin = admin;
     (void)wcsncpy_s(s->key, ADDRESS, key, _TRUNCATE);
     (void)AllowSetForegroundWindow(ASFW_ANY);
-    HANDLE h = CreateThread(NULL, 512 * 1024, launch, s, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-    if (h) (void)CloseHandle(h); else free(s);
+    if (!bar_spawn(launch, s, 512)) free(s);
 }
 void bar_open(const wchar_t *key, bool link) { open_as(key, link, false); }
 
@@ -1002,7 +1000,7 @@ uint32_t bar_icon(const uint8_t *s, size_t len, uint32_t big, uint8_t *px, size_
 }
 // In a test what would be done to other programs is only written down.
 bool bar_noted(const char *how, const uint8_t *what, size_t len) {
-    if (!GetEnvironmentVariableW(L"AORTA_DATA", NULL, 0)) return false;
+    if (!bar_testing()) return false;
     char text[2200];
     wchar_t path[MAX_PATH + 40];
     int n = snprintf(text, sizeof text, "%s %.*s", how, (int)min(len, 2100u), (const char *)what);
@@ -1077,7 +1075,7 @@ static bool take_off(const wchar_t *full) {
         && SUCCEEDED(m->lpVtbl->RemovePackageAsync(m, name, &op)) && op && SUCCEEDED(IUnknown_QueryInterface((IUnknown *)op, &k_info, (void **)&info))) {
         for (ULONGLONG end = GetTickCount64() + 180000; SUCCEEDED(info->lpVtbl->get_Status(info, &st)) && st == Started && GetTickCount64() < end;) Sleep(100);
     }
-    drop(info); drop(op); drop(m); drop(any);
+    bar_drop(info); bar_drop(op); bar_drop(m); bar_drop(any);
     return st == Completed || st == Started;
 }
 static DWORD WINAPI removing(void *arg) {
@@ -1114,8 +1112,7 @@ void bar_run(const uint8_t *program, size_t len, const uint8_t *args, size_t arg
     if (!c || !len || args_len >= ADDRESS || bar_noted("run", program, len) || MultiByteToWideChar(CP_UTF8, 0, (const char *)program, (int)len, c->program, MAX_PATH - 1) <= 0) { free(c); return; }
     if (args_len) (void)MultiByteToWideChar(CP_UTF8, 0, (const char *)args, (int)args_len, c->args, ADDRESS - 1);
     (void)AllowSetForegroundWindow(ASFW_ANY);
-    HANDLE t = CreateThread(NULL, 512 * 1024, running, c, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-    if (t) (void)CloseHandle(t); else free(c);
+    if (!bar_spawn(running, c, 512)) free(c);
 }
 uint32_t bar_is_file(const uint8_t *path, size_t len) {
     wchar_t w[MAX_PATH];

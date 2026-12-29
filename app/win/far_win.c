@@ -49,7 +49,6 @@ static char *read_file(const wchar_t *path) {
     return out;
 }
 // Tests have a folder of their own, and nothing to look for in the user's.
-static bool testing(void) { return GetEnvironmentVariableW(L"AORTA_DATA", NULL, 0) > 0; }
 
 #ifndef FAR_FAKE
 // ---- Asking: Tailscale through its pipe, other programs by running them. ----
@@ -315,8 +314,7 @@ static void go(const Way *w, bool cloud, bool unlock) {
     (void)MultiByteToWideChar(CP_UTF8, 0, w ? w->row.name : "boxd", -1, t->name, 79);
     for (wchar_t *c = t->name; *c; c++) if (*c == L'"' || *c == L'\\') *c = L' ';
     (void)AllowSetForegroundWindow(ASFW_ANY);
-    HANDLE h = CreateThread(NULL, 512 * 1024, travel, t, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-    if (h) (void)CloseHandle(h); else free(t);
+    if (!bar_spawn(travel, t, 512)) free(t);
 }
 
 // ---- How a server is doing: one `ssh` that stays there and reports, while its page is open. ----
@@ -407,7 +405,7 @@ static void add_to_book(const uint8_t *t, size_t n) {
 static char *read_history(void) {
     static const wchar_t *const k_at[][2] = { { L"USERPROFILE", L".bash_history" }, { L"APPDATA", L"Microsoft\\Windows\\PowerShell\\PSReadLine\\ConsoleHost_history.txt" } };
     char *t[2] = { 0 }, *out = NULL;
-    if (testing()) return NULL;
+    if (bar_testing()) return NULL;
     for (int i = 0; i < 2; i++) { wchar_t path[MAX_PATH]; if (under(k_at[i][0], k_at[i][1], path)) t[i] = read_file(path); }
     size_t a = t[0] ? strlen(t[0]) : 0, b = t[1] ? strlen(t[1]) : 0;
     if ((out = calloc(1, a + b + 2))) { if (a) memcpy(out, t[0], a); out[a] = '\n'; if (b) memcpy(out + a + 1, t[1], b); }
@@ -462,7 +460,7 @@ static DWORD WINAPI look(void *arg) {
         int r = tailscale("GET", "status", "", &t);
 
         wchar_t path[MAX_PATH];
-        char *config = !testing() && under(L"USERPROFILE", L".ssh\\config", path) ? read_file(path) : NULL;
+        char *config = !bar_testing() && under(L"USERPROFILE", L".ssh\\config", path) ? read_file(path) : NULL;
         char *book = read_book(), *history = want == WANT_SERVERS ? read_history() : NULL;
         FILETIME now;
         GetSystemTimeAsFileTime(&now);
@@ -493,8 +491,8 @@ uint32_t bar_far_servers(char (*out)[72], uint32_t cap) {
     Looked o = { 0 };
     uint32_t n = 0, found = 0;
     WSADATA w;
-    DWORD k = testing() ? GetEnvironmentVariableA("AORTA_T3_NEAR", fake, sizeof fake) : 0;
-    if (testing() && (k == 0 || k >= sizeof fake || strcmp(fake, "real") != 0)) {
+    DWORD k = bar_testing() ? GetEnvironmentVariableA("AORTA_T3_NEAR", fake, sizeof fake) : 0;
+    if (bar_testing() && (k == 0 || k >= sizeof fake || strcmp(fake, "real") != 0)) {
         // A list of our own: host:port host:port
         char *rest = NULL;
         for (char *p = k && k < sizeof fake ? strtok_s(fake, " ", &rest) : NULL; p && found < cap; p = strtok_s(NULL, " ", &rest)) (void)strncpy_s(out[found++], 72, p, _TRUNCATE);

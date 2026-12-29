@@ -56,7 +56,6 @@ static HANDLE g_wake;
 static SRWLOCK g_join_mu = SRWLOCK_INIT;
 static wchar_t g_joining[WLAN_MAX_NAME_LENGTH];
 
-static void drop(void *p) { if (p) (void)IUnknown_Release((IUnknown *)p); }
 static uint32_t hash(const void *p, size_t n) {
     uint32_t h = 2166136261u;
     for (size_t i = 0; i < n; i++) h = (h ^ ((const uint8_t *)p)[i]) * 16777619u;
@@ -73,7 +72,7 @@ static bool finished(void *op) {
     if (!op || FAILED(IUnknown_QueryInterface((IUnknown *)op, &k_async, (void **)&i))) return false;
     AsyncStatus st = Started;
     for (ULONGLONG end = GetTickCount64() + ANSWER_MS; SUCCEEDED(i->lpVtbl->get_Status(i, &st)) && st == Started && GetTickCount64() < end;) Sleep(2);
-    drop(i);
+    bar_drop(i);
     return st == Completed;
 }
 static void find_radios(void) {
@@ -83,7 +82,7 @@ static void find_radios(void) {
     R(IRadioStatics) *all = NULL;
     RadiosOp *op = NULL;
     Radios *list = NULL;
-    for (int i = 0; i < 2; i++) { drop(g_radio[i]); g_radio[i] = NULL; }
+    for (int i = 0; i < 2; i++) { bar_drop(g_radio[i]); g_radio[i] = NULL; }
     if (FAILED(WindowsCreateStringReference(k_name, ARRAYSIZE(k_name) - 1, &h, &name)) || FAILED(RoGetActivationFactory(name, &k_radio_statics, (void **)&all))) return;
     if (SUCCEEDED(all->lpVtbl->GetRadiosAsync(all, &op)) && finished(op) && SUCCEEDED(op->lpVtbl->GetResults(op, &list)) && list) {
         unsigned n = 0;
@@ -94,10 +93,10 @@ static void find_radios(void) {
             if (FAILED(list->lpVtbl->GetAt(list, i, &r)) || !r) continue;
             (void)r->lpVtbl->get_Kind(r, &kind);
             int at = kind == RadioKind_WiFi ? 0 : kind == RadioKind_Bluetooth ? 1 : -1;
-            if (at >= 0 && !g_radio[at]) g_radio[at] = r; else drop(r);
+            if (at >= 0 && !g_radio[at]) g_radio[at] = r; else bar_drop(r);
         }
     }
-    drop(list); drop(op); drop(all);
+    bar_drop(list); bar_drop(op); bar_drop(all);
 }
 // 0: there is none. 1: off. 2: on.
 static uint32_t radio_state(int which) {
@@ -114,10 +113,10 @@ static void radio_set(int which, bool on) {
     if (!g_radio[which]) find_radios();
     if (!g_radio[which]) return;
     if (SUCCEEDED(WindowsCreateStringReference(k_name, ARRAYSIZE(k_name) - 1, &h, &name)) && SUCCEEDED(RoGetActivationFactory(name, &k_radio_statics, (void **)&all)) && SUCCEEDED(all->lpVtbl->RequestAccessAsync(all, &op))) (void)finished(op);
-    drop(op); drop(all);
+    bar_drop(op); bar_drop(all);
     op = NULL;
     if (SUCCEEDED(g_radio[which]->lpVtbl->SetStateAsync(g_radio[which], on ? RadioState_On : RadioState_Off, &op))) (void)finished(op);
-    drop(op);
+    bar_drop(op);
 }
 
 // ---- Headphones and speakers: the only Bluetooth devices Windows lets others connect. ----
@@ -140,9 +139,9 @@ static bool each_sound(const GUID *box, bool (*hit)(IMMDeviceEnumerator *, IMMDe
             stop = !hit || hit(all, d, arg);
         }
         (void)PropVariantClear(&v);
-        drop(p); drop(d);
+        bar_drop(p); bar_drop(d);
     }
-    drop(list); drop(all);
+    bar_drop(list); bar_drop(all);
     return any;
 }
 static bool has_sound(const GUID *box) { return each_sound(box, NULL, 0); }
@@ -159,7 +158,7 @@ static bool link_one(IMMDeviceEnumerator *all, IMMDevice *d, int on) {
         (void)ks->lpVtbl->KsProperty(ks, &ask, sizeof ask, NULL, 0, &got);
     }
     CoTaskMemFree(id);
-    drop(ks); drop(far_end); drop(c); drop(t);
+    bar_drop(ks); bar_drop(far_end); bar_drop(c); bar_drop(t);
     return false;                                 // Music and calls are two.
 }
 static bool link_sound(const GUID *box, bool on) { return each_sound(box, link_one, on); }
@@ -558,8 +557,7 @@ void bar_net_want(uint32_t what) {
     if (InterlockedExchange(&g_want, (LONG)what) == (LONG)what) return;
     if (!g_wake) {
         g_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
-        HANDLE h = g_wake ? CreateThread(NULL, 256 * 1024, run, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL) : NULL;
-        if (h) (void)CloseHandle(h);
+        if (g_wake) (void)bar_spawn(run, NULL, 256);
     }
     (void)SetEvent(g_wake);
 }

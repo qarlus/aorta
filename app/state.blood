@@ -1,0 +1,370 @@
+namespace aorta
+
+@derive(Copy, Eq) pub enum Win { Bar, Man }
+/// The island that is open as a panel, if any.
+@derive(Copy, Eq) pub enum Panel { None, Answer, Voice, Start, Menu, Controls, Music, Home, Days, Tray, Ai, T3, Weather, Shot }
+pub enum Msg {
+    None, Tick, Song, Press, Mute, Close, Shrink
+    Show { panel: Panel }
+    Act { what: u32 }
+    Ended { what: u32 }
+    Volume { to: f32 }
+    /// `win/quick_win.c`: 0 how bright, 1 night light, 2 the power mode.
+    Quick { what: u32, to: f32 }
+    AppVolume { id: u32, to: f32 }
+    PlayOn { id: u32 }
+    Seek { to: f32, done: bool }
+    Media { button: u32 }
+    Tray { id: u32, button: u32, again: u32, x: f32, y: f32, w: f32, h: f32 }
+    /// A button for `Apps.act`, on window `ix` of app `id`.
+    Task { id: u32, what: u32, ix: u64 }
+    /// The menu of an app, or of Start itself for 0, below `x`.
+    Menu { id: u32, x: f32 }
+    Find { text: str }
+    /// The arrow keys in Start, the wheel, and a place in the list of all apps.
+    FindStep { x: i64, y: i64 }
+    FindWheel { by: i64 }
+    FindJump { at: u64 }
+    /// All apps from A to Z, or what is pinned.
+    AllApps { on: bool }
+    /// The menu of a row of Start, away again, and one of its lines: `DO_OPEN` and so on.
+    Pick { row: u64, x: f32, y: f32 }
+    PickOff
+    PickDo { what: u32 }
+    Account
+    FindRun { row: u64 }
+    /// Shows a file that was found in its folder.
+    FindShow { row: u64 }
+    /// The arrow keys, in the controls: 0 up, 1 down, 2 left, 3 right.
+    Step { way: u64 }
+    /// Looks for a newer Aorta, or gets it.
+    Update { go: bool }
+    /// Asks once more before it does it.
+    Power { what: u32 }
+    MonthMove { by: i64 }
+    /// For `Desk.note`.
+    Note { id: u32, what: u32 }
+    /// The card of a notification, what is typed there, and off it goes.
+    Answer { id: u32 }
+    AnswerDraft { text: str }
+    AnswerSend
+    /// What Home tells of has been seen. And its code is copied.
+    NewsOff, NewsCopy
+    /// Discord, where the user is in voice.
+    VoiceShow
+    /// In voice: `DO_MUTE` and so on. And in the settings: the id of the user's app, off it goes, never again, and where to make one.
+    Talk { what: u32 }
+    TalkId { text: str }
+    TalkGo, TalkDrop, TalkSite
+    /// Home, with its notifications in front, or away again. And one of its tabs.
+    Bell
+    HomeTab { to: u64 }
+    Starts
+    Command
+    /// A setting, and which page of them is open.
+    Set { which: u32, to: u32 }
+    Page { page: u64 }
+    /// The settings, at this page.
+    SetUp { page: u64 }
+    AiAgain, AiKeyDrop
+    /// Opens a thread of T3 Code. Forgets a server.
+    Thread { ix: u64 }
+    T3Drop { site: u32 }
+    /// Holds an app button, `by` points from where it was.
+    Drag { id: u32, by: f32, done: bool }
+    /// A pill that was at `from` is held `by` points from there, and goes past another one.
+    Sub { to: Sub }
+    /// One thing of the controls by itself, from its sign in the bar.
+    Open { to: Sub }
+    /// For `Far.act`.
+    Far { what: u32, id: u32 }
+    /// The page of a server, or the list again for 0.
+    Visit { id: u32 }
+    Radio { blue: bool, on: bool }
+    Join { id: u32 }
+    Leave, PassGo, PassShow
+    Pass { text: str }
+    Link { id: u32, on: bool }
+    Pull { pill: u64, from: f32, by: f32, past: u64, done: bool }
+    PillMove { pill: u64, past: u64 }
+    /// The keyboard goes to the search field, now that it is there.
+    Focus
+    /// The pointer came to an app button, or left it for 0.
+    Hover { id: u32, x: f32 }
+    /// Home with what was copied; what is chosen there is pasted.
+    Clips
+    ClipFind { text: str }
+    ClipMove { by: i64 }
+    ClipRun
+    ClipUse { id: u32 }
+    ClipDrag { id: u32 }
+    /// For `Clips.act`.
+    Clip { id: u32, what: u32 }
+    /// A day of the calendar, or 0 for today.
+    Day { day: i64 }
+    EventDraft { text: str }
+    EventAdd
+    EventDrop { ix: u64 }
+    Quit
+    TimerRun, TimerReset
+    TimerAdd { minutes: i64 }
+    Draft { text: str }
+    TodoAdd
+    /// A town for the weather: what is typed, the one that is picked, and none again.
+    TownFind { text: str }
+    TownPick { ix: u64 }
+    TownDrop
+    TodoDone { ix: u64 }
+    TodoDrop { ix: u64 }
+    /// Opens the thread that asks for it.
+    TodoGo { ix: u64 }
+    /// In the window of the task manager, `man_do.blood`. And from the bar: opens that window.
+    Man { m: ManMsg }
+    ManOpen
+    /// Picks an area for a screenshot. One that was taken: for `Shots.act`, shown on the card, and dragged out.
+    ShotTake
+    Shot { id: u32, what: u32 }
+    ShotPick { id: u32 }
+    ShotDrag { id: u32 }
+}
+pub struct Shown { icon: Icon, image: ui.ImageId, tip: str }
+pub struct Task { info: TaskInfo, image: ui.ImageId, name: str }
+/// A row of Start. `app`: its place in `State.apps` and one, or 0. `side`: of its icon, once it is there.
+pub struct Row { app: u64, image: ui.ImageId, side: u32, name: str, place: str, big: bool = false }
+/// `color`: what its picture is mostly of, 0xRRGGBB. `since`: when it came, if it is from Discord itself, its `channel` there and who it is from.
+pub struct Note { info: NoteInfo, image: ui.ImageId, color: u32, app: str, title: str, body: str, hint: str, since: u64 = 0, channel: str = "", from: Person = Person {} }
+pub struct Player { id: u32, active: bool, volume: f32, muted: bool, image: ui.ImageId, name: str }
+pub struct Clip { info: ClipInfo, image: ui.ImageId, text: str }
+/// `at`: minutes after midnight, or -1 for the whole day.
+pub struct Event { day: i64, at: i64, text: str }
+pub struct State {
+    clock: str = ""
+    now: Now = Now { year: 2026, month: 1, weekday: 0, day: 1, hour: 0, minute: 0, second: 0, ms: 0 }
+    bottom: bool = false
+    open: Panel = .None
+    /// What the window was last told about: see `follow`.
+    was_open: Panel = .None
+    /// The window has room for a panel. It keeps it until a closing one has finished.
+    tall: bool = false
+    was_tall: bool = false
+    rev: u32 = 0
+    front_rev: u32 = 0
+    sys: Status = Status {}
+    network: str = ""
+    title: str = ""
+    artist: str = ""
+    cover: ui.ImageId = ui.ImageId.none()
+    /// GitHub's mark, once the settings have been open.
+    mark: ui.ImageId = ui.ImageId.none()
+    big: ui.ImageId = ui.ImageId.none()
+    tray: Vec<Shown> = []
+    players: Vec<Player> = []
+    /// What else it could come out of.
+    outs: Vec<Out> = []
+    /// What the sound comes out of.
+    device: str = ""
+    /// Seconds into the song, and its length.
+    song: [f32; 2] = [0.0, 0.0]
+    /// Where the pointer holds the song, or below zero.
+    held: f32 = -1.0
+    /// Memory used and there, the drive used and there, in GB.
+    shares: [f32; 4] = [0.0, 1.0, 0.0, 1.0]
+    dark: bool = true
+    quick: Quick = Quick {}
+    quick_rev: u32 = 0
+    /// Focus timer, in milliseconds. `ends` is a tick count, or 0 while it stands still.
+    whole: u64 = 1500000
+    left: u64 = 1500000
+    ends: u64 = 0
+    todo: Vec<Todo> = []
+    /// What threads still ask for and the user has removed.
+    gone: Vec<Todo> = []
+    draft: str = ""
+    /// How wide the window is, in points.
+    wide: f32 = 1720.0
+    tasks: Vec<Task> = []
+    tasks_rev: u32 = 0
+    /// Whose menu is open, where, and the titles of its windows.
+    menu_id: u32 = 0
+    menu_x: f32 = 0.0
+    menu: Vec<str> = []
+    /// Start: what is typed, the rows on screen, the first of them, the chosen one and how many there are in all.
+    query: str = ""
+    found: Vec<Row> = []
+    /// All that can be found, while Start is open, and what of it is on screen.
+    apps: Vec<Entry> = []
+    apps_rev: u32 = 0
+    /// How many of those are there without the files, which come after them.
+    installed: u64 = 0
+    files_rev: u32 = 0
+    hits: Vec<u64> = []
+    icon_rev: u32 = 0
+    /// How many of `apps` are apps and pages. The files that were open lately come after them, up to `installed`.
+    listed: u64 = 0
+    recent_rev: u32 = 0
+    /// What is pinned in Start, once it has been read. How many of those there are, and how many of the rows on screen are.
+    pins: Vec<str> = []
+    pins_read: bool = false
+    pinned: u64 = 0
+    front: u64 = 0
+    /// Recent files that are on screen.
+    lately: u64 = 0
+    all_apps: bool = false
+    letters: Vec<Letter> = []
+    /// What has its menu open, where in Start, whether it can be uninstalled and is pinned to the bar, and what a second press uninstalls.
+    pick: Option<Entry> = .None
+    pick_x: f32 = 0.0
+    pick_y: f32 = 0.0
+    pick_can: bool = false
+    pick_barred: bool = false
+    sure: str = ""
+    first: u64 = 0
+    chosen: u64 = 0
+    total: u64 = 0
+    /// Something else was looked for since `found` was filled.
+    stale: bool = false
+    notes: Vec<Note> = []
+    notes_rev: u32 = 0
+    /// How many came since they were last on screen.
+    unseen: u64 = 0
+    /// What the pill of Home tells of, the first of these now, and until when it is lit up for that. See `news.blood`.
+    news: Vec<News> = []
+    lit_until: u64 = 0
+    /// What the island of Home holds: Home, or the card of a notification. That one, what is typed there, and how sending it goes.
+    home_is: Panel = .Home
+    answering: Option<Note> = .None
+    answer_text: str = ""
+    /// The field in the card is out of sight while the pill grows, and takes the keyboard as soon as it can: until then it is offered.
+    focus_until: u64 = 0
+    sent: u32 = 0
+    /// What `Desk.voice` says.
+    voice: u32 = 0
+    /// The voice channel, how the connection to Discord is, how many messages it has told of, and the id that is typed in the settings.
+    call: Call = Call {}
+    /// Pictures of who is there and who wrote, for which width of the pill, and whether the user was in voice then.
+    faces: Vec<Face> = []
+    faces_at: u32 = 0
+    faces_in: bool = false
+    talk: u32 = 0
+    talk_rev: u32 = 0
+    told: u32 = 0
+    talk_id: str = ""
+    /// Home shows: 0 the overview, 1 the notifications, 2 the settings.
+    home_tab: u64 = 0
+    /// What `Desk.quiet` says, while the notifications are on screen.
+    quiet: u32 = 0
+    set: [u32; 48] = [0u32; 48]
+    /// How Windows and the wallpaper look, and what the C side was told of it.
+    hue: Hue = Hue {}
+    hue_rev: u32 = 0
+    hue_told: [u32; 3] = [0u32; 3]
+    /// The look the logos were made for.
+    signs_light: bool = false
+    page: u64 = 0
+    /// What the island of the clock holds: the calendar, or the controls.
+    clock_is: Panel = .Days
+    /// Who is greeted.
+    name: str = ""
+    /// The bar shows how loud it is until then, or not for 0.
+    loud_until: u64 = 0
+    /// The app button that is being moved, and the place it had.
+    drag: u32 = 0
+    drag_from: u64 = 0
+    /// The pills from left to right, hidden ones too; the one being moved; the one last moved, where it was and where the pointer has it.
+    order: Vec<u64> = []
+    net: NetInfo = NetInfo {}
+    nets: Vec<Near> = []
+    blues: Vec<Blue> = []
+    /// The list the controls show, and the one that is still seen while it goes.
+    sub: Sub = .All
+    sub_is: Sub = .Wifi
+    /// It was opened by itself, so there is no way back to all of them.
+    direct: bool = false
+    info: FarInfo = FarInfo {}
+    /// Devices of the Tailscale network, servers, and machines of boxd.
+    devices: Vec<Away> = []
+    servers: Vec<Away> = []
+    clouds: Vec<Away> = []
+    /// This PC, what Tailscale complains about, and why boxd doesn't answer.
+    said: [str; 3] = ["", "", ""]
+    /// The computer whose address was copied.
+    copied: u32 = 0
+    /// The server whose page is open, and how it is.
+    who: u32 = 0
+    vital: Vitals = Vitals {}
+    /// What was wrong with servers when their pages were open last.
+    ills: Vec<(u32, str)> = []
+    /// What the arrow keys stand on, or 0: see `steps.blood`.
+    at_key: u64 = 0
+    update: UpdateInfo = UpdateInfo {}
+    ended: Option<Ended> = .None
+    doing: str = ""
+    /// What AI tools have told, a bit for each that is being asked, and the time in seconds since 1970.
+    ai: [Usage; 6] = [Usage {}; 6]
+    ai_rev: u32 = 0
+    ai_busy: u32 = 0
+    ai_now: i64 = 0
+    logos: [ui.ImageId; 7] = [ui.ImageId.none(); 7]
+    /// A key for OpenCode Go was typed here once.
+    go_key: bool = false
+    /// The threads of T3 Code, the computers they are on, and how connecting one goes.
+    agents: Vec<Agent> = []
+    sites: Vec<Site> = []
+    t3_rev: u32 = 0
+    pairing: u32 = 0
+    /// The weather, where it is of, and the towns there are to pick from.
+    sky: Option<Weather> = .None
+    sky_rev: u32 = 0
+    sky_state: u32 = 0
+    town: Option<Town> = .None
+    towns: Vec<Town> = []
+    towns_told: bool = false
+    town_draft: str = ""
+    skies: [ui.ImageId; 9] = [ui.ImageId.none(); 9]
+    skies_big: [ui.ImageId; 9] = [ui.ImageId.none(); 9]
+    /// The network whose password is being typed.
+    ask: u32 = 0
+    pass: str = ""
+    pass_shown: bool = false
+    pull: u64 = 9
+    moved: u64 = 9
+    held_from: f32 = 0.0
+    held_x: f32 = 0.0
+    focus: bool = false
+    /// `Desk.replacing` and `Desk.starts`, for the settings.
+    replacing: u32 = 0
+    starts: bool = false
+    /// The `aorta` command is there.
+    command: bool = false
+    /// The power button that was pressed once.
+    armed: u32 = 0
+    hover: u32 = 0
+    /// The answer to a sum in Start.
+    answer: str = ""
+    /// The last screenshots, the one on the card with its large picture, and whether one is being dragged.
+    shots: Vec<Shot> = []
+    shots_rev: u32 = 0
+    shot: u32 = 0
+    shot_big: ui.ImageId = ui.ImageId.none()
+    shot_big_of: u32 = 0
+    shot_drag: bool = false
+    /// The picture from the clipboard that the card shows, and how often one was asked for.
+    look: ShotInfo = ShotInfo {}
+    looks: u32 = 0
+    clips: Vec<Clip> = []
+    clips_rev: u32 = 0
+    clip_query: str = ""
+    clip_at: u64 = 0
+    /// Opened with Win+V: what is chosen goes into the window the user was in.
+    clip_paste: bool = false
+    events: Vec<Event> = []
+    event_draft: str = ""
+    /// The chosen day, or 0 for today, and an appointment that has come, until Home is opened or a while has passed.
+    day: i64 = 0
+    due: str = ""
+    due_until: u64 = 0
+    /// The minute `due` was last looked at.
+    minute: i64 = -1
+    /// Months from now that the calendar shows.
+    month: i64 = 0
+}

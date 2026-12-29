@@ -40,7 +40,7 @@ The **task manager** is a window and a program of its own, which runs only while
 
 From there you can end a program alone or with all it has started, pause it, close and reopen it, set its priority, its processors or efficiency mode, write a memory dump, stop and start services, switch off what starts with Windows, and run something new. A right click on the headings picks the columns. How much each program sends over the network is only told to an administrator; *Settings* there restarts it as one, and the column shows up.
 
-Aorta is small and quick: a program of 3.5 MB that uses about 11 MB of memory of its own at rest, and draws on the processor instead of the graphics card.
+Aorta is small and quick: a program of 2.7 MB that uses about 11 MB of memory of its own at rest, and draws on the processor instead of the graphics card.
 
 ## State
 

@@ -12,7 +12,6 @@ static uint64_t g_since;                          // As a file time, or 0
 static wchar_t g_app[80];
 static HANDLE g_news;
 
-static uint64_t now(void) { FILETIME t; GetSystemTimeAsFileTime(&t); return (uint64_t)t.dwHighDateTime << 32 | t.dwLowDateTime; }
 // The key is named after the path of the program, with # for \.
 static bool is_discord(const wchar_t *key) {
     static const wchar_t *const k_names[] = { L"Discord.exe", L"DiscordCanary.exe", L"DiscordPTB.exe", L"discord_media.exe", L"Vesktop.exe" };
@@ -81,7 +80,7 @@ static DWORD WINAPI run(void *arg) {
     for (;;) {
         // Asked for before looking, so that nothing gets lost in between.
         (void)RegNotifyChangeKeyValue(all, TRUE, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_THREAD_AGNOSTIC, g_news, TRUE);
-        uint64_t is = bar_pref(P_VOICE) ? since(all, app) : 0, t = now();
+        uint64_t is = bar_pref(P_VOICE) ? since(all, app) : 0, t = bar_now();
         if (is && start && left && t - left < GAP_MS * 10000uLL) is = start;       // Still the same visit
         else if (is && start && !left) is = start;
         if (is) { start = is; left = 0; } else if (start && !left) left = t;
@@ -99,10 +98,9 @@ void bar_voice_start(void) {
     wchar_t t[16];
     // A test says how many minutes it has been, or doesn't want to know.
     DWORD n = GetEnvironmentVariableW(L"AORTA_VOICE", t, 16);
-    if (n && n < 16 && wcscmp(t, L"real") != 0) { int m = _wtoi(t); if (m > 0) { g_since = now() - (uint64_t)m * 600000000uLL; (void)wcscpy_s(g_app, 80, L"com.squirrel.Discord.Discord"); } return; }
+    if (n && n < 16 && wcscmp(t, L"real") != 0) { int m = _wtoi(t); if (m > 0) { g_since = bar_now() - (uint64_t)m * 600000000uLL; (void)wcscpy_s(g_app, 80, L"com.squirrel.Discord.Discord"); } return; }
     g_news = CreateEventW(NULL, FALSE, FALSE, NULL);
-    HANDLE h = g_news ? CreateThread(NULL, 256 * 1024, run, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL) : NULL;
-    if (h) (void)CloseHandle(h);
+    if (g_news) (void)bar_spawn(run, NULL, 256);
 }
 
 void bar_voice_prefs(void) { if (g_news) (void)SetEvent(g_news); }
@@ -112,7 +110,7 @@ void bar_voice_prefs(void) { if (g_news) (void)SetEvent(g_news); }
 // The minutes the user has been in voice and one, or 0.
 uint32_t bar_voice(void) {
     AcquireSRWLockShared(&g_mu);
-    uint64_t from = g_since, t = now(), there = 0;
+    uint64_t from = g_since, t = bar_now(), there = 0;
     ReleaseSRWLockShared(&g_mu);
     // Discord itself knows better, once it is connected. The microphone still tells since when.
     uint32_t in = bar_discord_inside(&there, NULL);
