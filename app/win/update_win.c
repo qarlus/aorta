@@ -136,8 +136,11 @@ static uint32_t take_over(const wchar_t *exe, const wchar_t *new, const wchar_t 
     (void)DeleteFileW(old);
     if (!MoveFileExW(exe, old, MOVEFILE_REPLACE_EXISTING)) return U_NO_ROOM;
     if (!MoveFileExW(new, exe, 0)) { (void)MoveFileExW(old, exe, 0); return U_NO_ROOM; }
-    if (!g_ready_ev) g_ready_ev = event_of(L"ready", me, true);
-    if (!g_left_ev) g_left_ev = event_of(L"left", me, true);
+    // New ones: a copy that came with an update itself still has those of the copy before it, which say that all is ready.
+    g_ready_ev = event_of(L"ready", me, true);
+    g_left_ev = event_of(L"left", me, true);
+    if (g_ready_ev) (void)ResetEvent(g_ready_ev);
+    if (g_left_ev) (void)ResetEvent(g_left_ev);
     (void)swprintf_s(line, ARRAYSIZE(line), L"\"%s\" --after %lu %llu %llu %llu", exe, me, (unsigned long long)g_keep[0], (unsigned long long)g_keep[1], (unsigned long long)g_keep[2]);
     bool ok = g_ready_ev && g_left_ev && CreateProcessW(exe, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &p);
     if (ok) {

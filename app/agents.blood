@@ -5,8 +5,9 @@ namespace aorta
 
 /// Same layout as `BarAgent` in `win/bar_win.h`. `since`: when its work began, or was over, in seconds since 1970. `site`: 0 for
 /// this PC, or one more than its place among the servers. `fresh`: it has ended and nobody has looked since.
+/// `maker`: whose model it is, by its place in `LOGOS`.
 @repr(C) @derive(Copy, Eq)
-pub struct Agent { since: i64 = 0, site: u32 = 0, phase: u32 = 0, fresh: u32 = 0, helpers: u32 = 0, id: [u8; 96] = [0u8; 96], title: [u8; 120] = [0u8; 120], project: [u8; 48] = [0u8; 48] }
+pub struct Agent { since: i64 = 0, site: u32 = 0, phase: u32 = 0, fresh: u32 = 0, helpers: u32 = 0, maker: u32 = 0, id: [u8; 96] = [0u8; 96], title: [u8; 120] = [0u8; 120], project: [u8; 48] = [0u8; 48], model: [u8; 40] = [0u8; 40] }
 /// Same layout as `BarSite`: a computer with T3 Code.
 @repr(C) @derive(Copy)
 pub struct Site { state: u32 = 0, n: u32 = 0, id: [u8; 64] = [0u8; 64], name: [u8; 48] = [0u8; 48] }
@@ -35,7 +36,7 @@ const G_WAITED: i64 = 604800
 /// What the database is asked: the same text a server gives, as far as it is of use here. Of a conversation only its title.
 const T3_ASK: str = "SELECT json_object('projects', json('[]'), 'threads', json_group_array(json(x))) FROM (SELECT json_object(
  'id', t.thread_id, 'title', t.title, 'project', (SELECT p.title FROM projection_projects p WHERE p.project_id = t.project_id),
- 'updatedAt', t.updated_at, 'settledAt', json_extract(t.payload_json, '$.settledAt'), 'snoozedUntil', json_extract(t.payload_json, '$.snoozedUntil'),
+ 'modelSelection', json(json_extract(t.payload_json, '$.modelSelection')), 'updatedAt', t.updated_at, 'settledAt', json_extract(t.payload_json, '$.settledAt'), 'snoozedUntil', json_extract(t.payload_json, '$.snoozedUntil'),
  'lastResultAt', json_extract(t.payload_json, '$.lastResultAt'), 'lastVisitedAt', json_extract(t.payload_json, '$.lastVisitedAt'),
  'lineage', json_object('parentThreadId', json_extract(t.payload_json, '$.lineage.parentThreadId'), 'relationshipToParent', json_extract(t.payload_json, '$.lineage.relationshipToParent')),
  'status', r.status, 'latestRunRequestedAt', r.requested_at, 'latestRunCompletedAt', r.completed_at,
@@ -68,6 +69,32 @@ fn g_phase(t: std.json.Cursor) -> u32 {
     let now = text_in(t, "activityRunStatus")
     let st = if now.len() > 0 { now } else { text_in(t, "status") }
     if st == "preparing" || st == "starting" || st == "running" || st == "waiting" || st == "queued" { G_WORKING } else if st == "completed" { if more { G_WORKING } else { G_DONE } } else if st == "failed" { G_FAILED } else if st == "" || st == "idle" { 0u32 } else { G_STOPPED }
+}
+
+/// Whose model that is: a place in `LOGOS`, the last for any other.
+fn maker_of(agent: str, model: str) -> u32 {
+    let m = std.text.ascii_lower_str(model)
+    for (part, k) in [("claude", 1u32), ("gpt", 0u32), ("codex", 0u32), ("gemini", 2u32), ("mistral", 3u32), ("devstral", 3u32), ("grok", 4u32)] { if m.contains(part) { return k } }
+    let a = std.text.ascii_lower_str(agent)
+    if a.contains("claude") { 1u32 } else if a.contains("codex") { 0u32 } else if a.contains("mistral") { 3u32 } else if a.contains("grok") { 4u32 } else if a.contains("opencode") { 5u32 } else { 6u32 }
+}
+/// "claude-opus-5-6" is Opus 5.6 and "gpt-6.1-sol" is GPT-6.1 Sol.
+fn model_name(model: str) -> str {
+    let last = ""
+    for p in model.split("/") { last = p.clone() }
+    let out = ""
+    let number = false
+    for w in last.split("-") {
+        let b = std.bytes.of_str(w)
+        if b.len() == 0 || w == "claude" { continue }
+        let is_number = b[0] >= '0' && b[0] <= '9'
+        // A day it was made on
+        if is_number && b.len() > 5 { continue }
+        if out.len() > 0 { out.push(if is_number && number { "." } else if is_number && out == "GPT" { "-" } else { " " }) }
+        if w == "gpt" { out.push("GPT") } else if b[0] < 128u8 { out.push("${std.text.upper(w[0..1])}${w[1..w.len()]}") } else { out.push(w) }
+        number = is_number
+    }
+    out
 }
 
 fn one_line(t: str) -> str { t.replace("\r", " ").replace("\n", " ").trim().clone() }
@@ -103,7 +130,13 @@ fn threads_in(text: [u8], now: i64) -> Option<Vec<Agent>> {
         put(mut a.id, id)
         let title = one_line(text_in(t, "title"))
         put(mut a.title, if title.len() > 0 { title } else { "Untitled" })
-        put(mut a.project, one_line(project))
+        // Threads without one are under this name.
+        put(mut a.project, if project == "No project" { "" } else { one_line(project) })
+        if part_of(t, "modelSelection") is .Some(m) {
+            let model = one_line(text_in(m, "model"))
+            a.maker = maker_of(text_in(m, "instanceId"), model)
+            put(mut a.model, model_name(model))
+        }
         let parent = ""
         if part_of(t, "lineage") is .Some(l) { if text_in(l, "relationshipToParent") == "subagent" { parent = text_in(l, "parentThreadId") } }
         all.push(Thread { a, id: id.clone(), parent: move parent, settled: text_in(t, "settledAt").len() > 0, snoozed: time_in(t, "snoozedUntil") > now, moved })
@@ -409,6 +442,11 @@ test "a session that only reads" {
     assert t == "a.b" && until == 3700
     assert token_in(std.bytes.of_str(good.replace("orchestration:read", "orchestration:read terminal:operate")), 0).is_none() && token_in(std.bytes.of_str(good.replace("DPoP", "Bearer")), 0).is_none()
     assert trade_form(true, "A B").contains("subject_token=A%20B&") && trade_form(true, "x").contains("&scope=orchestration%3Aread&") && !trade_form(false, "x").contains("scope")
+}
+test "models" {
+    assert model_name("claude-opus-5-6") == "Opus 5.6" && model_name("gpt-6.1-sol") == "GPT-6.1 Sol"
+    assert model_name("anthropic/claude-haiku-4-5-20251001") == "Haiku 4.5" && model_name("opencode-go/deepseek-v4.1-flash") == "Deepseek V4.1 Flash" && model_name("") == ""
+    assert maker_of("pi", "anthropic/claude-opus-5") == 1u32 && maker_of("codex", "") == 0u32 && maker_of("pi", "deepseek") == 6u32 && maker_of("opencode", "x") == 5u32
 }
 test "agents in words" {
     assert agent_text(Agent { phase: G_WORKING, since: 50 }, 100) == "Just started" && agent_text(Agent { phase: G_WORKING, since: 0 }, 7300) == "Working, 2 h" && agent_text(Agent { phase: G_DONE, since: 0 }, 300) == "Done 5 min ago"

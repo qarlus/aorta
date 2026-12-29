@@ -46,6 +46,12 @@ void bar_open(const wchar_t *what, bool link);
 void bar_link(const uint8_t *text, size_t len);   // The same for the user's browser or another program; in a test it is only written down.
 void bar_write_down(const char *what);            // A line in the log about ends that weren't meant to be
 void bar_ended_start(void);
+bool bar_only_name(wchar_t out[64]);              // "Local\\Aorta-" and a number that belongs to the data folder
+void bar_command_line(void);
+void bar_orders_start(void);
+size_t aorta_order_alone(const uint8_t *words, size_t words_n, uint8_t *out, size_t cap);
+size_t aorta_mcp_words(const uint8_t *line, size_t line_n, uint8_t *out, size_t cap);
+size_t aorta_mcp_answer(const uint8_t *line, size_t line_n, uint32_t code, const uint8_t *said, size_t said_n, uint8_t *out, size_t cap);
 void bar_name_of(const wchar_t *id, char *out, int cap);
 uint8_t *bar_icon_of(const wchar_t *id, uint32_t *side);
 
@@ -57,7 +63,7 @@ void bar_starts_look(void);
 uint32_t bar_bottom(void);
 
 // The settings, see settings.blood. Same order as the P_ constants in settings.blood.
-enum { P_BOTTOM, P_REPLACE, P_ROOM, P_HIDE, P_WIN, P_KEYS, P_MIDDLE, P_MUSIC, P_TRAY, P_CONTROLS, P_BELL, P_ICONS, P_H12, P_SECONDS, P_DATE, P_SUNDAY, P_ACCENT, P_SHADE, P_FOCUS, P_CLIPS, P_PEEK, P_CENTER, P_FAR, P_HOME, P_SIZE, P_NEWS, P_DRIVES, P_UPDATES, P_AI, P_CODEX, P_CLAUDE, P_AGY, P_VIBE, P_GROK, P_GO, P_T3, P_N };
+enum { P_BOTTOM, P_REPLACE, P_ROOM, P_HIDE, P_WIN, P_KEYS, P_MIDDLE, P_MUSIC, P_TRAY, P_CONTROLS, P_BELL, P_ICONS, P_H12, P_SECONDS, P_DATE, P_SUNDAY, P_ACCENT, P_SHADE, P_FOCUS, P_CLIPS, P_PEEK, P_CENTER, P_FAR, P_HOME, P_SIZE, P_NEWS, P_DRIVES, P_UPDATES, P_AI, P_CODEX, P_CLAUDE, P_AGY, P_VIBE, P_GROK, P_GO, P_T3, P_AI_EACH, P_N };
 uint32_t bar_pref(uint32_t i);
 int bar_room(void);                               // Points from the edge that belong to the bar.
 void bar_desk_prefs(void);                        // Settings have changed: put the bar and the taskbar where they say.
@@ -159,7 +165,7 @@ uint32_t aorta_ai_ended(uint32_t k, const uint8_t *text, size_t text_n, int32_t 
 uint32_t aorta_ai_tokens(const uint8_t *text, size_t text_n, int64_t now, BarUsage *u);
 size_t aorta_ai_key(const uint8_t *text, size_t text_n, uint8_t *out, size_t cap);
 // Same layout as `aorta.Agent` and `aorta.Site`, see agents.blood: a thread of T3 Code, and a computer that has some.
-typedef struct BarAgent { int64_t since; uint32_t site, phase, fresh, helpers; char id[96], title[120], project[48]; } BarAgent;
+typedef struct BarAgent { int64_t since; uint32_t site, phase, fresh, helpers; uint32_t maker; char id[96], title[120], project[48], model[40]; } BarAgent;
 typedef struct BarSite { uint32_t state, n; char id[64], name[48]; } BarSite;
 size_t aorta_t3_ask(uint8_t *out, size_t cap);
 size_t aorta_t3_threads(const uint8_t *text, size_t text_n, int64_t now, uint32_t site, BarAgent *rows, size_t rows_n);

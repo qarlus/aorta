@@ -1,0 +1,189 @@
+/// What `aorta` can be asked from a terminal, by a script or by an agent: to-dos and the focus timer. `win/cli_win.c` carries the
+/// words here and the answer back. The same as tools for agents (Model Context Protocol, over standard input and output).
+namespace aorta
+
+const O_WRONG: u32 = 0
+const O_LIST: u32 = 1
+const O_ADD: u32 = 2
+const O_DONE: u32 = 3
+const O_UNDO: u32 = 4
+const O_REMOVE: u32 = 5
+const O_FOCUS: u32 = 6
+const O_START: u32 = 7
+const O_STOP: u32 = 8
+/// `text`: the to-do or which one, or what is wrong. `n`: minutes, 0 for as many as the settings say.
+@derive(Eq) pub struct Wish { what: u32 = 0, text: str = "", n: i64 = 0 }
+
+const TODO_LONGEST: u64 = 500
+const TODO_MOST: u64 = 500
+const ORDER_HELP: str = "aorta todo                      what is on the list
+aorta todo add <text>           writes something down
+aorta todo done <number|text>   ticks it off
+aorta todo undo <number|text>   takes the tick away
+aorta todo remove <number|text>
+aorta focus                     how long the timer still runs
+aorta focus start [minutes]
+aorta focus stop
+aorta mcp                       the same as tools, for agents"
+
+fn whole_number(t: str) -> Option<i64> {
+    let b = std.bytes.of_str(t)
+    let (n, end) = digits(b, 0)
+    if b.len() == 0 || end != b.len() { .None } else { .Some(n) }
+}
+/// The words, one per line.
+fn order_in(text: str) -> Wish {
+    let w: Vec<str> = []
+    for l in text.split("\n") { if l.trim().len() > 0 { w.push(l.trim().clone()) } }
+    let wrong = "I don't know that. Try: aorta help"
+    if w.len() == 0 { return Wish { text: wrong } }
+    let rest = ""
+    for i in 2..std.num.max<u64>(w.len(), 2) { rest.push("${if i > 2 { " " } else { "" }}${w[i]}") }
+    let verb = if w.len() > 1 { std.text.ascii_lower_str(w[1]) } else { "" }
+    let on = std.text.ascii_lower_str(w[0])
+    if on == "todo" || on == "todos" || on == "to-do" {
+        if verb == "" || verb == "list" { return Wish { what: O_LIST } }
+        let what = if verb == "add" { O_ADD } else if verb == "done" { O_DONE } else if verb == "undo" { O_UNDO } else if verb == "remove" { O_REMOVE } else { O_WRONG }
+        if what == O_WRONG { return Wish { text: wrong } }
+        if rest.len() == 0 { return Wish { text: if what == O_ADD { "Add what?" } else { "Which one? Give its number or some of its text" } } }
+        if rest.len() > TODO_LONGEST { return Wish { text: "That is too long for a to-do" } }
+        return Wish { what, text: rest }
+    }
+    if on == "focus" {
+        if verb == "" { return Wish { what: O_FOCUS } }
+        if verb == "stop" { return Wish { what: O_STOP } }
+        if verb == "start" {
+            if rest.len() == 0 { return Wish { what: O_START } }
+            let n = whole_number(rest) ?? 0
+            if n < 1 || n > 180 { return Wish { text: "From 1 to 180 minutes" } }
+            return Wish { what: O_START, n }
+        }
+    }
+    Wish { text: wrong }
+}
+/// Which of `all` is meant: by its number in the list, its whole text, or a part that only one has. Else what is wrong.
+fn which_todo(all: Vec<str>, what: str) -> (Option<u64>, str) {
+    if whole_number(what) is .Some(n) { if n >= 1 && n <= all.len().to_i64() { return (.Some((n - 1).to_u64()), "") } }
+    let low = std.text.ascii_lower_str(what)
+    let hit: u64 = 0
+    let hits: u64 = 0
+    for i in 0..all.len() {
+        let t = std.text.ascii_lower_str(all[i])
+        if t == low { return (.Some(i), "") }
+        if t.contains(low) { hit = i; hits += 1 }
+    }
+    if hits == 1 { (.Some(hit), "") } else if hits == 0 { (.None, "There is no such to-do") } else { (.None, "${hits} of them have that in it. Give the number") }
+}
+/// Answers what needs no bar. 0: ask the bar.
+@export("aorta_order_alone")
+pub fn aorta_order_alone(words: [u8], mut out: [u8]) -> u64 {
+    let t = std.text.ascii_lower_str(std.text.from_utf8_lossy(words)).trim().clone()
+    if t == "" || t == "help" || t == "--help" || t == "-h" || t == "/?" { hand(mut out, ORDER_HELP) } else { 0 }
+}
+
+// ---- For agents ----
+
+fn json_text(t: str) -> str {
+    let out = "\""
+    for b in std.bytes.of_str(t) {
+        if b == '"' { out.push("\\\"") } else if b == '\\' { out.push("\\\\") } else if b == '\n' { out.push("\\n") } else if b < ' ' { out.push(" ") } else { out.push_byte(b) }
+    }
+    out.push("\"")
+    out
+}
+/// Name, what it is for, its one field, what that is, and whether it is needed.
+const TOOLS: [[str; 4]; 7] = [
+    ["todo_list", "Read the user's to-do list in Aorta, the bar on their Windows desktop.", "", ""],
+    ["todo_add", "Write something on the user's to-do list, where they see it in their bar. For things the user has to do themselves, not for your own plan.", "text", "One short line"],
+    ["todo_done", "Tick a to-do off.", "item", "Its number in the list, or its text"],
+    ["todo_remove", "Remove a to-do from the list.", "item", "Its number in the list, or its text"],
+    ["focus_status", "How long the user's focus timer still runs.", "", ""],
+    ["focus_start", "Start the user's focus timer.", "minutes", "From 1 to 180; leave out for the user's own length"],
+    ["focus_stop", "Stop the focus timer.", "", ""],
+]
+fn tools_text() -> str {
+    let out = "{\"tools\":["
+    for i in 0..TOOLS.len() {
+        let t = TOOLS[i]
+        if i > 0 { out.push(",") }
+        out.push("{\"name\":${json_text(t[0])},\"description\":${json_text(t[1])},\"inputSchema\":{\"type\":\"object\",\"properties\":{")
+        if t[2].len() > 0 { out.push("${json_text(t[2])}:{\"type\":\"${if t[2] == "minutes" { "integer" } else { "string" }}\",\"description\":${json_text(t[3])}}") }
+        out.push("}")
+        if t[2].len() > 0 && t[2] != "minutes" { out.push(",\"required\":[${json_text(t[2])}]") }
+        out.push("}}")
+    }
+    out.push("]}")
+    out
+}
+/// The words for the bar in a request that calls a tool, else "".
+fn mcp_words(line: [u8]) -> str {
+    let c = std.json.Cursor.new(line)
+    if text_in(c, "method") != "tools/call" { return "" }
+    let p = part_of(c, "params") ?? return ""
+    let name = text_in(p, "name")
+    let field = ""
+    let text = ""
+    for t in TOOLS { if t[0] == name { field = t[2].clone() } }
+    if part_of(p, "arguments") is .Some(a) {
+        if field.len() > 0 {
+            text = text_in(a, field)
+            if text.len() == 0 { if number_in(a, field) is .Some(n) { if n >= 0.0 && n < 1000000.0 { text = "${n.to_i64()}" } } }
+        }
+    }
+    text = text.replace("\n", " ").replace("\r", " ").trim().clone()
+    let words = if name == "todo_list" { "todo" } else if name == "todo_add" { "todo\nadd" } else if name == "todo_done" { "todo\ndone" } else if name == "todo_remove" { "todo\nremove" } else if name == "focus_status" { "focus" } else if name == "focus_start" { "focus\nstart" } else if name == "focus_stop" { "focus\nstop" } else { return "" }
+    if text.len() > 0 { "${words}\n${text}" } else { words }
+}
+/// The answer to one request. "" for a message that wants none.
+fn mcp_answer(line: [u8], code: u32, said: str) -> str {
+    let c = std.json.Cursor.new(line)
+    let method = text_in(c, "method")
+    let id = ""
+    if part_of(c, "id") is .Some(i) { id = std.text.from_utf8_lossy(i.raw() catch { _ => return "" }).trim().clone() }
+    if id.len() == 0 || id == "null" || method.len() == 0 { return "" }
+    let head = "{\"jsonrpc\":\"2.0\",\"id\":${id},"
+    if method == "initialize" {
+        let version = if part_of(c, "params") is .Some(p) { text_in(p, "protocolVersion") } else { "" }
+        return "${head}\"result\":{\"protocolVersion\":${json_text(if version.len() > 0 { version } else { "2025-06-18" })},\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"aorta\",\"version\":\"1\"}}}\n"
+    }
+    if method == "ping" { return "${head}\"result\":{}}\n" }
+    if method == "tools/list" { return "${head}\"result\":${tools_text()}}\n" }
+    if method == "tools/call" {
+        if mcp_words(line).len() == 0 { return "${head}\"error\":{\"code\":-32602,\"message\":\"There is no such tool\"}}\n" }
+        return "${head}\"result\":{\"content\":[{\"type\":\"text\",\"text\":${json_text(said)}}],\"isError\":${if code == 0u32 { "false" } else { "true" }}}}\n"
+    }
+    "${head}\"error\":{\"code\":-32601,\"message\":\"Not known here\"}}\n"
+}
+@export("aorta_mcp_words")
+pub fn aorta_mcp_words(line: [u8], mut out: [u8]) -> u64 { hand(mut out, mcp_words(line)) }
+@export("aorta_mcp_answer")
+pub fn aorta_mcp_answer(line: [u8], code: u32, said: [u8], mut out: [u8]) -> u64 { hand(mut out, mcp_answer(line, code, std.text.from_utf8_lossy(said))) }
+
+test "orders" {
+    assert order_in("todo\n") == Wish { what: O_LIST }
+    assert order_in("todo\nadd\nCall\nAda at 5\n") == Wish { what: O_ADD, text: "Call Ada at 5" }
+    assert order_in("ToDo\nDONE\n2") == Wish { what: O_DONE, text: "2" }
+    assert order_in("todo\nadd\n").text == "Add what?"
+    assert order_in("focus\nstart\n45") == Wish { what: O_START, n: 45 }
+    assert order_in("focus\nstart") == Wish { what: O_START }
+    assert order_in("focus\nstart\n181").what == O_WRONG && order_in("focus\nstart\nx").what == O_WRONG
+    assert order_in("dance").what == O_WRONG && order_in("").what == O_WRONG
+}
+test "which to-do" {
+    let all: Vec<str> = ["Call Ada", "Call Bob", "Milk"]
+    assert which_todo(all, "2").0 == .Some(1)
+    assert which_todo(all, "milk").0 == .Some(2)
+    assert which_todo(all, "bob").0 == .Some(1)
+    assert which_todo(all, "call").0.is_none() && which_todo(all, "4").0.is_none()
+}
+test "tools for agents" {
+    let call = std.bytes.of_str("{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"method\":\"tools/call\",\"params\":{\"name\":\"todo_add\",\"arguments\":{\"text\":\"Say \\\"hi\\\"\\nto Ada\"}}}")
+    assert mcp_words(call) == "todo\nadd\nSay \"hi\" to Ada"
+    assert mcp_answer(call, 0u32, "Added: Say \"hi\"") == "{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Added: Say \\\"hi\\\"\"}],\"isError\":false}}\n"
+    assert mcp_words(std.bytes.of_str("{\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"focus_start\",\"arguments\":{\"minutes\":25}}}")) == "focus\nstart\n25"
+    assert mcp_answer(std.bytes.of_str("{\"method\":\"notifications/initialized\"}"), 0u32, "") == ""
+    assert mcp_answer(std.bytes.of_str("{\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\"}}"), 0u32, "").contains("\"id\":0,\"result\":{\"protocolVersion\":\"2025-03-26\"")
+    assert mcp_answer(std.bytes.of_str("{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"x\"}}"), 0u32, "").contains("-32602")
+    assert mcp_answer(std.bytes.of_str("nonsense"), 0u32, "") == ""
+    assert std.json.Cursor.new(std.bytes.of_str(tools_text())).at_end() == false
+}

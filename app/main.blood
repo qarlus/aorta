@@ -114,6 +114,15 @@ pub extern service Desk {
     fn set_starts(on: u32) = "bar_set_starts"
 }
 
+/// The `aorta` command: `win/cli_win.c`.
+pub extern service Cli {
+    /// What somebody asks for, once; see `order_in`.
+    fn order(mut out: [u8]) -> u64 = "bar_order"
+    fn done(code: u32, said: [u8]) = "bar_order_done"
+    fn there() -> u32 = "bar_command"
+    fn set(on: u32) = "bar_set_command"
+}
+
 /// Sound, network, media and tray icons: `win/status_win.c` and `win/tray_win.c`. Two threads there sleep
 /// until Windows has news, then wake the window.
 pub extern service Sys {
@@ -193,6 +202,7 @@ pub enum Msg {
     Bell
     HomeTab { to: u64 }
     Starts
+    Command
     /// A setting, and which page of them is open.
     Set { which: u32, to: u32 }
     Page { page: u64 }
@@ -328,7 +338,7 @@ pub struct State {
     home_tab: u64 = 0
     /// What `Desk.quiet` says, while the notifications are on screen.
     quiet: u32 = 0
-    set: [u32; 36] = [0u32; 36]
+    set: [u32; 37] = [0u32; 37]
     page: u64 = 0
     /// What the island of the clock holds: the calendar, or the controls.
     clock_is: Panel = .Days
@@ -373,7 +383,7 @@ pub struct State {
     ai_rev: u32 = 0
     ai_busy: u32 = 0
     ai_now: i64 = 0
-    logos: [ui.ImageId; 6] = [ui.ImageId.none(); 6]
+    logos: [ui.ImageId; 7] = [ui.ImageId.none(); 7]
     /// A key for OpenCode Go was typed here once.
     go_key: bool = false
     /// The threads of T3 Code, the computers they are on, and how connecting one goes.
@@ -393,6 +403,8 @@ pub struct State {
     /// `Desk.replacing` and `Desk.starts`, for the settings.
     replacing: u32 = 0
     starts: bool = false
+    /// The `aorta` command is there.
+    command: bool = false
     /// The power button that was pressed once.
     armed: u32 = 0
     hover: u32 = 0
@@ -417,7 +429,7 @@ pub struct State {
 }
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.6.16"
+const VERSION: str = "0.6.17"
 const WIDE: f32 = 2900.0
 /// Rows that fit in Start.
 const ROWS: u64 = 8
@@ -727,6 +739,47 @@ fn save(s: State) needs { Sys } {
     for t in s.todo { out.push("${if t.done { "[x]" } else { "[ ]" }} ${t.text}\r\n") }
     Sys.save(0u32, std.bytes.of_str(out))
 }
+/// Does what a terminal or an agent asks for, see `orders.blood`. 0 and what to say, or 1 and what is wrong.
+fn obey(mut s: State, w: Wish) -> (u32, str) needs { Sys, User32 } {
+    if w.what == O_LIST {
+        let out = ""
+        for i in 0..s.todo.len() { out.push("${if i > 0 { "\n" } else { "" }}${i + 1}. [${if s.todo[i].done { "x" } else { " " }}] ${s.todo[i].text}") }
+        return (0u32, if out.len() > 0 { out } else { "Nothing to do" })
+    }
+    if w.what == O_ADD {
+        if s.todo.len() >= TODO_MOST { return (1u32, "The list is full") }
+        s.todo.push(Todo { text: w.text.clone(), done: false })
+        save(s)
+        return (0u32, "Added as ${s.todo.len()}: ${w.text}")
+    }
+    if w.what == O_DONE || w.what == O_UNDO || w.what == O_REMOVE {
+        let all: Vec<str> = []
+        for t in s.todo { all.push(t.text.clone()) }
+        let (found, why) = which_todo(all, w.text)
+        let i = found ?? return (1u32, why)
+        if w.what == O_REMOVE { let _ = try s.todo.remove(i) } else { s.todo[i].done = w.what == O_DONE }
+        save(s)
+        return (0u32, "${if w.what == O_REMOVE { "Removed" } else if w.what == O_DONE { "Done" } else { "To do again" }}: ${all[i]}")
+    }
+    if w.what == O_START {
+        if w.n > 0 {
+            s.whole = w.n.to_u64() * 60000
+            s.left = s.whole
+            s.ends = 0
+        }
+        if s.ends == 0 { s.ends = User32.ticks() + s.left }
+    }
+    if w.what == O_STOP {
+        s.ends = 0
+        s.left = s.whole
+        return (0u32, "Stopped")
+    }
+    if w.what == O_START || w.what == O_FOCUS {
+        look(mut s)
+        return (0u32, if s.ends == 0 { if s.left == s.whole { "The focus timer isn't running" } else { "Paused with ${countdown(s)} left" } } else { "Focus: ${countdown(s)} left" })
+    }
+    (1u32, w.text.clone())
+}
 fn save_events(s: State) needs { Sys } {
     let out = ""
     for e in s.events { out.push(write_event(e)) }
@@ -771,7 +824,7 @@ fn pressed(s: State, key: u32) -> Msg {
     .None
 }
 
-fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps, Desk, Clips, Net, Far, Files, Update, Ai, T3, Log } {
+fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps, Desk, Clips, Net, Far, Files, Update, Ai, T3, Log, Cli } {
     match m {
         .None => {}
         .Step { way } => {
@@ -1085,6 +1138,10 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
             s.starts = !s.starts
             Desk.set_starts(if s.starts { 1u32 } else { 0u32 })
         }
+        .Command => {
+            s.command = !s.command
+            Cli.set(if s.command { 1u32 } else { 0u32 })
+        }
         .Quit => {
             Desk.leave()
             c.quit()
@@ -1127,7 +1184,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { User32, Sys, Apps,
 }
 
 /// Tells the window and the C side what the open panel needs. Runs between turns.
-fn follow(mut s: State, host: u64) needs { Sys, Apps, Net, Far, Files, Ai, T3, Log } {
+fn follow(mut s: State, host: u64) needs { Sys, Apps, Net, Far, Files, Ai, T3, Log, Cli } {
     if s.open == .Home { s.news = 0u32 }
     if Sys.left() != 0u32 { s.open = .None }
     if s.open != s.was_open {
@@ -1166,7 +1223,7 @@ fn follow(mut s: State, host: u64) needs { Sys, Apps, Net, Far, Files, Ai, T3, L
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, User32, Sys, Apps, Desk, Clips, Net, Far, Order, Files, Update, Ai, T3, Log } {
+    provide { ui.WindowHost, User32, Sys, Apps, Desk, Clips, Net, Far, Order, Files, Update, Ai, T3, Log, Cli } {
         if Desk.helper() != 0u32 { return 0u8 }
         let r = ui.app.Runner.open<Win, Msg>()
         defer r.close()
@@ -1192,6 +1249,7 @@ pub fn main() -> u8 {
         let y = if Update.waiting() != 0u32 { -20000.0 } else if s.bottom { User32.metric(1i32).to_f32() - SHORT } else { 0.0 }
         // The first turn only puts the window up; what takes longer starts once it is on screen.
         r.wake_now()
+        let words: Vec<u8> = Vec.filled(8192, 0u8)
         let started = false
         let began = User32.ticks()
         while r.next(
@@ -1248,7 +1306,17 @@ pub fn main() -> u8 {
                 r.invalidate(.Bar)
             }
             if s.open == .Home && s.home_tab == 1 { s.quiet = Desk.quiet() }
-            if s.open == .Home && s.home_tab == 2 { s.replacing = Desk.replacing() }
+            if s.open == .Home && s.home_tab == 2 {
+                s.replacing = Desk.replacing()
+                let there = Cli.there() != 0u32
+                if there != s.command { s.command = there; r.invalidate(.Bar) }
+            }
+            let asked = Cli.order(mut words)
+            if asked > 0 {
+                let (code, said) = obey(mut s, order_in(std.text.from_utf8_lossy(words[0..asked])))
+                Cli.done(code, std.bytes.of_str(said))
+                r.invalidate(.Bar)
+            }
             let rev = Sys.rev()
             if rev != s.rev {
                 s.rev = rev
@@ -1299,8 +1367,8 @@ pub fn main() -> u8 {
                 sync_t3(mut s)
                 r.invalidate(.Bar)
             }
-            if s.logos[0].is_none() && (ai_count(s) > 0 || (s.open == .Home && s.home_tab == 2 && s.page == PAGE_AI)) {
-                r.with_window(.Bar, |mut sh| { for k in 0..AIS { s.logos[k] = sh.replace_image(s.logos[k], logo_pixels(k), LOGO_SIDE, LOGO_SIDE) } })
+            if s.logos[0].is_none() && (ai_count(s) > 0 || s.open == .T3 || (s.open == .Home && s.home_tab == 2 && s.page == PAGE_AI)) {
+                r.with_window(.Bar, |mut sh| { for k in 0..LOGOS.len() { s.logos[k] = sh.replace_image(s.logos[k], logo_pixels(k), LOGO_SIDE, LOGO_SIDE) } })
                 r.invalidate(.Bar)
             }
             if s.mark.is_none() && s.open == .Home && s.home_tab == 2 {

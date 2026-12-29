@@ -125,7 +125,7 @@ static void settle(void) {
 
 // Each data folder has its own copy of the bar.
 static HANDLE g_only;
-static bool only_name(wchar_t out[64]) {
+bool bar_only_name(wchar_t out[64]) {
     wchar_t p[MAX_PATH + 40];
     uint64_t x = 14695981039346656037uLL;
     if (!note_path(p, false)) return false;
@@ -135,7 +135,7 @@ static bool only_name(wchar_t out[64]) {
 }
 static bool running(void) {
     wchar_t name[64];
-    HANDLE m = only_name(name) ? OpenMutexW(SYNCHRONIZE, FALSE, name) : NULL;
+    HANDLE m = bar_only_name(name) ? OpenMutexW(SYNCHRONIZE, FALSE, name) : NULL;
     if (m) (void)CloseHandle(m);
     return m != NULL;
 }
@@ -214,6 +214,7 @@ static void guard(DWORD pid, bool twice) {
 uint32_t bar_helper(void) {
     const wchar_t *line = GetCommandLineW(), *a;
     wchar_t next[64], name[64];
+    bar_command_line();
     bar_update_line(line);
     // The guard is started by a copy that ends at once. So it belongs to nobody, and "End process tree" doesn't reach it.
     if ((a = wcsstr(line, L"--watch ")) != NULL) {
@@ -228,7 +229,7 @@ uint32_t bar_helper(void) {
         HWND all[16];
         for (int i = 0; i < 6000 && !(GetShellWindow() && taskbars(all) > 0); i++) Sleep(50);
     }
-    if (!only_name(name)) return 0;
+    if (!bar_only_name(name)) return 0;
     g_only = CreateMutexW(NULL, FALSE, name);
     // A newer copy that takes over is there beside the older one for a moment.
     return g_only && GetLastError() == ERROR_ALREADY_EXISTS && !bar_update_after();
@@ -428,6 +429,7 @@ void bar_desk_start(void) {
     if (!bar_update_after()) bar_desk_begin();
 }
 void bar_desk_begin(void) {
+    bar_orders_start();
     HANDLE t = CreateThread(NULL, 256 * 1024, run, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
     if (t) (void)CloseHandle(t);
 }
