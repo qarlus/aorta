@@ -8,6 +8,7 @@
 #include <dbghelp.h>
 #include <appmodel.h>
 #include <processthreadsapi.h>
+#include <tlhelp32.h>
 #include <stdio.h>
 
 extern uint64_t blood_ui_win_hwnd(uint64_t host);
@@ -186,6 +187,25 @@ static Known *known(const NtProc *p, uint32_t *hint) {
     whose(k);
     return k;
 }
+// Whether something holds this thread back. A thread that waits for a device doesn't stop there, so its state alone doesn't tell.
+static bool held(uint32_t tid) {
+    typedef LONG (NTAPI *Ask)(HANDLE, ULONG, void *, ULONG, ULONG *);
+    static Ask ask;
+    ULONG n = 0;
+    if (!ask) ask = (Ask)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationThread");
+    HANDLE t = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, tid);
+    bool yes = t && ask && ask(t, 35, &n, sizeof n, NULL) >= 0 && n > 0; // ThreadSuspendCount
+    if (t) (void)CloseHandle(t);
+    return yes;
+}
+// Suspended, by its threads: most of them say so, the others are asked.
+static bool stands(const NtProc *p) {
+    ULONG some = 0;
+    for (ULONG i = 0; i < p->threads; i++) some += p->thread[i].state == 5 && p->thread[i].reason == 5;
+    if (!some) return false;
+    for (ULONG i = 0; i < p->threads && some < p->threads; i++) if ((p->thread[i].state != 5 || p->thread[i].reason != 5) && !held((uint32_t)(uintptr_t)p->thread[i].tid)) return false;
+    return true;
+}
 typedef struct Seen { HWND h; uint32_t pid; bool hung; } Seen;
 static Seen g_wins[256];
 static uint32_t g_win_n;
@@ -194,6 +214,13 @@ static BOOL CALLBACK window(HWND h, LPARAM l) {
     wchar_t c[64] = L"";
     (void)l;
     if (g_win_n == ARRAYSIZE(g_wins) || !bar_has_button(h)) return TRUE;
+    // Windows puts a picture of its own in the place of a window that doesn't answer. It is still that program's.
+    if (GetClassNameW(h, c, 64) && wcscmp(c, L"Ghost") == 0) {
+        static HWND (WINAPI *real)(HWND);
+        if (!real) real = (HWND (WINAPI *)(HWND))(void *)GetProcAddress(GetModuleHandleW(L"user32.dll"), "HungWindowFromGhostWindow");
+        HWND r = real ? real(h) : NULL;
+        if (r) h = r;
+    }
     (void)GetWindowThreadProcessId(h, &pid);
     if (GetClassNameW(h, c, 64) && wcscmp(c, L"ApplicationFrameWindow") == 0) { HWND in = FindWindowExW(h, NULL, L"Windows.UI.Core.CoreWindow", NULL); if (in) (void)GetWindowThreadProcessId(in, &pid); }
     g_wins[g_win_n++] = (Seen){ h, pid, IsHungAppWindow(h) != 0 };
@@ -245,8 +272,7 @@ static void sample(void) {
             if (s > 0 && net >= k->net) r->net = (uint64_t)((double)(net - k->net) / s);
             k->cpu = cpu; k->io = io; k->net = net;
             for (uint32_t i = 0; i < gpu_n; i++) if (gpu[i].pid == k->pid) r->gpu = gpu[i].use;
-            bool still = p->threads > 0 && k->pid > 4;
-            for (ULONG i = 0; i < p->threads && still; i++) still = p->thread[i].state == 5 && p->thread[i].reason == 5; // Waiting, because it is suspended
+            bool still = k->pid > 4 && stands(p);
             if (still) r->flags |= M_SUSPENDED;
             if (k->admin) r->flags |= M_ADMIN;
             if (p->prio <= 4 && k->pid > 4) {
@@ -265,7 +291,7 @@ static void sample(void) {
             memcpy(r->user, k->user, sizeof r->user);
             for (uint32_t i = 0; i < g_win_n; i++) if (g_wins[i].pid == k->pid) {
                 if (!r->window) { wchar_t t[160]; r->window = (uint64_t)(uintptr_t)g_wins[i].h; r->flags |= M_WINDOW; if (InternalGetWindowText(g_wins[i].h, t, 160)) utf8(t, r->title, sizeof r->title); }
-                if (g_wins[i].hung) r->flags |= M_HUNG;
+                if (g_wins[i].hung && !still) r->flags |= M_HUNG;
             }
             perf.threads += p->threads;
             perf.handles += p->handles;
@@ -507,13 +533,25 @@ static void in_folder(const wchar_t *path) {
     PIDLIST_ABSOLUTE id = ILCreateFromPathW(path);
     if (id) { (void)SHOpenFolderAndSelectItems(id, 0, NULL, 0); ILFree(id); }
 }
+static bool stands_now(uint32_t pid) {
+    THREADENTRY32 t = { .dwSize = sizeof t };
+    uint32_t n = 0;
+    bool all = true;
+    HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (s == INVALID_HANDLE_VALUE) return false;
+    for (BOOL k = Thread32First(s, &t); k && all; k = Thread32Next(s, &t)) if (t.th32OwnerProcessID == pid) { n++; all = held(t.th32ThreadID); }
+    (void)CloseHandle(s);
+    return n && all;
+}
 static DWORD hold(const ManProc *r, bool on) {
     typedef LONG (NTAPI *Do)(HANDLE);
     Do f = (Do)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), on ? "NtSuspendProcess" : "NtResumeProcess");
     if (r->pid == GetCurrentProcessId()) return 0;
     HANDLE p = open_it(r->pid, r->born, PROCESS_SUSPEND_RESUME);
     if (!p) return GetLastError();
-    DWORD e = f && f(p) >= 0 ? 0 : ERROR_ACCESS_DENIED;
+    DWORD e = 0;
+    // Paused once is enough, and resumed is resumed, however often it was paused.
+    for (int i = 0; i < (on ? 1 : 20) && !e && stands_now(r->pid) != on; i++) e = f && f(p) >= 0 ? 0 : ERROR_ACCESS_DENIED;
     (void)CloseHandle(p);
     return e;
 }
@@ -555,6 +593,7 @@ static DWORD redo(const ManProc *r, const wchar_t *path, const wchar_t *name, wc
     if (slash) *slash = 0;
     HANDLE p = open_it(r->pid, r->born, PROCESS_TERMINATE | SYNCHRONIZE);
     if (!p) return GetLastError();
+    (void)hold(r, false);                         // Or it could not close.
     LONG store = GetApplicationUserModelId(p, &idn, id);
     bool gone = false;
     if (windows_of(r->pid)) {
@@ -594,7 +633,7 @@ static DWORD WINAPI work(void *arg) {
     switch (j.what) {
     case DO_END: e = end_one(r); break;
     case DO_TREE: e = end_tree(all, n, r, 0); break;
-    case DO_CLOSE: if (!spared(r, j.what)) (void)EnumWindows(shut, (LPARAM)r->pid); break;
+    case DO_CLOSE: if (!spared(r, j.what)) { (void)hold(r, false); (void)EnumWindows(shut, (LPARAM)r->pid); } break;
     case DO_SHOW: if (!man_testing()) bar_show_window((HWND)(uintptr_t)r->window); break;
     case DO_FOLDER: if (path[0]) in_folder(path); break;
     case DO_ABOUT:

@@ -100,8 +100,9 @@ fn man_groups(procs: Vec<ManProc>, services: Vec<ManService>, tree: bool) -> Vec
     }
     for i in 0..out.len() {
         let lead = procs[out[i].lead]
-        // It only stands still or saves as a whole.
-        for k in out[i].all { out[i].flags &= procs[k].flags | (M_HUNG | M_WINDOW | M_WINDOWS | M_ADMIN) }
+        // It only saves as a whole. It stands still when the one that leads does.
+        for k in out[i].all { out[i].flags &= procs[k].flags | (M_SUSPENDED | M_HUNG | M_WINDOW | M_WINDOWS | M_ADMIN) }
+        out[i].flags = (out[i].flags & ~M_SUSPENDED) | (lead.flags & M_SUSPENDED)
         out[i].kind = if out[i].flags & M_WINDOW != 0u32 { IS_APP } else if is_windows(lead) { IS_WINDOWS } else { IS_BEHIND }
         out[i].name = if names[out[i].lead] == "svchost.exe" { host_name(lead.pid, services) } else { man_name(lead) }
     }
@@ -370,7 +371,7 @@ fn two_digits(n: u64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
 fn time_up(s: u64) -> str { "${s / 86400}:${two_digits(s / 3600 % 24)}:${two_digits(s / 60 % 60)}:${two_digits(s % 60)}" }
 fn arch_name(m: u32) -> str { if m == 34404u32 { "x64" } else if m == 332u32 { "x86" } else if m == 43620u32 { "ARM64" } else { "" } }
 fn priority_name(p: u32) -> str { if p == 0u32 { "" } else if p >= 24u32 { "Realtime" } else if p >= 13u32 { "High" } else if p >= 10u32 { "Above normal" } else if p >= 7u32 { "Normal" } else if p >= 5u32 { "Below normal" } else { "Low" } }
-fn status_name(flags: u32) -> str { if flags & M_HUNG != 0u32 { "Not responding" } else if flags & M_SUSPENDED != 0u32 { "Suspended" } else if flags & M_SAVING != 0u32 { "Efficiency" } else { "" } }
+fn status_name(flags: u32) -> str { if flags & M_HUNG != 0u32 { "Not responding" } else if flags & M_SUSPENDED != 0u32 { "Paused" } else if flags & M_SAVING != 0u32 { "Efficiency" } else { "" } }
 fn service_state(s: u32) -> str { if s == 1u32 { "Stopped" } else if s == 2u32 { "Starting" } else if s == 3u32 { "Stopping" } else if s == 4u32 { "Running" } else if s == 7u32 { "Paused" } else { "Changing" } }
 fn session_state(s: u32) -> str { if s == 0u32 { "Active" } else if s == 1u32 { "Connected" } else if s == 4u32 { "Disconnected" } else { "Idle" } }
 
@@ -423,6 +424,11 @@ test "which processes belong together" {
     assert g[0].name == "System" && g[0].kind == IS_WINDOWS && g[1].name == "Service Host: DNS Client" && g[1].kind == IS_WINDOWS && g[2].name == "Service Host"
     assert g[3].name == "Browser" && g[3].kind == IS_APP && g[3].all.len() == 3 && g[3].sum.mem == 3145728 && g[3].sum.cpu == 3.0 && g[3].sum.gpu == 208.0
     assert g[4].name == "helper.exe" && g[4].kind == IS_BEHIND && g[4].all.len() == 2
+    procs[5].flags = M_SUSPENDED
+    assert man_groups(procs, [], false)[3].flags & M_SUSPENDED == 0u32
+    procs[4].flags = M_WINDOW | M_SUSPENDED
+    procs[5].flags = 0u32
+    assert man_groups(procs, [], false)[3].flags & M_SUSPENDED != 0u32
     assert vital(procs[1]) && vital(procs[2]) && !vital(procs[4]) && !vital(procs[7])
 }
 test "a parent whose number was used again" {

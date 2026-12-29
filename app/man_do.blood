@@ -677,7 +677,11 @@ fn man_do(mut m: Man, what: u32, sure: bool, only: bool) needs { Tasks, Apps, Fi
         if ask.len() > 0 { m.question = ask; m.asked = what; m.dialog = 1u32; return }
     }
     let p = proc_of(m, l) ?? ManProc {}
-    if what == D_END || what == D_SAVE || what == D_WAKE || what == D_CLOSE || what == D_PAUSE || what == D_RESUME { for q in if only || what == D_CLOSE { each_of(m, l) } else { all_of(m, l) } { Tasks.act(what, q.pid, q.born, 0) } }
+    // What it has started was paused with it, and would stand still for good without it.
+    if line_flags(m, l) & M_SUSPENDED != 0u32 && (what == D_REDO || what == D_CLOSE || (what == D_END && only)) { for q in all_of(m, l) { if q.pid != p.pid { Tasks.act(D_RESUME, q.pid, q.born, 0) } } }
+    if what == D_END || what == D_SAVE || what == D_WAKE || what == D_CLOSE || what == D_PAUSE || what == D_RESUME { for q in if only || what == D_CLOSE { each_of(m, l) } else { all_of(m, l) } { Tasks.act(what, q.pid, q.born, 0) }
+        if what == D_PAUSE { m.said = "${man_name(p)} is paused and won't answer until you press Resume"; m.code = 0u32; m.said_until = 1 }
+    }
     else if what == D_CORES {
         if Tasks.cores(p.pid, mut m.cores, mut m.cores_all) != 0u32 { m.dialog = 3u32 } else { m.said = "Windows doesn't say which processors it uses"; m.code = 5u32; m.said_until = 1 }
     }

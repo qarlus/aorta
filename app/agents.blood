@@ -450,7 +450,7 @@ test "links for pairing" {
     assert pair_is("http://100.90.1.2:3773/pair#token=A%2BB", "http://100.90.1.2:3773/", "A+B")
     assert pair_is("https://app.t3.codes/pair?host=https%3A%2F%2Fbox.example.com%3A8443&label=Box#token=ABC", "https://box.example.com:8443/", "ABC")
     assert pair_is("t3code://pair?pairingUrl=https%3A%2F%2Fbox.example.com%2Fpair%23token%3DABC", "https://box.example.com/", "ABC") && pair_is("t3code-dev://pair/?pairingUrl=http%3A%2F%2Fbox%3A3773%2F%23token%3DABC", "http://box:3773/", "ABC")
-    assert pair_is(" abc234def567 ", "", "ABC234DEF567") && pair_is("obiter-dev ABC234DEF567", "http://obiter-dev:3773/", "ABC234DEF567") && pair_is("100.90.1.2:4000  ABC234", "http://100.90.1.2:4000/", "ABC234")
+    assert pair_is(" abc234def567 ", "", "ABC234DEF567") && pair_is("some-pc ABC234DEF567", "http://some-pc:3773/", "ABC234DEF567") && pair_is("100.90.1.2:4000  ABC234", "http://100.90.1.2:4000/", "ABC234")
     assert pair_is("box.example.com ABC234", "https://box.example.com/", "ABC234") && pair_is("http://100.90.1.2:3773/ ABC234", "http://100.90.1.2:3773/", "ABC234")
     for bad in ["ABC10O", "http://box.example.com ABC234", "a b ABC234", "", "abc", "żółć", "https://box.example.com/pair", "https://box.example.com/pair#token=", "http://box.example.com/pair#token=ABC", "http://100.200.1.2/#token=ABC", "ftp://box/#token=ABC", "https://user@box.example.com/#token=ABC", "https:///pair#token=ABC", "t3code://threads/a/b", "t3code://pair?pairingUrl=t3code%3A%2F%2Fpair"] { assert pairing_in(bad).is_none() }
 }

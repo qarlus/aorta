@@ -89,6 +89,7 @@ fn man_top(mut v: ui.View<Msg>, m: Man) {
         let at = chosen_line(m)
         let kind = if at is .Some(l) { l.kind } else { 0u32 }
         if ends(m) {
+            if at is .Some(l) { if line_flags(m, l) & M_SUSPENDED != 0u32 && may_pause(m, l) { man_button(mut v, "wake", "play.fill", "Resume", accent(m.s), true, .Do { what: D_RESUME }) } }
             if kind == 5u32 { man_button(mut v, "out", "", "Sign out", red(), true, .Do { what: D_SIGN_OUT }) }
             else { man_button(mut v, "end", "", if m.page == T_ALL { "End process" } else { "End task" }, red(), kind == 1u32 || kind == 2u32 || kind == 6u32 || kind == 8u32 || kind == 9u32, .Do { what: D_END }) }
         } else if m.page == T_SERVICES {
@@ -271,7 +272,7 @@ fn man_name_cell(mut v: ui.View<Msg>, m: Man, l: ManLine, row: u64, key: u64, te
             let image = if f > 0 && f < m.icons.len() { m.icons[f] } else { ui.ImageId.none() }
             if l.kind == 7u32 { squares(mut v, 6.0) } else if !image.is_none() { v.image("p", ui.Size { w: 18.0, h: 18.0 }, image) } else { sign(mut v, "s", if l.kind == 5u32 { "person.fill" } else if l.kind == 3u32 { "gear" } else { "app.dashed" }, 13.0, white(0.45)) }
         }
-        if mark.len() > 0 { v.row("mark", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center }) { mut v => sign(mut v, "s", mark, 11.0, if flags & M_HUNG != 0u32 { orange() } else { white(0.5) }) } }
+        if mark.len() > 0 { v.row("mark", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center }) { mut v => sign(mut v, "s", mark, 11.0, if flags & M_HUNG != 0u32 { orange() } else if flags & M_SUSPENDED != 0u32 && flags & M_WINDOW != 0u32 { accent(m.s) } else { white(0.5) }) } }
         v.row("t", ui.Box { w: .Fixed(std.num.max<f32>(w - used - 4.0, 20.0)), pad: ui.Insets { left: 4.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v => line(mut v, "l", text, 13.0, if l.kind == 1u32 || l.kind == 5u32 || l.kind == 7u32 || l.kind == 8u32 || l.kind == 9u32 { ui.FACE_MEDIUM } else { 0u8 }, white(if inner { 0.75 } else if flags & M_SUSPENDED != 0u32 { 0.6 } else { 0.95 })) }
     }
 }
@@ -328,7 +329,7 @@ fn acts_for(m: Man, l: ManLine) -> Vec<Deed> {
     out.push(Deed { text: "End process tree", what: D_TREE })
     if flags & M_WINDOW != 0u32 { out.push(Deed { text: "Close its windows", what: D_CLOSE }) }
     if may_redo(m, l) { out.push(Deed { text: if flags & M_WINDOW != 0u32 { "Close and reopen" } else { "Restart" }, what: D_REDO }) }
-    if may_pause(m, l) { out.push(if flags & M_SUSPENDED != 0u32 { Deed { text: "Resume", what: D_RESUME } } else { Deed { text: "Pause", what: D_PAUSE } }) }
+    if may_pause(m, l) { out.push(if flags & M_SUSPENDED != 0u32 { Deed { text: "Resume", what: D_RESUME } } else { Deed { text: "Pause (it stands still)", what: D_PAUSE } }) }
     out.push(Deed { text: "", what: 0u32 })
     out.push(Deed { text: "Efficiency mode", what: if flags & M_SAVING != 0u32 { D_WAKE } else { D_SAVE }, on: flags & M_SAVING != 0u32 })
     if one {
