@@ -14,11 +14,13 @@ static DWORD g_id;
 // with: Ctrl, Alt or Shift was held too, so letting go doesn't mean Start.
 static struct { bool win, seen, used, kept, with, by_hand, alt, shift, choosing; DWORD at, alt_at; bool down[256], eaten[256]; } g;
 
-typedef struct { bool swallow, mask; LONG key; int turn; uint32_t go; } Verdict; // go: for Alt+Tab, TAB_FIRST and so on
+typedef struct { bool swallow, mask; LONG key; int turn; uint32_t go, shot; } Verdict; // go: for Alt+Tab, TAB_FIRST and so on; shot: SHOT_SCREEN and so on
 
 static bool g_switch;                             // Alt+Tab is ours. Only looked up when it is pressed.
 
 static bool g_tasks;                              // Ctrl+Shift+Esc is ours.
+static uint32_t g_shot;                           // Print Screen is ours: 1 for the whole screen, 2 to pick an area; with Ctrl the other one.
+static bool g_f11;                                // Ctrl+F11 picks an area, too.
 static bool ctrl(void) { return g.down[VK_LCONTROL] || g.down[VK_RCONTROL]; }
 static bool held(int vk) { return GetAsyncKeyState(vk) < 0; }
 static bool modifier(DWORD vk) { return (vk >= VK_LSHIFT && vk <= VK_RMENU) || vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU; }
@@ -97,7 +99,18 @@ static Verdict decide(DWORD vk, bool down, bool was, bool win, bool more, DWORD 
     // Ctrl+Esc is the other way to Start; Ctrl+Shift+Esc is the task manager, below.
     if (win && vk == VK_ESCAPE && !g.win && !g.alt && !g.shift && ctrl()) return (Verdict){ .swallow = true, .key = down && !was ? KEY_START : 0 };
     if (g_tasks && vk == VK_ESCAPE && !g.win && !g.alt && g.shift && ctrl()) return (Verdict){ .swallow = true, .mask = down && !was, .key = down && !was ? KEY_TASKS : 0 };
+    if (g_shot && !g.win) {
+        uint32_t shot = 0;
+        if (vk == VK_SNAPSHOT && !g.shift) shot = g.alt ? SHOT_WINDOW : (g_shot == 2) != ctrl() ? SHOT_AREA : SHOT_SCREEN;
+        else if (vk == VK_F11 && g_f11 && ctrl() && !g.alt && !g.shift) shot = SHOT_AREA;
+        // Without another key in between, letting go of Alt would open the menu of the window in front.
+        if (shot) return (Verdict){ .swallow = true, .mask = down && !was && g.alt, .shot = down && !was ? shot : 0 };
+    }
     if (!g.win) return no;
+    if (g_shot && vk == 'S' && g.shift && !g.alt && !ctrl()) {
+        g.kept = true;
+        return (Verdict){ .swallow = true, .mask = down && !was, .shot = down && !was ? SHOT_AREA : 0 };
+    }
     if (more && !g.alt && !ctrl()) {
         LONG k = 0;
         if (vk >= '1' && vk <= '9') k = (g.shift ? KEY_NEW : KEY_APP) + (LONG)(vk - '1');
@@ -153,6 +166,8 @@ static LRESULT CALLBACK hook(int code, WPARAM w, LPARAM l) {
         agree(k->vkCode, k->time);
         g_clips = bar_pref(P_CLIPS) != 0;
         g_tasks = bar_pref(P_TASKS) != 0;
+        g_shot = bar_shots_ready() ? bar_pref(P_SHOT) : 0;
+        g_f11 = bar_pref(P_F11) != 0;
         float loud;
         g_dial = bar_dial_volume(&loud);
         if (g.choosing && !bar_switching()) g.choosing = false; // A click has picked one, or something else came to the front.
@@ -160,6 +175,7 @@ static LRESULT CALLBACK hook(int code, WPARAM w, LPARAM l) {
         Verdict v = step(k->vkCode, w == WM_KEYDOWN || w == WM_SYSKEYDOWN, (k->flags & LLKHF_INJECTED) != 0, bar_pref(P_WIN) != 0, bar_pref(P_KEYS) != 0, k->time);
         if (v.mask) mask();
         if (v.go) { wchar_t c = v.go == TAB_TYPE ? letter(k) : 0; if (v.go != TAB_TYPE || c) bar_switch_key(v.go, c); }
+        if (v.shot) bar_shot(v.shot);
         if (v.key) { (void)InterlockedExchange(&g_key, v.key); bar_changed(); }
         if (v.turn && bar_dial_step(v.turn)) { bar_sound_news(); if (v.turn > 0) bar_set_mute(0); }
         if (v.swallow) return 1;

@@ -1,0 +1,184 @@
+/// Screenshots that were just taken: the pill of Home shows the newest, a card has it large with those before it, and from
+/// both it can be dragged into any program. `win/shots_win.c` takes them.
+namespace aorta
+
+/// Same layout as `BarShot`.
+@repr(C) @derive(Copy)
+pub struct ShotInfo { id: u32 = 0, w: u32 = 0, h: u32 = 0, big_w: u32 = 0, big_h: u32 = 0, saved: u32 = 0, minutes: u32 = 0, dots: f32 = 1.0 }
+pub struct Shot { info: ShotInfo, small: ui.ImageId }
+
+pub extern service Shots {
+    fn take(what: u32) = "bar_shot"
+    fn rev() -> u32 = "bar_shot_rev"
+    /// The newest first, four at most.
+    fn at(i: u64, mut out: ShotInfo) -> u32 = "bar_shot_at"
+    fn pixels(id: u32, big: u32, mut out: [u8]) -> u64 = "bar_shot_pixels"
+    fn act(id: u32, what: u32) = "bar_shot_do"
+    /// From now on the pointer has the file, until its button is up.
+    fn drag(id: u32) = "bar_shot_drag"
+    fn dragging() -> u32 = "bar_shot_dragging"
+}
+/// For `Shots.take`: an area, once the panel that asks for it has closed. And for `Shots.act`. Same numbers as in `win/bar_win.h`.
+const SHOT_SOON: u32 = 4
+const SHOT_COPY: u32 = 0
+const SHOT_OPEN: u32 = 1
+const SHOT_EDIT: u32 = 2
+const SHOT_FOLDER: u32 = 3
+const SHOT_DELETE: u32 = 4
+const SHOT_FORGET: u32 = 5
+const SHOT_SMALL_W: u64 = 88
+const SHOT_SMALL_H: u64 = 52
+
+fn shot_place(s: State, id: u32) -> u64 {
+    for i in 0..s.shots.len() { if s.shots[i].info.id == id { return i } }
+    s.shots.len()
+}
+fn shot_size(i: ShotInfo) -> str { "${i.w} × ${i.h}" }
+
+/// Asks for what is there now, and has Home tell of a new one.
+fn sync_shots(mut s: State, mut sh: ui.Window) needs { Shots, User32, ui.WindowHost } {
+    let next: Vec<Shot> = []
+    let info = ShotInfo {}
+    let fresh = false
+    while Shots.at(next.len(), mut info) != 0u32 {
+        let small = ui.ImageId.none()
+        for o in s.shots { if o.info.id == info.id { small = o.small } }
+        if small.is_none() {
+            let px: Vec<u8> = Vec.filled(SHOT_SMALL_W * SHOT_SMALL_H * 4, 0u8)
+            let n = Shots.pixels(info.id, 0u32, mut px)
+            if n > 0 { small = sh.replace_image(small, px[0..n], SHOT_SMALL_W, SHOT_SMALL_H) }
+            fresh = next.len() == 0
+        }
+        next.push(Shot { info, small })
+    }
+    for o in s.shots {
+        let kept = false
+        for n in next { if n.info.id == o.info.id { kept = true } }
+        if !kept && !o.small.is_none() { sh.release_image(o.small) }
+    }
+    s.shots = move next
+    if fresh {
+        s.shot = s.shots[0].info.id
+        let info = s.shots[0].info
+        // What the user has just done is told whatever the settings for news say: without it there is no sign that it worked.
+        news_add(mut s.news, News { kind: N_SHOT, from: User32.ticks(), title: "Screenshot", body: if info.saved != 0u32 { "Drag it anywhere" } else { "Copied, but not saved" } })
+        turn_news(mut s)
+    }
+    if shot_place(s, s.shot) == s.shots.len() {
+        s.shot = if s.shots.len() > 0 { s.shots[0].info.id } else { 0u32 }
+        if s.shots.len() == 0 && s.open == .Shot { s.open = .None }
+    }
+    if s.shots.len() == 0 { s.news = s.news.filter({ n => n.kind != N_SHOT }) }
+}
+/// The large picture is only there while the card is.
+fn sync_big_shot(mut s: State, mut sh: ui.Window) needs { Shots, ui.WindowHost } {
+    let want = if s.open == .Shot { s.shot } else { 0u32 }
+    if !s.shot_big.is_none() { sh.release_image(s.shot_big); s.shot_big = ui.ImageId.none() }
+    s.shot_big_of = want
+    let at = shot_place(s, want)
+    if at == s.shots.len() { return }
+    let i = s.shots[at].info
+    let px: Vec<u8> = Vec.filled((i.big_w * i.big_h * 4u32).to_u64(), 0u8)
+    let n = Shots.pixels(want, 1u32, mut px)
+    if n > 0 { s.shot_big = sh.replace_image(s.shot_big, px[0..n], i.big_w.to_u64(), i.big_h.to_u64()) }
+}
+
+/// Lets the node it is called in give the file to the pointer, or send `msg` when it was only pressed.
+fn hand_out(mut v: ui.View<Msg>, s: State, id: u32, move msg: Msg) {
+    let busy = s.shot_drag
+    v.on_drag { ev =>
+        match ev.kind {
+            .Start => .None
+            .Move => if !busy && (ev.dx > 5.0 || ev.dx < -5.0 || ev.dy > 5.0 || ev.dy < -5.0) { .Some(.ShotDrag { id }) } else { .None }
+            .End => if busy { .None } else { .Some(msg.clone()) }
+            .Cancel => .None
+        }
+    }
+}
+
+const SHOT_W: f32 = 400.0
+const SHOT_IN: f32 = SHOT_W - 32.0
+/// How large the picture is on the card, and the room it has there.
+fn shot_drawn(i: ShotInfo) -> (f32, f32) { (std.f32.round(i.big_w.to_f32() / i.dots), std.f32.round(i.big_h.to_f32() / i.dots)) }
+fn shot_room(i: ShotInfo) -> f32 { let (_w, h) = shot_drawn(i); std.num.max<f32>(h, 90.0) }
+fn shot_height(s: State) -> f32 {
+    let at = shot_place(s, s.shot)
+    let room: f32 = if at < s.shots.len() { shot_room(s.shots[at].info) } else { 90.0 }
+    16.0 + 36.0 + 12.0 + room + (if s.shots.len() > 1 { 12.0 + 52.0 } else { 0.0 }) + 12.0 + 32.0 + 14.0
+}
+fn shot_button(mut v: ui.View<Msg>, key: str, icon: str, label: str, w: f32, move msg: Msg) {
+    let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(card_color()), hover_bg: .Some(lifted()), pressed_bg: .Some(grey(58u8)) })
+    v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(32.0), gap: 7.0, align: .Center, justify: .Center, style: look }) { mut v =>
+        v.on_click(msg.clone())
+        v.describe_click_label(label)
+        sign(mut v, "i", icon, 13.0, white(0.9))
+        if w > 40.0 { line(mut v, "t", label, 12.5, ui.FACE_MEDIUM, white(0.95)) }
+    }
+}
+fn shot_panel(mut v: ui.View<Msg>, s: State, q: f32) {
+    let at = shot_place(s, s.shot)
+    if at == s.shots.len() { return }
+    let i = s.shots[at].info
+    let id = i.id
+    let a = part(s, q, 0, 2)
+    let b = part(s, q, 1, 2)
+    let room = shot_room(i)
+    let (w, h) = shot_drawn(i)
+    v.col("shot", ui.Box { w: .Fixed(SHOT_W), pad: ui.Insets { left: 16.0, right: 16.0, top: 16.0, bottom: 0.0 } }) { mut v =>
+        v.row("head", ui.Box { w: .Fixed(SHOT_IN), h: .Fixed(36.0), align: .Center, style: v.style(ui.Style { opacity: a }) }) { mut v =>
+            v.col("t", ui.Box { w: .Fixed(SHOT_IN - 40.0), gap: 1.0 }) { mut v =>
+                line(mut v, "t", "Screenshot", 15.0, ui.FACE_SEMIBOLD, white(1.0))
+                line(mut v, "w", "${shot_size(i)}  ·  ${ago(i.minutes)}  ·  ${if i.saved != 0u32 { "drag it anywhere" } else { "copied, but it couldn't be saved" }}", 11.5, 0u8, white(0.5))
+            }
+            v.space()
+            glyph(mut v, "x", "xmark", "Put it away. The file stays", 28.0, 11.0, 0.7, .Shot { id, what: SHOT_FORGET })
+        }
+        v.row("picture", ui.Box { w: .Fixed(SHOT_IN), h: .Fixed(12.0 + room), align: .End, justify: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: 12.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: a }) }) { mut v =>
+            v.row("p", ui.Box { w: .Fixed(SHOT_IN), h: .Fixed(room), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 12.0, bg: .Some(card_color()), clip_children: true }) }) { mut v =>
+                if i.saved != 0u32 {
+                    v.on_click(.Shot { id, what: SHOT_OPEN })
+                    hand_out(mut v, s, id, .Shot { id, what: SHOT_OPEN })
+                    v.describe_click_label("Open the screenshot, or drag it into a program")
+                }
+                if !s.shot_big.is_none() && s.shot_big_of == id { v.image_styled("i", ui.Size { w, h }, s.shot_big, v.style(ui.Style { radius: if w > SHOT_IN - 1.0 || h > room - 1.0 { 12.0 } else { 4.0 } })) }
+            }
+        }
+        if s.shots.len() > 1 {
+            v.row("all", ui.Box { w: .Fixed(SHOT_IN), h: .Fixed(64.0), gap: 8.0, align: .End, style: v.style(ui.Style { opacity: b }) }) { mut v =>
+                for k in 0..s.shots.len() {
+                    let o = s.shots[k].info
+                    let on = o.id == id
+                    let look = v.style(ui.Style { radius: 9.0, bg: .Some(card_color()), border_w: if on { 2.0 } else { 1.0 }, border: .Some(if on { accent(s) } else { rim() }), hover_opacity: .Some(0.85), clip_children: true })
+                    v.row_at("one", o.id.to_u64(), ui.Box { w: .Fixed(86.0), h: .Fixed(52.0), align: .Center, justify: .Center, style: look }) { mut v =>
+                        v.on_click(.ShotPick { id: o.id })
+                        if o.saved != 0u32 { hand_out(mut v, s, o.id, .ShotPick { id: o.id }) }
+                        v.describe_click_label("Screenshot of ${shot_size(o)}, ${ago(o.minutes)}")
+                        if !s.shots[k].small.is_none() { v.image_styled("i", ui.Size { w: 86.0, h: 52.0 }, s.shots[k].small, v.style(ui.Style { radius: 9.0 })) }
+                    }
+                }
+            }
+        }
+        v.row("do", ui.Box { w: .Fixed(SHOT_IN), h: .Fixed(44.0), gap: 8.0, align: .End, style: v.style(ui.Style { opacity: b }) }) { mut v =>
+            if i.saved != 0u32 {
+                shot_button(mut v, "copy", "doc.on.doc", "Copy", 101.0, .Shot { id, what: SHOT_COPY })
+                shot_button(mut v, "edit", "pencil", "Edit", 101.0, .Shot { id, what: SHOT_EDIT })
+                shot_button(mut v, "where", "folder", "Folder", 102.0, .Shot { id, what: SHOT_FOLDER })
+                shot_button(mut v, "bin", "trash", "Delete", 40.0, .Shot { id, what: SHOT_DELETE })
+            }
+        }
+    }
+}
+
+/// The settings for it.
+fn shots_page(mut v: ui.View<Msg>, s: State) {
+    choice(mut v, s, "print", "Print Screen", "Ctrl+Print Screen does the other one", P_SHOT, ["Windows'", "Screen", "Area"], 78.0)
+    if has(s, P_SHOT) {
+        flip(mut v, s, "f11", "Ctrl+F11 picks an area", "As Ctrl+Print Screen and Win+Shift+S do", P_F11)
+    }
+    v.row("where", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        about(mut v, "Where they go", "Onto the clipboard, and into Screenshots in your Pictures", 370.0)
+    }
+    v.row("how", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        about(mut v, "While you pick", "Click a window or drag an area. Arrows move a pixel, Enter: whole screen", 420.0)
+    }
+}

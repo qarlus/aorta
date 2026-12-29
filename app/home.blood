@@ -383,7 +383,20 @@ fn home_panel(mut v: ui.View<Msg>, s: State, q: f32) {
             if clips {
                 let a = part(s, q, 1, 4)
                 v.col("left", ui.Box { w: .Fixed(LEFT_W), gap: 8.0 }) { mut v =>
-                    title(mut v, "name", "Clipboard", "", LEFT_W, a)
+                    v.row("top", ui.Box { w: .Fixed(LEFT_W), h: .Fixed(36.0), align: .Center }) { mut v =>
+                        title(mut v, "name", "Clipboard", "", LEFT_W - 150.0, a)
+                        v.space()
+                        // The way back to those that were taken lately.
+                        if s.shots.len() > 0 {
+                            let look = v.style(ui.Style { opacity: a, radius: 9.0, corners: .Squircle, bg: .Some(card_color()), hover_bg: .Some(lifted()) })
+                            v.row("shots", ui.Box { w: .Hug, h: .Fixed(26.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
+                                v.on_click(.Show { panel: .Shot })
+                                v.describe_click_label("The last screenshots")
+                                sign(mut v, "i", "camera.viewfinder", 12.0, white(0.8))
+                                line(mut v, "t", if s.shots.len() == 1 { "1 screenshot" } else { "${s.shots.len()} screenshots" }, 11.5, ui.FACE_MEDIUM, white(0.85))
+                            }
+                        }
+                    }
                     copied(mut v, s, a)
                     let look = text_box(mut v, a, s.clip_query.len() > 0)
                     v.field("seek", "Search what you copied", s.clip_query, ui.FieldSpec { w: .Fixed(LEFT_W), h: .Fixed(36.0), style: look }) { move text => .ClipFind { text: move text } }

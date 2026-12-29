@@ -379,7 +379,7 @@ static void follow(void) {
     if (bar_pref(P_HIDE)) (void)SetTimer(g_edge, T_LOOK, LOOK_MS, NULL); else look();
     float loud;
     bar_switch_prefs(!other && bar_pref(P_SWITCH));
-    bar_keys(!other && (bar_pref(P_SWITCH) || bar_pref(P_TASKS) || bar_pref(P_WIN) || bar_pref(P_KEYS) || bar_dial_volume(&loud)));
+    bar_keys(!other && (bar_pref(P_SWITCH) || bar_pref(P_TASKS) || bar_pref(P_SHOT) || bar_pref(P_WIN) || bar_pref(P_KEYS) || bar_dial_volume(&loud)));
     bar_changed();
 }
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {

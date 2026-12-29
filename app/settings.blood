@@ -2,12 +2,13 @@
 namespace aorta
 
 const PAGE_W: f32 = HOME_W - 32.0 - 162.0 - 14.0
-const PAGES: [str; 11] = ["Bar", "Pills", "AI Usage", "T3 Code", "Look", "Clock", "Weather", "Keys and mouse", "Notifications", "Discord", "About"]
+const PAGES: [str; 12] = ["Bar", "Pills", "AI Usage", "T3 Code", "Look", "Clock", "Weather", "Keys and mouse", "Screenshots", "Notifications", "Discord", "About"]
 const PAGE_SKY: u64 = 6
-const PAGE_NOTES: u64 = 8
-const PAGE_TALK: u64 = 9
-const PAGE_ABOUT: u64 = 10
-const PAGE_ICONS: [str; 11] = ["display", "list.bullet", "chart.bar", "chevron.left.forwardslash.chevron.right", "circle.lefthalf.filled", "timer", "sun.max", "globe", "bell", "mic", "gear"]
+const PAGE_SHOTS: u64 = 8
+const PAGE_NOTES: u64 = 9
+const PAGE_TALK: u64 = 10
+const PAGE_ABOUT: u64 = 11
+const PAGE_ICONS: [str; 12] = ["display", "list.bullet", "chart.bar", "chevron.left.forwardslash.chevron.right", "circle.lefthalf.filled", "timer", "sun.max", "globe", "camera.viewfinder", "bell", "mic", "gear"]
 
 /// The C side has a copy of them, because its threads need some.
 fn load_prefs(mut s: State) needs { Sys, Desk } {
@@ -189,7 +190,7 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
         flip(mut v, s, "drives", "Find files on every drive", "Aorta keeps a list of their names on this PC", P_DRIVES)
         flip(mut v, s, "recent", "Recent files in Start", "The ones Windows keeps a list of", P_RECENT)
         choice(mut v, s, "middle", "Middle click on an app", "", P_MIDDLE, ["New window", "Close it"], 92.0)
-    } else if s.page == PAGE_NOTES {
+    } else if s.page == PAGE_SHOTS { shots_page(mut v, s) } else if s.page == PAGE_NOTES {
         if s.quiet == 2u32 {
             v.row("off", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
                 about(mut v, "Windows' notifications are off", "So no app can send any. Discord's messages come this way too", 370.0)
@@ -249,6 +250,7 @@ fn doing_now(s: State) -> str {
         .Music => "music"
         .Home => if s.home_tab == 2 { "settings (${PAGES[s.page]})" } else { "Home (tab ${s.home_tab})" }
         .Answer => "a notification"
+        .Shot => "a screenshot"
         .Voice => "the voice channel"
         .Days => "the calendar"
         .Tray => "background programs"
@@ -307,7 +309,7 @@ fn settings_body(mut v: ui.View<Msg>, s: State, w: f32, h: f32, a: f32) {
             for i in 0..PAGES.len() {
                 let on = s.page == i
                 let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(if on { grey(44u8) } else { ui.Color.clear() }), hover_bg: .Some(grey(if on { 44u8 } else { 30u8 })) })
-                v.row_ix(i, ui.Box { w: .Fixed(162.0), h: .Fixed(38.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(11.0, 0.0), style: look }) { mut v =>
+                v.row_ix(i, ui.Box { w: .Fixed(162.0), h: .Fixed(35.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(11.0, 0.0), style: look }) { mut v =>
                     v.on_click(.Page { page: i })
                     v.describe_click_label(PAGES[i])
                     sign(mut v, "i", PAGE_ICONS[i], 14.0, if i == PAGE_ABOUT && (has_update(s) || s.ended.is_some()) { orange() } else if on { accent(s) } else { white(0.6) })

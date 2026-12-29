@@ -15,11 +15,13 @@ const N_DONE: u32 = 6
 const N_NOTE: u32 = 7
 /// The sound comes out of something else.
 const N_SOUND: u32 = 8
-const N_KINDS: u64 = 9
+/// A screenshot was taken.
+const N_SHOT: u32 = 9
+const N_KINDS: u64 = 10
 /// How long, in milliseconds. 0: until the user has seen to it.
-const N_FOR: [u64; 9] = [0, 60000, 60000, 60000, 0, 12000, 8000, 7000, 5000]
+const N_FOR: [u64; 10] = [0, 60000, 60000, 60000, 0, 12000, 8000, 7000, 5000, 12000]
 /// Calls and what the user has set a time for come before what others say, whatever came last.
-const N_RANK: [u32; 9] = [0u32, 1u32, 2u32, 2u32, 3u32, 4u32, 5u32, 5u32, 6u32]
+const N_RANK: [u32; 10] = [0u32, 1u32, 2u32, 2u32, 3u32, 4u32, 5u32, 5u32, 6u32, 2u32]
 /// What had to wait longer than this is no news any more.
 const N_STALE: u64 = 30000
 const N_MOST: u64 = 8

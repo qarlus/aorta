@@ -98,6 +98,7 @@ fn news_press(s: State, n: News) -> Msg {
     if n.kind == N_AGENT || n.kind == N_DONE { for i in 0..s.agents.len() { if name_of(s.agents[i].id) == n.key { return .Thread { ix: i } } } }
     if n.kind == N_DUE { return .Show { panel: .Days } }
     if n.kind == N_SOUND { return .Open { to: .Sound } }
+    if n.kind == N_SHOT { return .Show { panel: .Shot } }
     .NewsOff
 }
 /// The button in the pill: what it says, and does.
@@ -117,6 +118,8 @@ fn home_shade(mut v: ui.View<Msg>, s: State) -> ui.Color {
     ui.Color.mix_srgb(base(s), news_color(s, s.news[0]), 0.55 * ui.clamp01(k))
 }
 
+/// The room for its picture: a screenshot is wider than an icon.
+fn news_face(s: State, n: News) -> (f32, f32) { if n.kind == N_SHOT { (even(s, 40.0), even(s, 24.0)) } else { (even(s, 18.0), even(s, 18.0)) } }
 /// How wide its parts are: the title, the rest of it, the button and the X. Nothing is there with its gap.
 fn news_parts(mut v: ui.View<Msg>, s: State) -> [f32; 4] {
     let n = s.news[0]
@@ -129,21 +132,24 @@ fn news_parts(mut v: ui.View<Msg>, s: State) -> [f32; 4] {
 }
 fn news_width(mut v: ui.View<Msg>, s: State) -> f32 {
     let w = news_parts(mut v, s)
-    z(s, 14.0) + even(s, 18.0) + z(s, 8.0) + w[0] + w[1] + w[2] + w[3] + (if w[2] + w[3] > 0.0 { z(s, 7.0) } else { z(s, 14.0) })
+    let (face, _h) = news_face(s, s.news[0])
+    z(s, 14.0) + face + z(s, 8.0) + w[0] + w[1] + w[2] + w[3] + (if w[2] + w[3] > 0.0 { z(s, 7.0) } else { z(s, 14.0) })
 }
 fn news(mut v: ui.View<Msg>, s: State, p: Place) {
     let n = s.news[0]
     let w = news_parts(mut v, s)
-    let image = if note_with(s, n.id) is .Some(note) { note_image(s, note, even(s, 18.0)) } else { ui.ImageId.none() }
+    let (face, face_h) = news_face(s, n)
+    let image = if n.kind == N_SHOT && s.shots.len() > 0 { s.shots[0].small } else if note_with(s, n.id) is .Some(note) { note_image(s, note, even(s, 18.0)) } else { ui.ImageId.none() }
     let press = news_press(s, n)
     let (chip, does) = news_chip(s, n)
     let pad = ui.Insets { left: z(s, 14.0), right: 0.0, top: 0.0, bottom: 0.0 }
     v.row("news", ui.Box { w: .Fixed(news_width(mut v, s)), h: .Fixed(pill_high(s)), align: .Center, pad }) { mut v =>
         v.on_click(press.clone())
-        grab(mut v, s, p, press.clone())
+        // A screenshot goes with the pointer; the pill itself stays where it is meanwhile.
+        if n.kind == N_SHOT && s.shots.len() > 0 && s.shots[0].info.saved != 0u32 { hand_out(mut v, s, s.shots[0].info.id, press.clone()) } else { grab(mut v, s, p, press.clone()) }
         v.describe_click_label("${n.title}. ${n.body}")
-        v.row("i", ui.Box { w: .Fixed(even(s, 18.0) + z(s, 8.0)) }) { mut v =>
-            if !image.is_none() { v.image("i", ui.Size { w: even(s, 18.0), h: even(s, 18.0) }, image) } else { sign(mut v, "s", if n.kind == N_TIMER { "timer" } else if n.kind == N_DUE { "calendar" } else if n.kind == N_AGENT || n.kind == N_DONE { T3_SIGN } else if n.kind == N_SOUND { speaker(s.sys) } else { "bell" }, even(s, 14.0), if n.kind == N_SOUND { white(0.9) } else { news_color(s, n) }) }
+        v.row("i", ui.Box { w: .Fixed(face + z(s, 8.0)) }) { mut v =>
+            if !image.is_none() { v.image_styled("i", ui.Size { w: face, h: face_h }, image, v.style(ui.Style { radius: if n.kind == N_SHOT { 5.0 } else { 0.0 } })) } else { sign(mut v, "s", if n.kind == N_TIMER { "timer" } else if n.kind == N_DUE { "calendar" } else if n.kind == N_AGENT || n.kind == N_DONE { T3_SIGN } else if n.kind == N_SHOT { "camera.viewfinder" } else if n.kind == N_SOUND { speaker(s.sys) } else { "bell" }, even(s, 14.0), if n.kind == N_SOUND { white(0.9) } else { news_color(s, n) }) }
         }
         v.row("t", ui.Box { w: .Fixed(w[0]) }) { mut v => line(mut v, "t", n.title, type_pt(s), ui.FACE_SEMIBOLD, white(0.96)) }
         if w[1] > 0.0 { v.row("b", ui.Box { w: .Fixed(w[1]), pad: ui.Insets { left: z(s, 8.0), right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v => line(mut v, "t", n.body, type_pt(s), 0u8, white(0.68)) } }
