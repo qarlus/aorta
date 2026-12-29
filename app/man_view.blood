@@ -329,7 +329,7 @@ fn acts_for(m: Man, l: ManLine) -> Vec<Deed> {
     out.push(Deed { text: "End process tree", what: D_TREE })
     if flags & M_WINDOW != 0u32 { out.push(Deed { text: "Close its windows", what: D_CLOSE }) }
     if may_redo(m, l) { out.push(Deed { text: if flags & M_WINDOW != 0u32 { "Close and reopen" } else { "Restart" }, what: D_REDO }) }
-    if may_pause(m, l) { out.push(if flags & M_SUSPENDED != 0u32 { Deed { text: "Resume", what: D_RESUME } } else { Deed { text: "Pause (it stands still)", what: D_PAUSE } }) }
+    if may_pause(m, l) { out.push(if flags & M_SUSPENDED != 0u32 { Deed { text: "Resume", what: D_RESUME } } else { Deed { text: "Pause", what: D_PAUSE } }) }
     out.push(Deed { text: "", what: 0u32 })
     out.push(Deed { text: "Efficiency mode", what: if flags & M_SAVING != 0u32 { D_WAKE } else { D_SAVE }, on: flags & M_SAVING != 0u32 })
     if one {
