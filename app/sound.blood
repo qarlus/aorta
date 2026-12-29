@@ -33,12 +33,6 @@ fn thin(mut v: ui.View<Msg>, key: str, value: f32, w: f32, color: ui.Color, send
         v.describe_range(value, 0.0, 1.0, true, true)
         // The knob's middle is where the pointer is, also at the ends.
         v.on_drag { ev => if ev.kind is .Cancel { .None } else { .Some(send(ui.clamp01((ev.ratio_x() * w - 7.0) / (w - 14.0)))) } }
-        v.on_input { move e =>
-            match e.kind {
-                .Wheel { dy, .. } => if dy == 0.0 { .Pass } else { .Send(send(ui.clamp01(value + (if dy < 0.0 { STEP } else { -STEP })))) }
-                _ => .Pass
-            }
-        }
         v.row("track", ui.Box { w: .Fixed(w), h: .Fixed(20.0), align: .Center }) { mut v =>
             v.row("rail", ui.Box { w: .Fixed(w), h: .Fixed(4.0), style: v.style(ui.Style { radius: 2.0, bg: .Some(white(0.14)), clip_children: true }) }) { mut v =>
                 v.row("fill", ui.Box { w: .Fixed(edge), h: .Fixed(4.0), style: v.style(ui.Style { radius: 2.0, bg: .Some(color) }) }) { mut _v => }
@@ -46,6 +40,13 @@ fn thin(mut v: ui.View<Msg>, key: str, value: f32, w: f32, color: ui.Color, send
         }
         v.row("at", ui.Box { w: .Fixed(w), h: .Fixed(20.0), align: .Center, pad: ui.Insets { left: edge - 7.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
             v.rect("knob", ui.Box { w: .Fixed(14.0), h: .Fixed(14.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(white(1.0)) }) })
+        }
+    }
+    // Goes with the part before it.
+    v.on_input { move e =>
+        match e.kind {
+            .Wheel { dy, .. } => if dy == 0.0 { .Pass } else { .Send(send(ui.clamp01(value + (if dy < 0.0 { STEP } else { -STEP })))) }
+            _ => .Pass
         }
     }
 }

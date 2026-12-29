@@ -143,6 +143,15 @@ pub extern service Cli {
 
 /// Sound, network, media and tray icons: `win/status_win.c` and `win/tray_win.c`. Two threads there sleep
 /// until Windows has news, then wake the window.
+/// How bright the screens are, night light and the power mode: `win/quick_win.c`.
+@repr(C) @derive(Copy)
+pub struct Quick { level: f32 = 0.0, bright: u32 = 0, night: u32 = 0, power: u32 = 0 }
+pub extern service Dimmer {
+    fn want(on: u32) = "bar_quick_want"
+    fn rev() -> u32 = "bar_quick_rev"
+    fn read(mut out: Quick) = "bar_quick"
+    fn set(what: u32, to: f32) = "bar_quick_set"
+}
 pub extern service Sys {
     fn start() = "bar_start"
     fn rev() -> u32 = "bar_rev"
@@ -193,6 +202,8 @@ pub enum Msg {
     Act { what: u32 }
     Ended { what: u32 }
     Volume { to: f32 }
+    /// `win/quick_win.c`: 0 how bright, 1 night light, 2 the power mode.
+    Quick { what: u32, to: f32 }
     AppVolume { id: u32, to: f32 }
     PlayOn { id: u32 }
     Seek { to: f32, done: bool }
@@ -346,6 +357,8 @@ pub struct State {
     /// Memory used and there, the drive used and there, in GB.
     shares: [f32; 4] = [0.0, 1.0, 0.0, 1.0]
     dark: bool = true
+    quick: Quick = Quick {}
+    quick_rev: u32 = 0
     /// Focus timer, in milliseconds. `ends` is a tick count, or 0 while it stands still.
     whole: u64 = 1500000
     left: u64 = 1500000
@@ -528,7 +541,7 @@ pub struct State {
 }
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.8.3"
+const VERSION: str = "0.9.0"
 const WIDE: f32 = 2900.0
 /// Rows that fit in Start.
 const ROWS: u64 = 10
@@ -1034,7 +1047,7 @@ fn pressed(s: State, key: u32) -> Msg {
     .None
 }
 
-fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Sky, User32, Sys, Apps, Desk, Clips, Net, Far, Files, Update, Ai, T3, Talk, Log, Cli, Tasks } {
+fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Dimmer, Sky, User32, Sys, Apps, Desk, Clips, Net, Far, Files, Update, Ai, T3, Talk, Log, Cli, Tasks } {
     match m {
         .None => {}
         .Man { .. } => {}
@@ -1297,6 +1310,10 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Sky, User32, Sys, 
             s.sys.muted = if s.sys.muted == 0u32 { 1u32 } else { 0u32 }
             Sys.set_mute(s.sys.muted)
         }
+        .Quick { what, to } => {
+            Dimmer.set(what, to)
+            Dimmer.read(mut s.quick)
+        }
         .Volume { to } => {
             s.sys.volume = ui.clamp01(to)
             Sys.set_volume(s.sys.volume)
@@ -1557,7 +1574,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Sky, User32, Sys, 
 }
 
 /// Tells the window and the C side what the open panel needs. Runs between turns.
-fn follow(mut s: State, host: u64) needs { Sys, Apps, Net, Far, Files, Ai, T3, Log, Cli } {
+fn follow(mut s: State, host: u64) needs { Dimmer, Sys, Apps, Net, Far, Files, Ai, T3, Log, Cli } {
     // Home has it all; only what waits for the user is still there afterwards.
     if s.open == .Home && telling(s) { s.news = s.news.filter({ n => news_stays(n) }) }
     if s.open == .Home || s.open == .Answer { s.home_is = s.open }
@@ -1579,6 +1596,7 @@ fn follow(mut s: State, host: u64) needs { Sys, Apps, Net, Far, Files, Ai, T3, L
         if s.open == .Home { Sys.shares(mut s.shares) }
         drop_ask(mut s)
     }
+    Dimmer.want(if s.open == .Controls { 1u32 } else { 0u32 })
     Net.want(if s.open != .Controls { 0u32 } else if s.sub == .Wifi { 2u32 } else if s.sub == .Blue { 3u32 } else { 1u32 })
     if has(s, P_FAR) { Far.want(if s.open != .Controls { 0u32 } else if s.sub == .Far { 2u32 } else { 0u32 }) }
     let ai = s.open == .Home && s.home_tab == 2 && s.page == PAGE_AI
@@ -1598,7 +1616,7 @@ fn follow(mut s: State, host: u64) needs { Sys, Apps, Net, Far, Files, Ai, T3, L
 }
 
 pub fn main() -> u8 {
-    provide { Sky, ui.WindowHost, User32, Sys, Apps, Desk, Clips, Net, Far, Order, Files, Update, Ai, T3, Talk, Log, Cli, Tasks } {
+    provide { Dimmer, Sky, ui.WindowHost, User32, Sys, Apps, Desk, Clips, Net, Far, Order, Files, Update, Ai, T3, Talk, Log, Cli, Tasks } {
         let asked = Tasks.asked()
         if asked != 0u32 { if asked == 1u32 { task_manager() }; return 0u8 }
         if Desk.helper() != 0u32 { return 0u8 }
@@ -1760,6 +1778,11 @@ pub fn main() -> u8 {
             }
             if Ai.rev() != s.ai_rev {
                 sync_ai(mut s)
+                r.invalidate(.Bar)
+            }
+            if Dimmer.rev() != s.quick_rev {
+                s.quick_rev = Dimmer.rev()
+                Dimmer.read(mut s.quick)
                 r.invalidate(.Bar)
             }
             if Sky.rev() != s.sky_rev {

@@ -9,6 +9,7 @@ const K_WIFI: u64 = 1
 const K_BLUE: u64 = 2
 const K_TILE: u64 = 10
 const K_FOOT: u64 = 20
+const K_MODE: u64 = 30
 /// The rows of lists have numbers of their own, from here on.
 const K_ROW: u64 = 4294967296
 /// Apps that play something are numbered apart from the devices they play on.
@@ -23,7 +24,8 @@ fn stops(s: State) -> Vec<Stop> {
     if s.sub == .All {
         out.push(Stop { row: 0, key: K_WIFI, press: if s.net.wifi == 0u32 { .Act { what: 0u32 } } else { .Sub { to: .Wifi } } })
         out.push(Stop { row: 0, key: K_BLUE, press: if s.net.blue == 0u32 { .Act { what: 2u32 } } else { .Sub { to: .Blue } } })
-        for i in 0..TILES.len() { out.push(Stop { row: 1 + i / 4, key: K_TILE + i, press: tile_press(i) }) }
+        if s.quick.power != 0u32 { for i in 0..MODES.len() { out.push(Stop { row: 1, key: K_MODE + i, press: .Quick { what: 2u32, to: (i + 1).to_f32() } }) } }
+        for i in 0..TILES.len() { out.push(Stop { row: 2 + i / 4, key: K_TILE + i, press: press_of(s, i) }) }
     } else if s.sub == .Wifi && s.net.wifi == 2u32 {
         for n in s.nets {
             let on = n.info.connected != 0u32

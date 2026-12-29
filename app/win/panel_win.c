@@ -136,6 +136,9 @@ static DWORD WINAPI act(void *arg) {
     return 0;
 }
 void bar_do(uint32_t what) {
+    char t[12];
+    int n = sprintf_s(t, sizeof t, "%u", what);
+    if (n > 0 && bar_noted("do", (const uint8_t *)t, (size_t)n)) return;
     HANDLE h = CreateThread(NULL, 256 * 1024, act, (void *)(size_t)what, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
     if (h) (void)CloseHandle(h);
 }
