@@ -5,6 +5,8 @@ pub extern service Ai {
     /// 0 nobody looks, 1 only the bar, 2 the panel is open. `which`: a bit for each tool.
     fn want(what: u32, which: u32) = "bar_ai_want"
     fn again() = "bar_ai_again"
+    /// Opens a terminal in which the tool puts right what `state` says is the matter, and asks it again after that.
+    fn fix(k: u32, state: u32) = "bar_ai_fix"
     fn rev() -> u32 = "bar_ai_rev"
     /// Gives a bit for each that is being asked right now.
     fn read(k: u32, mut out: Usage) -> u32 = "bar_ai_read"
@@ -181,6 +183,15 @@ fn ai_height(s: State) -> f32 {
 fn ai_trouble(k: u64, state: u32) -> str {
     if state == A_SIGNED_OUT { "Signed out. Sign in with its own program" } else if state == A_OLD { "This version doesn't tell its limits. Update it" } else if state == A_NO_PLAN { if k == AI_GO { "This key has no Go plan" } else { "No plan with limits" } } else if state == A_BAD_KEY { "The key isn't valid" } else if state == A_NO_KEY { "Needs your key" } else if state == A_MISSING { "Not on this PC" } else if state == A_SILENT { "Didn't answer" } else { "" }
 }
+/// What a click on it does about that. Nothing where only a plan would help.
+fn ai_help(k: u64, state: u32) -> str {
+    if state == A_BAD_KEY { "Change key" } else if state == A_SIGNED_OUT && ai_order(k, state).len() > 0 { "Sign in" } else if state == A_OLD && ai_order(k, state).len() > 0 { "Update" } else if state == A_SILENT || state == A_OLD || state == A_SIGNED_OUT { "Try again" } else { "" }
+}
+/// The same in full, below the tools.
+fn ai_advice(k: u64, state: u32) -> str {
+    let help = ai_help(k, state)
+    if help == "Sign in" { "Click to sign in, in a terminal" } else if help == "Update" { "Too old to tell its limits. Click to update it" } else if help == "Change key" { "The key isn't valid. Click to change it" } else if state == A_SILENT { "Didn't answer. Click to ask again" } else { ai_trouble(k, state) }
+}
 fn clock_at(s: State, at: [u16; 8]) -> str { time_text(s, at[4].to_i64() * 60 + at[5].to_i64()) }
 
 fn limit_row(mut v: ui.View<Msg>, s: State, l: Limit, i: u64) {
@@ -200,8 +211,9 @@ fn ai_tool(mut v: ui.View<Msg>, s: State, k: u64, a: f32, on: bool) -> bool {
     let over = v.hover_within(v.id_at("ai", k))
     let look = v.style(ui.Style { opacity: a, radius: 12.0, corners: .Squircle, bg: .Some(if on { tone(s, 26u8) } else { ui.Color.clear() }) })
     v.row_at("ai", k, ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(LINE), gap: 10.0, align: .Center, pad: ui.Insets.xy(INSET, 0.0), style: look }) { mut v =>
-        v.on_click(.AiLook { which: k })
-        v.describe_click_label(AI_NAMES[k])
+        let help = ai_help(k, u.state)
+        v.on_click(if help.len() > 0 { .AiFix { which: k } } else { .AiLook { which: k } })
+        v.describe_click_label(if help.len() > 0 { "${AI_NAMES[k]}: ${help}" } else { AI_NAMES[k] })
         logo(mut v, s, k, 16.0, if ok { 0.95 } else { 0.5 })
         v.row("n", ui.Box { w: .Fixed(84.0) }) { mut v => line(mut v, "t", AI_NAMES[k], 12.5, ui.FACE_MEDIUM, pen(s, if ok { 0.95 } else { 0.6 })) }
         if ok {
@@ -209,7 +221,13 @@ fn ai_tool(mut v: ui.View<Msg>, s: State, k: u64, a: f32, on: bool) -> bool {
             let to = v.spring("ai.bar${k}", if s.open == .Ai { ui.clamp01(level) } else { 0.0 }, motion.REFLOW) * ui.clamp01(a * 1.2)
             gauge_bar(mut v, s, "bar", to, SLIM_IN - 2.0 * INSET - 16.0 - 84.0 - 36.0 - 30.0, ai_color(s, level))
             v.row("p", ui.Box { w: .Fixed(36.0), justify: .End }) { mut v => line(mut v, "t", percent(level), 11.5, ui.FACE_MEDIUM, if level >= 0.8 { ai_color(s, level) } else { pen(s, 0.95) }) }
-        } else { v.row("x", ui.Box { w: .Fill, justify: .End }) { mut v => line(mut v, "t", ai_brief(u.state), 11.5, 0u8, if u.state == A_SILENT || u.state == A_NO_PLAN { pen(s, 0.5) } else { orange(s) }) } }
+        } else {
+            v.row("x", ui.Box { w: .Fill, gap: 10.0, align: .Center, justify: .End }) { mut v =>
+                line(mut v, "t", ai_brief(u.state), 11.5, 0u8, if u.state == A_SILENT || u.state == A_NO_PLAN { pen(s, 0.5) } else { orange(s) })
+                // The whole line can be clicked, this only says what for.
+                if help.len() > 0 { v.row("do", ui.Box { w: .Hug, h: .Fixed(22.0), align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: v.style(ui.Style { radius: 8.0, corners: .Squircle, bg: .Some(tone(s, if over { 64u8 } else { 40u8 })) }) }) { mut v => line(mut v, "t", help, 11.5, ui.FACE_MEDIUM, pen(s, 0.9)) } }
+            }
+        }
     }
     over
 }
@@ -226,7 +244,7 @@ fn ai_limits(mut v: ui.View<Msg>, s: State, k: u64) {
         // It hasn't answered since.
         if u.state == A_TOLD && s.ai_now - u.asked > 1800 && u.asked > 0 { line(mut v, "old", "${long_ago(((s.ai_now - u.asked) / 60).to_u32())}", 11.5, 0u8, orange(s)) }
     }
-    if u.state != A_TOLD { v.row("ill", ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(AI_LINE), align: .Center, pad: ui.Insets.xy(INSET, 0.0) }) { mut v => line(mut v, "t", ai_trouble(k, u.state), 11.5, 0u8, pen(s, 0.6)) }; return }
+    if u.state != A_TOLD { v.row("ill", ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(AI_LINE), align: .Center, pad: ui.Insets.xy(INSET, 0.0) }) { mut v => line(mut v, "t", ai_advice(k, u.state), 11.5, 0u8, pen(s, 0.6)) }; return }
     for i in 0..u.n.to_u64() { limit_row(mut v, s, u.limits[i], i) }
     if u.tokens > 0u32 {
         v.row("tokens", ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(AI_LINE), gap: 6.0, align: .Center, pad: ui.Insets.xy(INSET, 0.0) }) { mut v =>

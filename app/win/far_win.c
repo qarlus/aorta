@@ -235,7 +235,7 @@ static BOOL CALLBACK find_rex(HWND h, LPARAM out) {
     return !ok;
 }
 // Runs a script of PowerShell, which has no double quote in it, in a window: one of Rex if it is there, else the terminal Windows uses.
-static void window(const wchar_t *name, const wchar_t *script) {
+void bar_terminal(const wchar_t *name, const wchar_t *script) {
     static wchar_t line[SCRIPT + MAX_PATH * 2 + 80];
     static SRWLOCK one = SRWLOCK_INIT;
     wchar_t shell[MAX_PATH], rex[MAX_PATH];
@@ -287,7 +287,7 @@ static DWORD WINAPI travel(void *arg) {
         n = aorta_ssh_line(TEXT_OF(exe), TEXT_OF(t->target), TEXT_OF(key), t->port, TEXT_OF(sock), t->unlock, script, sizeof script);
     }
     int m = n ? MultiByteToWideChar(CP_UTF8, 0, (const char *)script, (int)n, wide, SCRIPT - 1) : 0;
-    if (m > 0) { wide[m] = 0; window(t->name, wide); } else (void)MessageBeep(MB_ICONWARNING);
+    if (m > 0) { wide[m] = 0; bar_terminal(t->name, wide); } else (void)MessageBeep(MB_ICONWARNING);
     free(t);
     return 0;
 }

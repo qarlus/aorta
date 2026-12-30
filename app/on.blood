@@ -124,6 +124,14 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky
         }
         .AiAgain => Ai.again()
         .AiLook { which } => { s.ai_look = which }
+        .AiFix { which } => {
+            let state = s.ai[which].state
+            s.ai_look = which
+            if state == A_BAD_KEY { c.send(.SetUp { page: PAGE_AI }) } else if ai_order(which, state).len() == 0 { Ai.again() } else {
+                Ai.fix(which.to_u32(), state)
+                s.open = .None
+            }
+        }
         .Thread { ix } => if ix < s.agents.len() {
             s.agents[ix].fresh = 0u32
             T3.open(std.bytes.of_str(name_of(s.agents[ix].id)), s.agents[ix].site)

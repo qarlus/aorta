@@ -249,6 +249,20 @@ fn ai_heard(k: u64, text: [u8], dir: str, mut u: Usage) -> str {
     }
     ""
 }
+/// What a tool is told in a terminal so that the user can put right what is the matter. Nothing: no order of its own helps.
+fn ai_order(k: u64, state: u32) -> str {
+    if state == A_SIGNED_OUT { if k == AI_CLAUDE { "auth login" } else if k == AI_VIBE { "--setup" } else if k == AI_GO { "" } else { "login" } } else if state == A_OLD && k != AI_VIBE && k != AI_GO { "update" } else { "" }
+}
+/// The script for that terminal. It rings `bell` once the tool is done, so that it is asked again at once. What an update or a
+/// failure has to say stays on the screen.
+fn ai_fix_line(k: u64, state: u32, exe: str, bell: str) -> Option<str> {
+    let order = ai_order(k, state)
+    if order.len() == 0 { return .None }
+    let stay = if state == A_OLD { "pause" } else { "if ($$code -ne 0) { pause }" }
+    .Some("Set-Location ~; & ${quote(exe) ?? return .None} ${order}; $$code = $$LASTEXITCODE; try { [void][Threading.EventWaitHandle]::OpenExisting(${quote(bell) ?? return .None}).Set() } catch {}; ${stay}")
+}
+@export("aorta_ai_fix_line")
+pub fn aorta_ai_fix_line(k: u32, state: u32, exe: [u8], bell: [u8], mut out: [u8]) -> u64 { hand(mut out, ai_fix_line(k.to_u64(), state, std.text.from_utf8_lossy(exe), std.text.from_utf8_lossy(bell)) ?? "") }
 @export("aorta_ai_first")
 pub fn aorta_ai_first(k: u32, mut out: [u8]) -> u64 { hand(mut out, ai_first(k.to_u64())) }
 @export("aorta_ai_heard")
@@ -375,6 +389,13 @@ test "what Antigravity says" {
     let no = Usage {}
     assert aorta_ai_ended(2u32, std.bytes.of_str("Error: please sign in"), 1i32, mut no) == A_SIGNED_OUT
     assert aorta_ai_ended(2u32, std.bytes.of_str("error: unexpected argument 'usage' found"), 2i32, mut no) == A_OLD
+}
+test "what puts a tool right" {
+    let t = ai_fix_line(AI_AGY, A_SIGNED_OUT, "C:\\Al O'Neil\\agy.exe", "Local\\Bell") ?? ""
+    assert t.starts_with("Set-Location ~; & 'C:\\Al O''Neil\\agy.exe' login; ") && t.contains("OpenExisting('Local\\Bell').Set()") && t.ends_with("if ($$code -ne 0) { pause }") && !t.contains("\"")
+    assert ai_order(AI_CODEX, A_SIGNED_OUT) == "login" && ai_order(AI_CLAUDE, A_SIGNED_OUT) == "auth login" && ai_order(AI_VIBE, A_SIGNED_OUT) == "--setup" && ai_order(AI_GROK, A_OLD) == "update"
+    assert (ai_fix_line(AI_CODEX, A_OLD, "c.exe", "b") ?? "").ends_with("; pause") && ai_fix_line(AI_CODEX, A_OLD, "c\".exe", "b") == .None
+    assert ai_fix_line(AI_GO, A_BAD_KEY, "x", "b") == .None && ai_fix_line(AI_VIBE, A_OLD, "x", "b") == .None && ai_fix_line(AI_AGY, A_SILENT, "x", "b") == .None && ai_fix_line(AI_AGY, A_TOLD, "x", "b") == .None
 }
 test "what OpenCode Go says" {
     let u = Usage {}

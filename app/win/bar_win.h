@@ -238,6 +238,7 @@ size_t aorta_smooth_pins(const uint8_t *toml, size_t toml_n, uint8_t *out, size_
 // Same layout as `aorta.Limit` and `aorta.Usage`, see ai.blood: what is left of the plan of an AI tool.
 typedef struct BarLimit { int64_t resets; float used; uint32_t mins; uint16_t at[8]; char name[24]; } BarLimit;
 typedef struct BarUsage { int64_t asked, until; uint32_t state, n, tokens; uint16_t until_at[8]; char plan[24], token[24]; BarLimit limits[6]; } BarUsage;
+size_t aorta_ai_fix_line(uint32_t k, uint32_t state, const uint8_t *exe, size_t exe_n, const uint8_t *bell, size_t bell_n, uint8_t *out, size_t cap);
 size_t aorta_ai_first(uint32_t k, uint8_t *out, size_t cap);
 size_t aorta_ai_heard(uint32_t k, const uint8_t *text, size_t text_n, const uint8_t *dir, size_t dir_n, BarUsage *u, uint8_t *out, size_t cap);
 uint32_t aorta_ai_ended(uint32_t k, const uint8_t *text, size_t text_n, int32_t code, BarUsage *u);
@@ -261,6 +262,7 @@ size_t aorta_t3_proof(const uint8_t *method, size_t method_n, const uint8_t *url
 size_t aorta_t3_letters(const uint8_t *b, size_t n, uint8_t *out, size_t cap);
 size_t aorta_t3_form(uint32_t first, const uint8_t *token, size_t token_n, uint8_t *out, size_t cap);
 size_t aorta_t3_token(const uint8_t *text, size_t text_n, int64_t now, int64_t *until, uint8_t *out, size_t cap);
+void bar_terminal(const wchar_t *name, const wchar_t *script); // A script of PowerShell without a double quote, in a window. Takes a moment.
 wchar_t *bar_env_with(const wchar_t *extra);      // Our environment and one more NAME=value, to be freed.
 bool bar_spawn(LPTHREAD_START_ROUTINE f, void *arg, uint32_t stack_kb);  // A thread nobody waits for. False: there is none.
 void bar_drop(void *p);                           // Releases a COM object, if there is one.

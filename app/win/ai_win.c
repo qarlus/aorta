@@ -15,7 +15,8 @@ static SRWLOCK g_mu = SRWLOCK_INIT;
 static BarUsage g_all[N];
 static uint32_t g_rev, g_busy;                    // g_busy: a bit for each that is being asked
 static volatile LONG g_want, g_which, g_again;    // g_want: 0 nobody looks, 1 only the bar, 2 the panel. g_which: a bit for each
-static HANDLE g_wake;
+static volatile LONG g_fixing;                    // Those the user has been given a terminal for
+static HANDLE g_wake, g_bell;                     // g_bell: rung from such a terminal, which finds it by name
 
 // ---- Files ----
 
@@ -313,6 +314,7 @@ static DWORD WINAPI look(void *arg) {
                 for (uint32_t j = 0; j < u.n; j++) local(u.limits[j].resets, u.limits[j].at);
                 AcquireSRWLockExclusive(&g_mu);
                 // When it doesn't answer once, what it said before stays.
+                if (u.state == A_TOLD) (void)InterlockedAnd(&g_fixing, ~(1 << k));
                 if (u.state != A_SILENT || g_all[k].state != A_TOLD) g_all[k] = u;
                 ReleaseSRWLockExclusive(&g_mu);
                 busy(k, false);
@@ -324,11 +326,37 @@ static DWORD WINAPI look(void *arg) {
         }
         ULONGLONG now = GetTickCount64();
         // Once a minute it looks whether something has reset.
-        (void)WaitForSingleObject(g_wake, next == ~0ull ? INFINITE : next <= now ? 0 : next - now < 60000 ? (DWORD)(next - now) : 60000);
+        HANDLE any[2] = { g_bell, g_wake };
+        DWORD ms = next == ~0ull ? INFINITE : next <= now ? 0 : next - now < 60000 ? (DWORD)(next - now) : 60000;
+        if (WaitForMultipleObjects(g_bell ? 2 : 1, g_bell ? any : any + 1, FALSE, ms) == WAIT_OBJECT_0 && g_bell)
+            for (int k = 0; k < N; k++) if (g_fixing & 1 << k) asked[k] = 0;
     }
 }
 
 // ---- For the Blood side ----
+
+static void bell_name(wchar_t out[40]) { (void)swprintf_s(out, 40, L"Local\\Aorta.Ai.%lu", GetCurrentProcessId()); }
+static DWORD WINAPI fix(void *arg) {
+    static const wchar_t *const k_title[N] = { L"Codex", L"Claude", L"Antigravity", L"Mistral Vibe", L"Grok", L"OpenCode" };
+    int k = (int)((uintptr_t)arg & 15);
+    wchar_t exe[MAX_PATH], bell[40], wide[1600];
+    char path[MAX_PATH * 3], name[80];
+    uint8_t script[1600];
+    bell_name(bell);
+    size_t n = program(k, exe) && WideCharToMultiByte(CP_UTF8, 0, exe, -1, path, sizeof path, NULL, NULL) && WideCharToMultiByte(CP_UTF8, 0, bell, -1, name, sizeof name, NULL, NULL)
+        ? aorta_ai_fix_line((uint32_t)k, (uint32_t)((uintptr_t)arg >> 4), TEXT_OF(path), TEXT_OF(name), script, sizeof script) : 0;
+    int m = n ? MultiByteToWideChar(CP_UTF8, 0, (const char *)script, (int)n, wide, ARRAYSIZE(wide) - 1) : 0;
+    if (m <= 0) { (void)MessageBeep(MB_ICONWARNING); return 0; }
+    wide[m] = 0;
+    (void)InterlockedOr(&g_fixing, 1 << k);
+    if (!bar_noted("terminal", script, n)) bar_terminal(k_title[k], wide);
+    return 0;
+}
+void bar_ai_fix(uint32_t k, uint32_t state) {
+    if (k >= GO) return;                          // Which has no program of its own
+    (void)AllowSetForegroundWindow(ASFW_ANY);
+    (void)bar_spawn(fix, (void *)(uintptr_t)(k | state << 4), 512);
+}
 
 void bar_ai_want(uint32_t what, uint32_t which) {
     if (what == 0 && !g_wake) return;
@@ -336,6 +364,9 @@ void bar_ai_want(uint32_t what, uint32_t which) {
     same = (uint32_t)InterlockedExchange(&g_which, (LONG)which) == which && same;
     if (same && g_wake) return;
     if (g_wake) { (void)SetEvent(g_wake); return; }
+    wchar_t name[40];
+    bell_name(name);
+    g_bell = CreateEventW(NULL, FALSE, FALSE, name);
     g_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
     if (g_wake) (void)bar_spawn(look, NULL, 512);
 }
