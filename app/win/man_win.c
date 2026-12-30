@@ -49,13 +49,6 @@ static volatile LONG g_said_rev;
 static bool g_full;                               // We are an administrator, and Windows tells of the traffic.
 
 bool man_testing(void) { static int t = -1; if (t < 0) t = bar_testing(); return t != 0; }
-static void utf8(const wchar_t *t, char *out, int cap) {
-    out[0] = 0;
-    if (WideCharToMultiByte(CP_UTF8, 0, t, -1, out, cap, NULL, NULL)) return;
-    wchar_t less[128];                            // Too long: whole characters only
-    (void)wcsncpy_s(less, 128, t, (size_t)cap / 3 < 127 ? (size_t)cap / 3 : 127);
-    (void)WideCharToMultiByte(CP_UTF8, 0, less, -1, out, cap, NULL, NULL);
-}
 void man_say(uint32_t code, const wchar_t *text) {
     AcquireSRWLockExclusive(&g_mu);
     g_code = code;
@@ -88,7 +81,7 @@ static void about(File *f) {
         for (int k = 0; k < 2; k++) {
             wchar_t name[64], *s = NULL;
             (void)swprintf_s(name, 64, L"\\StringFileInfo\\%04x%04x\\%s", lang, page, k ? L"CompanyName" : L"FileDescription");
-            if (VerQueryValueW(v, name, (void **)&s, &len) && s && len > 1) { while (*s == L' ') s++; if (k) utf8(s, f->maker, sizeof f->maker); else utf8(s, f->what, sizeof f->what); }
+            if (VerQueryValueW(v, name, (void **)&s, &len) && s && len > 1) { while (*s == L' ') s++; if (k) bar_utf8(s, f->maker, sizeof f->maker); else bar_utf8(s, f->what, sizeof f->what); }
         }
     }
     free(v);
@@ -163,7 +156,7 @@ static void whose(Known *k) {
                 (void)LookupAccountSidW(NULL, u.u.User.Sid, name, &a, dom, &b, &use);
                 if (n < 32) n++; else i = 0;
                 (void)strncpy_s(names[i].sid, 80, sid, _TRUNCATE);
-                utf8(name, names[i].name, 40);
+                bar_utf8(name, names[i].name, 40);
             }
             memcpy(k->user, names[i].name, 40);
             (void)LocalFree(sid);
@@ -287,10 +280,10 @@ static void sample(void) {
                 r->arch = f->arch;
                 if (_wcsnicmp(f->path, home, wcslen(home)) == 0) r->flags |= M_WINDOWS;
             } else r->flags |= M_WINDOWS;
-            if (p->name.text && p->name.len) { wchar_t name[128]; (void)wcsncpy_s(name, 128, p->name.text, p->name.len / 2 < 127 ? p->name.len / 2 : 127); utf8(name, r->exe, sizeof r->exe); } else if (k->pid == 0) (void)strcpy_s(r->exe, sizeof r->exe, "System Idle Process");
+            if (p->name.text && p->name.len) { wchar_t name[128]; (void)wcsncpy_s(name, 128, p->name.text, p->name.len / 2 < 127 ? p->name.len / 2 : 127); bar_utf8(name, r->exe, sizeof r->exe); } else if (k->pid == 0) (void)strcpy_s(r->exe, sizeof r->exe, "System Idle Process");
             memcpy(r->user, k->user, sizeof r->user);
             for (uint32_t i = 0; i < g_win_n; i++) if (g_wins[i].pid == k->pid) {
-                if (!r->window) { wchar_t t[160]; r->window = (uint64_t)(uintptr_t)g_wins[i].h; r->flags |= M_WINDOW; if (InternalGetWindowText(g_wins[i].h, t, 160)) utf8(t, r->title, sizeof r->title); }
+                if (!r->window) { wchar_t t[160]; r->window = (uint64_t)(uintptr_t)g_wins[i].h; r->flags |= M_WINDOW; if (InternalGetWindowText(g_wins[i].h, t, 160)) bar_utf8(t, r->title, sizeof r->title); }
                 if (g_wins[i].hung && !still) r->flags |= M_HUNG;
             }
             perf.threads += p->threads;

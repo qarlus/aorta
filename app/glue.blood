@@ -161,7 +161,6 @@ pub extern service Sys {
     fn set_volume(v: f32) = "bar_set_volume"
     fn set_mute(on: u32) = "bar_set_mute"
     fn media(button: u32) = "bar_media"
-    fn networks() = "bar_networks"
     fn time(@ptr mut out: [f32]) = "bar_time"
     fn seek(seconds: f32) = "bar_seek"
     fn want_apps(on: u32) = "bar_want_apps"
@@ -177,6 +176,7 @@ pub extern service Sys {
     fn make_way() = "bar_make_way"
     /// Puts the window at its edge, with room for a panel or not, and says how wide it is.
     fn frame(host: u64, tall: u32) -> f32 = "bar_frame"
+    fn tidy() = "bar_tidy"
     fn keyboard(on: u32) = "bar_keyboard"
     fn shares(@ptr mut out: [f32]) = "bar_shares"
     fn dark() -> u32 = "bar_dark"

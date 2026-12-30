@@ -36,17 +36,6 @@ static bool under(const wchar_t *var, const wchar_t *rest, wchar_t out[MAX_PATH]
     DWORD n = GetEnvironmentVariableW(var, dir, MAX_PATH);
     return n > 0 && n < MAX_PATH && _snwprintf_s(out, MAX_PATH, _TRUNCATE, L"%s\\%s", dir, rest) >= 0;
 }
-// All of a small file, to be freed.
-static uint8_t *read_all(const wchar_t *path, DWORD *n) {
-    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
-    *n = 0;
-    if (f == INVALID_HANDLE_VALUE) return NULL;
-    DWORD size = GetFileSize(f, NULL);
-    uint8_t *b = size < MOST ? malloc(size + 1) : NULL;
-    if (b && !ReadFile(f, b, size, n, NULL)) *n = 0;
-    (void)CloseHandle(f);
-    return b;
-}
 // The newest of the folders that T3 Code keeps a tool in, if it has one: `3.2.10` is newer than `3.2.9`.
 static bool of_t3(const wchar_t *tool, const wchar_t *rest, wchar_t out[MAX_PATH]) {
     wchar_t all[MAX_PATH], part[MAX_PATH];
@@ -86,7 +75,7 @@ static bool plain(const char *t, size_t n) {
 static bool own_key(char out[KEY]) {
     wchar_t path[MAX_PATH + 40];
     DWORD n = 0;
-    uint8_t *b = bar_data_path(L"go.bin", path, false) ? read_all(path, &n) : NULL;
+    uint8_t *b = bar_data_path(L"go.bin", path, false) ? bar_whole(path, MOST, &n) : NULL;
     DATA_BLOB in = { n, b }, o = { 0 };
     bool ok = b && n && CryptUnprotectData(&in, NULL, NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &o) && o.cbData < KEY;
     if (ok) { memcpy(out, o.pbData, o.cbData); out[o.cbData] = 0; ok = plain(out, o.cbData); }
@@ -100,7 +89,7 @@ static bool go_key(char out[KEY]) {
     if (testing(fake)) return false;
     DWORD n = GetEnvironmentVariableA("OPENCODE_API_KEY", out, KEY);
     if (n && n < KEY && plain(out, n)) return true;
-    uint8_t *b = under(L"USERPROFILE", L".local\\share\\opencode\\auth.json", path) ? read_all(path, &n) : NULL;
+    uint8_t *b = under(L"USERPROFILE", L".local\\share\\opencode\\auth.json", path) ? bar_whole(path, MOST, &n) : NULL;
     size_t m = b ? aorta_ai_key(b, n, (uint8_t *)out, KEY - 1) : 0;
     out[m] = 0;
     if (b) SecureZeroMemory(b, n);
@@ -270,8 +259,8 @@ static void ask(int k, BarUsage *u) {
     if (k == CLAUDE && u->state == A_TOLD && u->tokens == 0) {
         DWORD n = 0;
         uint8_t *b = NULL;
-        if (test) { if (bar_data_path(L"tokens.json", home, false)) b = read_all(home, &n); }
-        else if (under(L"USERPROFILE", L".t3\\caches\\claudeAgent.json", exe)) b = read_all(exe, &n);
+        if (test) { if (bar_data_path(L"tokens.json", home, false)) b = bar_whole(home, MOST, &n); }
+        else if (under(L"USERPROFILE", L".t3\\caches\\claudeAgent.json", exe)) b = bar_whole(exe, MOST, &n);
         if (b) (void)aorta_ai_tokens(b, n, bar_now_s(), u);
         free(b);
     }

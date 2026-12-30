@@ -6,7 +6,7 @@
 #include <shellapi.h>
 #include <stdio.h>
 
-enum { WORDS = 8192, SAID = 65536, LONGEST = 1 << 20, PATIENCE = 5000 };
+enum { WORDS = 8192, SAID = 65536, LONGEST = 1 << 20, PATIENCE = 5000, PROGRAM = 64000000 };
 
 static bool pipe_name(wchar_t out[96]) {
     wchar_t only[64];                             // Each data folder has its own bar.
@@ -74,20 +74,11 @@ static WORD *subsystem(uint8_t *b, size_t n) {
     IMAGE_NT_HEADERS *h = (IMAGE_NT_HEADERS *)(b + d->e_lfanew);
     return h->Signature == IMAGE_NT_SIGNATURE ? &h->OptionalHeader.Subsystem : NULL;
 }
-static uint8_t *whole(const wchar_t *path, DWORD *n) {
-    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
-    if (f == INVALID_HANDLE_VALUE) return NULL;
-    DWORD size = GetFileSize(f, NULL);
-    uint8_t *b = size != INVALID_FILE_SIZE && size < 64000000 ? malloc(size) : NULL;
-    if (b && (!ReadFile(f, b, size, n, NULL) || *n != size)) { free(b); b = NULL; }
-    (void)CloseHandle(f);
-    return b;
-}
 // Only a file that is this program in some version is ever replaced or removed.
 static bool ours(const wchar_t *path) {
     static const wchar_t mark[] = L"AortaEdge";
     DWORD n = 0;
-    uint8_t *b = whole(path, &n);
+    uint8_t *b = bar_whole(path, PROGRAM, &n);
     bool found = false;
     for (DWORD i = 0; b && !found && i + sizeof mark <= n; i += 2) found = memcmp(b + i, mark, sizeof mark) == 0;
     free(b);
@@ -108,7 +99,7 @@ static DWORD WINAPI command(void *arg) {
         // One that runs can't be deleted, but it can be called something else.
         if (!DeleteFileW(to)) (void)MoveFileExW(to, old, MOVEFILE_REPLACE_EXISTING);
     } else {
-        uint8_t *b = whole(me, &n), *now = there ? whole(to, &was) : NULL;
+        uint8_t *b = bar_whole(me, PROGRAM, &n), *now = there ? bar_whole(to, PROGRAM, &was) : NULL;
         WORD *s = b ? subsystem(b, n) : NULL;
         if (s) {
             *s = IMAGE_SUBSYSTEM_WINDOWS_CUI;

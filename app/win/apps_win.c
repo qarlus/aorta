@@ -70,14 +70,6 @@ uint32_t bar_list_rev(void) { return (uint32_t)g_list_rev; }
 uint32_t bar_icon_rev(void) { return (uint32_t)g_icon_rev; }
 
 static bool same(const wchar_t *a, const wchar_t *b) { return CompareStringOrdinal(a, -1, b, -1, TRUE) == CSTR_EQUAL; }
-static void utf8(const wchar_t *s, char *out, int cap) {
-    // Cut whole characters, never half of one.
-    int n = (int)wcslen(s);
-    while (n > 0 && WideCharToMultiByte(CP_UTF8, 0, s, n, NULL, 0, NULL, NULL) >= cap) n--;
-    if (n > 0 && s[n - 1] >= 0xD800 && s[n - 1] < 0xDC00) n--;
-    int m = n > 0 ? WideCharToMultiByte(CP_UTF8, 0, s, n, out, cap - 1, NULL, NULL) : 0;
-    out[m > 0 ? m : 0] = 0;
-}
 
 // ---- Pictures ----
 
@@ -332,7 +324,7 @@ static void program_name(const wchar_t *exe, char out[NAME]) {
     (void)wcsncpy_s(own, MAX_PATH, exe + folder(exe), _TRUNCATE);
     wchar_t *dot = wcsrchr(own, L'.');
     if (dot) *dot = 0;
-    utf8(said ? said : own, out, NAME);
+    bar_utf8(said ? said : own, out, NAME);
     free(info);
 }
 
@@ -354,7 +346,7 @@ static bool make_task(Task *t, const wchar_t *key, HWND h, const wchar_t *exe) {
         if (args[0] && StrStrIW(t->program, L"\\Windows\\")) t->program[0] = 0;
         bar_drop(it);
         if (is_path(key)) program_name(key, t->pub.name);
-        else utf8(name, t->pub.name, NAME);
+        else bar_utf8(name, t->pub.name, NAME);
         t->px = item_icon(key, (int)g_icon);
     } else if (!h) {
         return false;                             // Uninstalled
@@ -440,17 +432,6 @@ static void scan(void) {
 
 static bool data_path(const wchar_t *file, wchar_t out[MAX_PATH + 40]) { return bar_data_path(file, out, true); }
 
-static char *read_file(const wchar_t *path) {
-    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
-    if (f == INVALID_HANDLE_VALUE) return NULL;
-    DWORD size = GetFileSize(f, NULL), n = 0;
-    char *t = size < 1u << 20 ? malloc((size_t)size + 1) : NULL;
-    if (t && !ReadFile(f, t, size, &n, NULL)) n = 0;
-    if (t) t[n] = 0;
-    (void)CloseHandle(f);
-    return t;
-}
-
 static void add_pin(const wchar_t *key) {
     if (!key[0] || g_count >= MAX_TASKS) return;
     for (uint32_t i = 0; i < g_count; i++) if (same(g_tasks[i].key, key)) return;
@@ -497,7 +478,8 @@ static bool pins_of_smooth(void) {
     DWORD m = GetEnvironmentVariableW(L"LOCALAPPDATA", path, MAX_PATH);
     if (m == 0 || m >= MAX_PATH) return false;
     (void)wcscat_s(path, MAX_PATH + 40, L"\\Smooth\\config.toml");
-    char *t = read_file(path);
+    DWORD got;
+    char *t = bar_whole(path, 1u << 20, &got);
     size_t n = t ? aorta_smooth_pins((const uint8_t *)t, strlen(t), pins, sizeof pins - 1) : 0;
     uint32_t before = g_count;
     pins[n] = 0;
@@ -537,7 +519,8 @@ static void pins_of_windows(void) {
 }
 static void load_pins(void) {
     wchar_t path[MAX_PATH + 40];
-    char *t = data_path(L"pins.txt", path) ? read_file(path) : NULL;
+    DWORD got;
+    char *t = data_path(L"pins.txt", path) ? bar_whole(path, 1u << 20, &got) : NULL;
     if (!t) {
         if (!pins_of_smooth()) pins_of_windows();
         save_pins();
@@ -743,9 +726,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         forget_apps(old, n);
         forget_icons();
         CoFreeUnusedLibrariesEx(0, 0);
-        // Reading 200 apps leaves Windows' heaps full of holes; this hands the empty pages back.
-        HEAP_OPTIMIZE_RESOURCES_INFORMATION all = { HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, 0 };
-        (void)HeapSetInformation(NULL, HeapOptimizeResources, &all, sizeof all);
+        bar_tidy();                               // Reading 200 apps leaves many holes.
         return 0;
     }
     default: return DefWindowProcW(h, m, w, l);
@@ -819,7 +800,7 @@ size_t bar_task_title(uint32_t id, uint64_t i, uint8_t *out, size_t cap) {
     HWND h = window_at(id, i, NULL);
     if (!h || cap < 512) return 0;
     (void)GetWindowTextW(h, t, 160);
-    utf8(t, (char *)out, 512);
+    bar_utf8(t, (char *)out, 512);
     return strlen((const char *)out);
 }
 
@@ -858,7 +839,7 @@ void bar_name_of(const wchar_t *id, char *out, int cap) {
     IShellItem2 *it = item(id);
     name_of(it, SIGDN_NORMALDISPLAY, name, 256);
     bar_drop(it);
-    utf8(name, out, cap);
+    bar_utf8(name, out, cap);
 }
 uint8_t *bar_icon_of(const wchar_t *id, uint32_t *side) { *side = g_row_icon; return item_icon(id, (int)g_row_icon); }
 

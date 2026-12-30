@@ -21,7 +21,6 @@ static PDH_HCOUNTER g_speed, g_engine, g_own, g_shared;
 static PDH_FMT_COUNTERVALUE_ITEM_W *g_items;
 static DWORD g_items_cap;
 
-static void utf8(const wchar_t *t, char *out, int cap) { if (!WideCharToMultiByte(CP_UTF8, 0, t, -1, out, cap, NULL, NULL)) out[cap - 1] = 0; }
 static void trim(char *t) { size_t n = strlen(t), a = 0; while (n && (uint8_t)t[n - 1] <= 32) t[--n] = 0; while (t[a] == ' ') a++; memmove(t, t + a, n - a + 1); }
 
 // ---- What doesn't change ----
@@ -60,7 +59,7 @@ static void processor_parts(ManPerf *p) {
     DWORD len = sizeof name, mhz = 0, four = 4, n = 0;
     (void)RegGetValueW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", L"ProcessorNameString", RRF_RT_REG_SZ, NULL, name, &len);
     (void)RegGetValueW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", L"~MHz", RRF_RT_REG_DWORD, NULL, &mhz, &four);
-    utf8(name, p->name, sizeof p->name);
+    bar_utf8(name, p->name, sizeof p->name);
     trim(p->name);
     p->base = (float)mhz / 1000.0f;
     p->logical = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
@@ -157,16 +156,16 @@ static uint32_t cards(ManGpu *g) {
                 ManGpu *o = &g[n++];
                 memset(o, 0, sizeof *o);
                 o->luid = luid; o->all = d.DedicatedVideoMemory; o->shared_all = d.SharedSystemMemory;
-                utf8(d.Description, o->name, sizeof o->name);
+                bar_utf8(d.Description, o->name, sizeof o->name);
                 for (int k = 0; k < 32; k++) {    // Its driver
                     wchar_t key[128], t[128] = L"";
                     DWORD len = sizeof t;
                     (void)swprintf_s(key, 128, L"SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\%04d", k);
                     if (RegGetValueW(HKEY_LOCAL_MACHINE, key, L"DriverDesc", RRF_RT_REG_SZ, NULL, t, &len) || wcscmp(t, d.Description) != 0) continue;
                     len = sizeof t;
-                    if (!RegGetValueW(HKEY_LOCAL_MACHINE, key, L"DriverVersion", RRF_RT_REG_SZ, NULL, t, &len)) utf8(t, o->driver, sizeof o->driver);
+                    if (!RegGetValueW(HKEY_LOCAL_MACHINE, key, L"DriverVersion", RRF_RT_REG_SZ, NULL, t, &len)) bar_utf8(t, o->driver, sizeof o->driver);
                     len = sizeof t;
-                    if (!RegGetValueW(HKEY_LOCAL_MACHINE, key, L"DriverDate", RRF_RT_REG_SZ, NULL, t, &len)) utf8(t, o->date, sizeof o->date);
+                    if (!RegGetValueW(HKEY_LOCAL_MACHINE, key, L"DriverDate", RRF_RT_REG_SZ, NULL, t, &len)) bar_utf8(t, o->date, sizeof o->date);
                     break;
                 }
             }
@@ -264,13 +263,13 @@ static uint32_t nets(ManNet *n) {
         memset(o, 0, sizeof *o);
         o->luid = a->Luid.Value;
         o->wifi = a->IfType == IF_TYPE_IEEE80211;
-        utf8(a->FriendlyName, o->name, sizeof o->name);
-        utf8(a->Description, o->what, sizeof o->what);
-        if (a->DnsSuffix) utf8(a->DnsSuffix, o->dns, sizeof o->dns);
+        bar_utf8(a->FriendlyName, o->name, sizeof o->name);
+        bar_utf8(a->Description, o->what, sizeof o->what);
+        if (a->DnsSuffix) bar_utf8(a->DnsSuffix, o->dns, sizeof o->dns);
         for (const IP_ADAPTER_UNICAST_ADDRESS *u = a->FirstUnicastAddress; u; u = u->Next) {
             wchar_t t[64];
             if (u->Address.lpSockaddr->sa_family == AF_INET && !o->ip4[0]) { const uint8_t *b = (const uint8_t *)&((const SOCKADDR_IN *)(const void *)u->Address.lpSockaddr)->sin_addr; (void)sprintf_s(o->ip4, sizeof o->ip4, "%u.%u.%u.%u", b[0], b[1], b[2], b[3]); }
-            if (u->Address.lpSockaddr->sa_family == AF_INET6 && !o->ip6[0]) { DWORD len = 64; if (!WSAAddressToStringW(u->Address.lpSockaddr, (DWORD)u->Address.iSockaddrLength, NULL, t, &len)) { wchar_t *pc = wcschr(t, L'%'); if (pc) *pc = 0; utf8(t, o->ip6, sizeof o->ip6); } }
+            if (u->Address.lpSockaddr->sa_family == AF_INET6 && !o->ip6[0]) { DWORD len = 64; if (!WSAAddressToStringW(u->Address.lpSockaddr, (DWORD)u->Address.iSockaddrLength, NULL, t, &len)) { wchar_t *pc = wcschr(t, L'%'); if (pc) *pc = 0; bar_utf8(t, o->ip6, sizeof o->ip6); } }
         }
     }
     free(all);

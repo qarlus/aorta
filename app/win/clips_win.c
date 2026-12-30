@@ -75,24 +75,6 @@ static uint8_t *thumb_of(IWICImagingFactory *f, IWICBitmapFrameDecode *frame, UI
     bar_drop(rgba); bar_drop(fit); bar_drop(cut);
     return px;
 }
-static uint8_t *as_png(IWICImagingFactory *f, IWICBitmapFrameDecode *frame, size_t *len) {
-    IStream *s = SHCreateMemStream(NULL, 0);
-    IWICBitmapEncoder *e = NULL;
-    IWICBitmapFrameEncode *out = NULL;
-    uint8_t *data = NULL;
-    STATSTG st;
-    LARGE_INTEGER zero = { 0 };
-    ULONG n = 0;
-    if (s && SUCCEEDED(IWICImagingFactory_CreateEncoder(f, &GUID_ContainerFormatPng, NULL, &e)) && SUCCEEDED(IWICBitmapEncoder_Initialize(e, s, WICBitmapEncoderNoCache))
-        && SUCCEEDED(IWICBitmapEncoder_CreateNewFrame(e, &out, NULL)) && SUCCEEDED(IWICBitmapFrameEncode_Initialize(out, NULL))
-        && SUCCEEDED(IWICBitmapFrameEncode_WriteSource(out, (IWICBitmapSource *)frame, NULL)) && SUCCEEDED(IWICBitmapFrameEncode_Commit(out)) && SUCCEEDED(IWICBitmapEncoder_Commit(e))
-        && SUCCEEDED(IStream_Stat(s, &st, STATFLAG_NONAME)) && SUCCEEDED(IStream_Seek(s, zero, STREAM_SEEK_SET, NULL)) && (data = malloc((size_t)st.cbSize.QuadPart))) {
-        *len = (size_t)st.cbSize.QuadPart;
-        if (FAILED(s->lpVtbl->Read(s, data, (ULONG)*len, &n)) || n != *len) { free(data); data = NULL; }
-    }
-    bar_drop(out); bar_drop(e); bar_drop(s);
-    return data;
-}
 uint8_t *bar_square(const uint8_t *file, size_t len, uint32_t side) {
     UINT w, h;
     IWICImagingFactory *f = factory();
@@ -124,7 +106,7 @@ static bool from_dib(Clip *c, const uint8_t *dib, size_t len) {
     memcpy(file + 14, dib, len);
     IWICImagingFactory *f = factory();
     IWICBitmapFrameDecode *frame = f ? frame_of(f, file, 14 + len, &c->w, &c->h) : NULL;
-    if (frame) { c->px = thumb_of(f, frame, c->w, c->h, SIDE); c->data = as_png(f, frame, &c->len); }
+    if (frame) { c->px = thumb_of(f, frame, c->w, c->h, SIDE); c->data = bar_png(f, frame, NULL, &c->len); }
     bar_drop(frame); bar_drop(f);
     free(file);
     return c->px && c->data;
@@ -181,12 +163,8 @@ static void save(void) {
 static void load(void) {
     wchar_t path[MAX_PATH + 40];
     if (!bar_data_path(L"clips.bin", path, false)) return;
-    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    if (f == INVALID_HANDLE_VALUE) return;
-    DWORD size = GetFileSize(f, NULL), got = 0;
-    uint8_t *raw = size && size < BIGGEST ? malloc(size) : NULL;
-    if (raw && !ReadFile(f, raw, size, &got, NULL)) got = 0;
-    (void)CloseHandle(f);
+    DWORD got;
+    uint8_t *raw = bar_whole(path, BIGGEST, &got);
     DATA_BLOB in = { got, raw }, out = { 0 };
     if (got && CryptUnprotectData(&in, NULL, NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &out)) {
         const uint8_t *p = out.pbData, *end = p + out.cbData;

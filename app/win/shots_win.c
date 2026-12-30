@@ -85,7 +85,8 @@ static IWICBitmapSource *converted(IWICImagingFactory *f, IWICBitmapSource *from
     if (SUCCEEDED(IWICImagingFactory_CreateFormatConverter(f, &c)) && FAILED(IWICFormatConverter_Initialize(c, from, to, WICBitmapDitherTypeNone, NULL, 0, WICBitmapPaletteTypeCustom))) { bar_drop(c); c = NULL; }
     return (IWICBitmapSource *)c;
 }
-static uint8_t *as_png(IWICImagingFactory *f, IWICBitmapSource *from, size_t *len) {
+uint8_t *bar_png(void *factory, void *from, const GUID *format, size_t *len) {
+    IWICImagingFactory *f = factory;
     IStream *s = SHCreateMemStream(NULL, 0);
     IWICBitmapEncoder *e = NULL;
     IWICBitmapFrameEncode *out = NULL;
@@ -93,17 +94,18 @@ static uint8_t *as_png(IWICImagingFactory *f, IWICBitmapSource *from, size_t *le
     STATSTG st;
     LARGE_INTEGER zero = { 0 };
     ULONG n = 0;
-    WICPixelFormatGUID solid = GUID_WICPixelFormat24bppBGR;
-    IWICBitmapSource *bgr = converted(f, from, &GUID_WICPixelFormat24bppBGR);
-    if (s && bgr
+    IWICBitmapSource *px = format ? converted(f, from, format) : from;
+    WICPixelFormatGUID kind;
+    if (format) kind = *format;
+    if (s && px
         && SUCCEEDED(IWICImagingFactory_CreateEncoder(f, &GUID_ContainerFormatPng, NULL, &e)) && SUCCEEDED(IWICBitmapEncoder_Initialize(e, s, WICBitmapEncoderNoCache))
-        && SUCCEEDED(IWICBitmapEncoder_CreateNewFrame(e, &out, NULL)) && SUCCEEDED(IWICBitmapFrameEncode_Initialize(out, NULL)) && SUCCEEDED(IWICBitmapFrameEncode_SetPixelFormat(out, &solid))
-        && SUCCEEDED(IWICBitmapFrameEncode_WriteSource(out, bgr, NULL)) && SUCCEEDED(IWICBitmapFrameEncode_Commit(out)) && SUCCEEDED(IWICBitmapEncoder_Commit(e))
+        && SUCCEEDED(IWICBitmapEncoder_CreateNewFrame(e, &out, NULL)) && SUCCEEDED(IWICBitmapFrameEncode_Initialize(out, NULL)) && (!format || SUCCEEDED(IWICBitmapFrameEncode_SetPixelFormat(out, &kind)))
+        && SUCCEEDED(IWICBitmapFrameEncode_WriteSource(out, px, NULL)) && SUCCEEDED(IWICBitmapFrameEncode_Commit(out)) && SUCCEEDED(IWICBitmapEncoder_Commit(e))
         && SUCCEEDED(IStream_Stat(s, &st, STATFLAG_NONAME)) && SUCCEEDED(IStream_Seek(s, zero, STREAM_SEEK_SET, NULL)) && (data = malloc((size_t)st.cbSize.QuadPart))) {
         *len = (size_t)st.cbSize.QuadPart;
         if (FAILED(s->lpVtbl->Read(s, data, (ULONG)*len, &n)) || n != *len) { free(data); data = NULL; }
     }
-    bar_drop(out); bar_drop(e); bar_drop(bgr); bar_drop(s);
+    bar_drop(out); bar_drop(e); if (format) bar_drop(px); bar_drop(s);
     return data;
 }
 static bool put(UINT format, const void *data, size_t len, const void *more, size_t more_n) {
@@ -218,7 +220,7 @@ static void keep(RECT r) {
     uint8_t *png = NULL;
     if (SUCCEEDED(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory, (void **)&f))
         && SUCCEEDED(IWICImagingFactory_CreateBitmapFromMemory(f, (UINT)w, (UINT)h, &GUID_WICPixelFormat32bppBGR, (UINT)w * 4, (UINT)w * (UINT)h * 4, (BYTE *)px, &b))
-        && (png = as_png(f, (IWICBitmapSource *)b, &len))) {
+        && (png = bar_png(f, b, &GUID_WICPixelFormat24bppBGR, &len))) {
         if (!write_new(png, len, NULL, s.path)) s.path[0] = 0; // It still is on the clipboard.
         to_board(png, len, px, w, h, s.path);
         (void)pictures(f, (IWICBitmapSource *)b, &s);
@@ -299,9 +301,7 @@ static void box(RECT r, int radius, uint32_t c, uint32_t solid) {
     for (int y = r.top; y < r.bottom; y++) for (int x = r.left; x < r.right; x++) {
         int dx = x < r.left + radius ? r.left + radius - x : x >= r.right - radius ? x - (r.right - radius) + 1 : 0;
         int dy = y < r.top + radius ? r.top + radius - y : y >= r.bottom - radius ? y - (r.bottom - radius) + 1 : 0;
-        int in = 16;
-        if (dx && dy) { in = 0; for (int k = 0; k < 16; k++) { int u = dx * 8 - 7 + k % 4 * 2, v = dy * 8 - 7 + k / 4 * 2; in += u * u + v * v <= radius * radius * 64; } }
-        blend(x, y, c, solid * (uint32_t)in / 16);
+        blend(x, y, c, solid * bar_corner(dx, dy, radius) / 16);
     }
 }
 static SIZE size_of(const wchar_t *t) { SIZE s = { 0 }; (void)GetTextExtentPoint32W(g_back.dc, t, (int)wcslen(t), &s); return s; }
@@ -447,7 +447,7 @@ static void copy_again(const Shot *s) {
         && SUCCEEDED(IWICImagingFactory_CreateDecoderFromFilename(f, s->path, NULL, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &d))
         && SUCCEEDED(IWICBitmapDecoder_GetFrame(d, 0, &frame)) && (all = converted(f, (IWICBitmapSource *)frame, &GUID_WICPixelFormat32bppBGRA))
         && SUCCEEDED(IWICBitmapSource_GetSize(all, &w, &h)) && w && h && w <= 30000 && h <= 30000 && (px = malloc((size_t)w * h * 4))
-        && SUCCEEDED(IWICBitmapSource_CopyPixels(all, NULL, w * 4, w * h * 4, (BYTE *)px)) && (png = as_png(f, all, &len))) to_board(png, len, px, (int)w, (int)h, g_loose && s == &g_look ? L"" : s->path);
+        && SUCCEEDED(IWICBitmapSource_CopyPixels(all, NULL, w * 4, w * h * 4, (BYTE *)px)) && (png = bar_png(f, all, &GUID_WICPixelFormat24bppBGR, &len))) to_board(png, len, px, (int)w, (int)h, g_loose && s == &g_look ? L"" : s->path);
     free(png); free(px);
     bar_drop(all); bar_drop(frame); bar_drop(d); bar_drop(f);
 }

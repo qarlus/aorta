@@ -38,6 +38,7 @@ typedef struct BarIcon { uint32_t id, rev, w, h, tail; } BarIcon;   // tail: it 
 
 void bar_changed(void);                           // Wake the UI thread: something above is new.
 void bar_tray_start(void);
+void bar_tidy(void);
 void bar_front_start(void);
 uint32_t bar_tray_rev(void);
 
@@ -108,7 +109,6 @@ void bar_keys(bool on);
 // The colours, see look_win.c, 0xRRGGBB.
 bool bar_is_light(void);
 uint32_t bar_accent(void);
-uint32_t bar_base(void);
 
 // Screenshots, see shots_win.c: which, for `bar_shot`, and what to do with one, for `bar_shot_do`. Same numbers as in shots.blood.
 enum { SHOT_SCREEN = 1, SHOT_AREA, SHOT_WINDOW, SHOT_SOON };
@@ -257,3 +257,15 @@ size_t aorta_t3_token(const uint8_t *text, size_t text_n, int64_t now, int64_t *
 wchar_t *bar_env_with(const wchar_t *extra);      // Our environment and one more NAME=value, to be freed.
 bool bar_spawn(LPTHREAD_START_ROUTINE f, void *arg, uint32_t stack_kb);  // A thread nobody waits for. False: there is none.
 void bar_drop(void *p);                           // Releases a COM object, if there is one.
+int bar_waited(void *op, uint32_t ms, bool cancel);  // How something Windows does in its own time stands, once done or after `ms`: an AsyncStatus.
+// All of a file and a zero after it, to be freed. NULL: there is none, it can't be read, or it is not smaller than `most`.
+void *bar_whole(const wchar_t *path, uint32_t most, DWORD *n);
+void bar_utf8(const wchar_t *t, char *out, int cap);  // As much of it as fits, never half a character.
+uint8_t *bar_png(void *factory, void *from, const GUID *format, size_t *len);  // An IWICBitmapSource as a file, to be freed. format: NULL, any.
+// How much of a pixel is inside a round corner, 0 to 16, counted at 4 x 4 places. dx, dy: how far into the corner it is.
+static inline uint32_t bar_corner(int dx, int dy, int radius) {
+    uint32_t in = 0;
+    if (dx <= 0 || dy <= 0) return 16;
+    for (int k = 0; k < 16; k++) { int u = dx * 8 - 7 + k % 4 * 2, v = dy * 8 - 7 + k / 4 * 2; in += u * u + v * v <= radius * radius * 64; }
+    return in;
+}

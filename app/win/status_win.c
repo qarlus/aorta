@@ -23,6 +23,16 @@ enum { VOLUME = 1, DEVICE = 2, NET = 4, SESSION = 8, SONG = 16, PLAY = 32, SET_V
 enum { COVER = 80, MAX_APPS = 6, APPS_REFRESH_MS = 1000, WIFI_REFRESH_MS = 15000, WINRT_TIMEOUT_MS = 3000 };
 
 void bar_drop(void *p) { if (p) (void)IUnknown_Release((IUnknown *)p); }
+// A program that never answers must not hold a thread forever.
+int bar_waited(void *op, uint32_t ms, bool cancel) {
+    IAsyncInfo *i = NULL;
+    AsyncStatus st = Started;
+    if (!op || FAILED(IUnknown_QueryInterface((IUnknown *)op, &IID_AsyncInfo_, (void **)&i))) return Error;
+    for (ULONGLONG end = GetTickCount64() + ms; SUCCEEDED(i->lpVtbl->get_Status(i, &st)) && st == Started && GetTickCount64() < end;) Sleep(2);
+    if (st == Started && cancel) (void)i->lpVtbl->Cancel(i);
+    bar_drop(i);
+    return st;
+}
 static SRWLOCK g_mu = SRWLOCK_INIT;
 static BarStatus g_now;
 static char g_text[4][256];                       // network, title, artist, what plays the sound
@@ -315,16 +325,6 @@ static void *statics(const wchar_t *name, const GUID *iid) {
     return SUCCEEDED(RoGetActivationFactory(s, iid, &out)) ? out : NULL;
 }
 
-// The bar's own thread may simply wait for an operation; a program that never answers must not hold it forever.
-static bool finished(void *op) {
-    IAsyncInfo *i = NULL;
-    if (!op || FAILED(IUnknown_QueryInterface((IUnknown *)op, &IID_AsyncInfo_, (void **)&i))) return false;
-    AsyncStatus st = Started;
-    for (ULONGLONG end = GetTickCount64() + WINRT_TIMEOUT_MS; SUCCEEDED(i->lpVtbl->get_Status(i, &st)) && st == Started && GetTickCount64() < end;) Sleep(2);
-    if (st == Started) (void)i->lpVtbl->Cancel(i);
-    bar_drop(i);
-    return st == Completed;
-}
 
 // Takes `h`. Cuts at a whole character.
 static void take_text(HSTRING h, char out[256]) {
@@ -409,7 +409,7 @@ static uint8_t *read_cover(StreamRef *ref) {
     uint8_t *px = NULL;
     HMODULE m = LoadLibraryExW(L"shcore.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
     StreamOver over = m ? (StreamOver)(void *)GetProcAddress(m, "CreateStreamOverRandomAccessStream") : NULL;
-    if (over && SUCCEEDED(ref->lpVtbl->OpenReadAsync(ref, &op)) && finished(op) && SUCCEEDED(op->lpVtbl->GetResults(op, &s)) && s
+    if (over && SUCCEEDED(ref->lpVtbl->OpenReadAsync(ref, &op)) && bar_waited(op, WINRT_TIMEOUT_MS, true) == Completed && SUCCEEDED(op->lpVtbl->GetResults(op, &s)) && s
         && SUCCEEDED(over((IUnknown *)s, &IID_IStream, (void **)&file))) px = decode(file, COVER);
     bar_drop(file); bar_drop(s); bar_drop(op);
     return px;
@@ -421,7 +421,7 @@ static bool read_song(Session *s, Song *out) {
     __FIAsyncOperation_1_Windows__CMedia__CControl__CGlobalSystemMediaTransportControlsSessionMediaProperties *op = NULL;
     M(MediaProperties) *p = NULL;
     memset(out, 0, sizeof *out);
-    if (SUCCEEDED(s->lpVtbl->TryGetMediaPropertiesAsync(s, &op)) && finished(op) && SUCCEEDED(op->lpVtbl->GetResults(op, &p)) && p) {
+    if (SUCCEEDED(s->lpVtbl->TryGetMediaPropertiesAsync(s, &op)) && bar_waited(op, WINRT_TIMEOUT_MS, true) == Completed && SUCCEEDED(op->lpVtbl->GetResults(op, &p)) && p) {
         HSTRING h = NULL;
         if (SUCCEEDED(p->lpVtbl->get_Title(p, &h))) take_text(h, out->title);
         h = NULL;
@@ -548,7 +548,7 @@ static Media *open_media(void) {
     M(ManagerStatics) *st = statics(L"Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager", &IID_MediaStatics);
     __FIAsyncOperation_1_Windows__CMedia__CControl__CGlobalSystemMediaTransportControlsSessionManager *op = NULL;
     Media *m = NULL;
-    if (st && SUCCEEDED(st->lpVtbl->RequestAsync(st, &op)) && finished(op)) (void)op->lpVtbl->GetResults(op, &m);
+    if (st && SUCCEEDED(st->lpVtbl->RequestAsync(st, &op)) && bar_waited(op, WINRT_TIMEOUT_MS, true) == Completed) (void)op->lpVtbl->GetResults(op, &m);
     EventRegistrationToken t;
     if (m) (void)m->lpVtbl->add_CurrentSessionChanged(m, (void *)&changed, &t);
     static Ear list = { &k_ear, &IID_SessionsChanged, SESSION };
@@ -566,22 +566,11 @@ static ULONGLONG g_hope_until;                    // and until when that is show
 static HANDLE g_press;
 static volatile LONG g_pressed;
 
-static bool is_playing(Session *s) {
-    M(PlaybackInfo) *i = NULL;
-    enum __x_ABI_CWindows_CMedia_CControl_CGlobalSystemMediaTransportControlsSessionPlaybackStatus st = 0;
-    bool yes = SUCCEEDED(s->lpVtbl->GetPlaybackInfo(s, &i)) && i && SUCCEEDED(i->lpVtbl->get_PlaybackStatus(i, &st)) && st == GlobalSystemMediaTransportControlsSessionPlaybackStatus_Playing;
-    bar_drop(i);
-    return yes;
-}
+static bool playing(Session *s) { return status_of(s) == GlobalSystemMediaTransportControlsSessionPlaybackStatus_Playing; }
 static bool took(HRESULT hr, __FIAsyncOperation_1_boolean *op) {
-    IAsyncInfo *i = NULL;
-    AsyncStatus st = Started;
     boolean yes = 0;
     if (FAILED(hr) || !op) return false;
-    if (SUCCEEDED(IUnknown_QueryInterface((IUnknown *)op, &IID_AsyncInfo_, (void **)&i))) {
-        for (ULONGLONG end = GetTickCount64() + ANSWER_MS; SUCCEEDED(i->lpVtbl->get_Status(i, &st)) && st == Started && GetTickCount64() < end;) Sleep(2);
-        bar_drop(i);
-    }
+    int st = bar_waited(op, ANSWER_MS, false);
     // A slow program has at least been told, and the next press must not wait for it.
     bool ok = st == Started || (st == Completed && SUCCEEDED(op->lpVtbl->GetResults(op, &yes)) && yes);
     bar_drop(op);
@@ -591,7 +580,7 @@ static bool took(HRESULT hr, __FIAsyncOperation_1_boolean *op) {
 static void play_or_pause(Session *s, bool play) {
     __FIAsyncOperation_1_boolean *op = NULL;
     HRESULT hr = play ? s->lpVtbl->TryPlayAsync(s, &op) : s->lpVtbl->TryPauseAsync(s, &op);
-    if (took(hr, op) || is_playing(s) == play) return;
+    if (took(hr, op) || playing(s) == play) return;
     op = NULL;                                    // Some programs only know the one button.
     hr = s->lpVtbl->TryTogglePlayPauseAsync(s, &op);
     (void)took(hr, op);
@@ -610,7 +599,7 @@ static DWORD WINAPI buttons(void *arg) {
         if (s) (void)s->lpVtbl->AddRef(s);
         ReleaseSRWLockShared(&g_mu);
         if (s && (what & TOGGLE)) play_or_pause(s, play);
-        else if (s && late && check == 2 && is_playing(s) != play) play_or_pause(s, play); // It got lost: once more.
+        else if (s && late && check == 2 && playing(s) != play) play_or_pause(s, play); // It got lost: once more.
         if (late && check == 1) todo(PLAY);       // By now it is what it is.
         check = (what & TOGGLE) ? 2 : late ? check - 1 : check;
         if (s && (what & PREV)) { HRESULT hr = s->lpVtbl->TrySkipPreviousAsync(s, &op); (void)took(hr, op); }

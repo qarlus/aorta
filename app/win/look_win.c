@@ -14,7 +14,7 @@ static SRWLOCK g_mu = SRWLOCK_INIT;
 static BarHue g_now;
 static volatile LONG g_rev = 1, g_want;
 static HANDLE g_wake;
-static volatile LONG g_light, g_accent = 0x4a9eff, g_base = 0x0c0c0e;
+static volatile LONG g_light, g_accent = 0x4a9eff;
 
 static bool test_has(const wchar_t *name, wchar_t *out, DWORD cap) { return bar_testing() && GetEnvironmentVariableW(name, out, cap); }
 
@@ -171,14 +171,12 @@ void bar_hue_want(uint32_t on) {
     start();
     if ((uint32_t)InterlockedExchange(&g_want, (LONG)on) != on && on && g_wake) (void)SetEvent(g_wake);
 }
-void bar_hue_tell(uint32_t light, uint32_t accent, uint32_t base) {
+void bar_hue_tell(uint32_t light, uint32_t accent) {
     (void)InterlockedExchange(&g_light, (LONG)light);
     (void)InterlockedExchange(&g_accent, (LONG)accent);
-    (void)InterlockedExchange(&g_base, (LONG)base);
 }
 
 // ---- For what is drawn in C ----
 
 bool bar_is_light(void) { return g_light != 0; }
 uint32_t bar_accent(void) { return (uint32_t)g_accent; }
-uint32_t bar_base(void) { return (uint32_t)g_base; }

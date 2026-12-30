@@ -42,6 +42,11 @@ uint32_t bar_left(void) { return InterlockedExchange(&g_left, 0) != 0; }
 
 void bar_host(uint64_t host) { g_me = (HWND)(uintptr_t)blood_ui_win_hwnd(host); }
 
+// Hands back the pages Windows' heaps hold on to although nothing is in them.
+void bar_tidy(void) {
+    HEAP_OPTIMIZE_RESOURCES_INFORMATION all = { HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, 0 };
+    (void)HeapSetInformation(NULL, HeapOptimizeResources, &all, sizeof all);
+}
 // Puts the window at its edge of the main screen, in the middle, with room for a panel or not. Says how wide it is, in
 // points. Called every turn, so that a screen that changes its size or scale is followed too.
 float bar_frame(uint64_t host, uint32_t tall) {
@@ -176,6 +181,25 @@ void bar_write(const wchar_t *path, const void *text, size_t len) {
     bool ok = WriteFile(f, text, (DWORD)len, &n, NULL) && n == len;
     (void)CloseHandle(f);
     if (ok) (void)MoveFileExW(next, path, MOVEFILE_REPLACE_EXISTING);
+}
+void *bar_whole(const wchar_t *path, uint32_t most, DWORD *n) {
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    *n = 0;
+    if (f == INVALID_HANDLE_VALUE) return NULL;
+    DWORD size = GetFileSize(f, NULL);
+    uint8_t *b = size < most ? malloc((size_t)size + 1) : NULL;
+    if (b && !ReadFile(f, b, size, n, NULL)) { free(b); b = NULL; *n = 0; }
+    if (b) b[*n] = 0;
+    (void)CloseHandle(f);
+    return b;
+}
+void bar_utf8(const wchar_t *t, char *out, int cap) {
+    int n = (int)wcslen(t), m = 0;
+    if (n >= cap) n = cap - 1;                    // A letter takes at least a byte
+    while (n > 0 && WideCharToMultiByte(CP_UTF8, 0, t, n, NULL, 0, NULL, NULL) >= cap) n--;
+    if (n > 0 && t[n - 1] >= 0xD800 && t[n - 1] < 0xDC00) n--;
+    if (n > 0) m = WideCharToMultiByte(CP_UTF8, 0, t, n, out, cap - 1, NULL, NULL);
+    out[m > 0 ? m : 0] = 0;
 }
 size_t bar_load(uint32_t which, uint8_t *out, size_t cap) {
     wchar_t path[MAX_PATH + 40];

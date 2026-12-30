@@ -146,7 +146,6 @@ pub struct State {
     was_open: Panel = .None
     /// The window has room for a panel. It keeps it until a closing one has finished.
     tall: bool = false
-    was_tall: bool = false
     rev: u32 = 0
     front_rev: u32 = 0
     sys: Status = Status {}
@@ -164,6 +163,8 @@ pub struct State {
     device: str = ""
     /// Seconds into the song, and its length.
     song: [f32; 2] = [0.0, 0.0]
+    /// A panel has closed: what it needed to be drawn goes at this time.
+    tidy_at: u64 = 0
     /// Where the pointer holds the song, or below zero.
     held: f32 = -1.0
     /// Memory used and there, the drive used and there, in GB.

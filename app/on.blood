@@ -291,7 +291,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky
             }
         }
         .Close => { s.open = .None }
-        .Shrink => { s.tall = false }
+        .Shrink => { s.tall = false; s.tidy_at = User32.ticks() + 700 }
         .Act { what } => {
             Sys.act(what)
             // Whatever opens now belongs in front.

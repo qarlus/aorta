@@ -35,19 +35,6 @@ static bool under(const wchar_t *var, const wchar_t *rest, wchar_t out[MAX_PATH]
     DWORD a = GetFileAttributesW(out);
     return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
 }
-static char *read_file(const wchar_t *path) {
-    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
-    LARGE_INTEGER n = { 0 };
-    DWORD got = 0;
-    char *out = NULL;
-    if (f == INVALID_HANDLE_VALUE) return NULL;
-    if (GetFileSizeEx(f, &n) && n.QuadPart < MAX_TEXT && (out = malloc((size_t)n.QuadPart + 1))) {
-        if (!ReadFile(f, out, (DWORD)n.QuadPart, &got, NULL)) got = 0;
-        out[got] = 0;
-    }
-    (void)CloseHandle(f);
-    return out;
-}
 // Tests have a folder of their own, and nothing to look for in the user's.
 
 #ifndef FAR_FAKE
@@ -392,7 +379,8 @@ static DWORD WINAPI listen_there(void *arg) {
 static bool book_path(wchar_t out[MAX_PATH + 40]) { return bar_data_path(L"servers.toml", out, true); }
 static char *read_book(void) {
     wchar_t path[MAX_PATH + 40];
-    return book_path(path) ? read_file(path) : NULL;
+    DWORD n;
+    return book_path(path) ? bar_whole(path, MAX_TEXT, &n) : NULL;
 }
 static void add_to_book(const uint8_t *t, size_t n) {
     wchar_t path[MAX_PATH + 40];
@@ -406,7 +394,7 @@ static char *read_history(void) {
     static const wchar_t *const k_at[][2] = { { L"USERPROFILE", L".bash_history" }, { L"APPDATA", L"Microsoft\\Windows\\PowerShell\\PSReadLine\\ConsoleHost_history.txt" } };
     char *t[2] = { 0 }, *out = NULL;
     if (bar_testing()) return NULL;
-    for (int i = 0; i < 2; i++) { wchar_t path[MAX_PATH]; if (under(k_at[i][0], k_at[i][1], path)) t[i] = read_file(path); }
+    for (int i = 0; i < 2; i++) { wchar_t path[MAX_PATH]; DWORD n; if (under(k_at[i][0], k_at[i][1], path)) t[i] = bar_whole(path, MAX_TEXT, &n); }
     size_t a = t[0] ? strlen(t[0]) : 0, b = t[1] ? strlen(t[1]) : 0;
     if ((out = calloc(1, a + b + 2))) { if (a) memcpy(out, t[0], a); out[a] = '\n'; if (b) memcpy(out + a + 1, t[1], b); }
     free(t[0]); free(t[1]);
@@ -460,7 +448,8 @@ static DWORD WINAPI look(void *arg) {
         int r = tailscale("GET", "status", "", &t);
 
         wchar_t path[MAX_PATH];
-        char *config = !bar_testing() && under(L"USERPROFILE", L".ssh\\config", path) ? read_file(path) : NULL;
+        DWORD got;
+        char *config = !bar_testing() && under(L"USERPROFILE", L".ssh\\config", path) ? bar_whole(path, MAX_TEXT, &got) : NULL;
         char *book = read_book(), *history = want == WANT_SERVERS ? read_history() : NULL;
         FILETIME now;
         GetSystemTimeAsFileTime(&now);

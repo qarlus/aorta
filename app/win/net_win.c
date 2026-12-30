@@ -18,7 +18,6 @@ typedef __FIAsyncOperation_1___FIVectorView_1_Windows__CDevices__CRadios__CRadio
 typedef __FIAsyncOperation_1_Windows__CDevices__CRadios__CRadioAccessStatus AccessOp;
 
 static const GUID k_radio_statics = { 0x5fb6a12e, 0x67cb, 0x46ae, { 0xaa, 0xe9, 0x65, 0x91, 0x9f, 0x86, 0xef, 0xf4 } };
-static const GUID k_async = { 0x00000036, 0x0000, 0x0000, { 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
 static const GUID k_enumerator = { 0xbcde0395, 0xe52f, 0x467c, { 0x8e, 0x3d, 0xc4, 0x57, 0x92, 0x91, 0x69, 0x2e } };
 static const GUID k_ienumerator = { 0xa95664d2, 0x9614, 0x4f35, { 0xa7, 0x46, 0xde, 0x8d, 0xb6, 0x36, 0x17, 0xe6 } };
 static const GUID k_topology = { 0x2a07407e, 0x6497, 0x4a18, { 0x97, 0x87, 0x32, 0xf7, 0x9b, 0xd0, 0xd9, 0x8f } };
@@ -67,14 +66,6 @@ static uint32_t hash(const void *p, size_t n) {
 #ifndef NET_FAKE
 static R(IRadio) *g_radio[2];                     // Wi-Fi, Bluetooth
 
-static bool finished(void *op) {
-    IAsyncInfo *i = NULL;
-    if (!op || FAILED(IUnknown_QueryInterface((IUnknown *)op, &k_async, (void **)&i))) return false;
-    AsyncStatus st = Started;
-    for (ULONGLONG end = GetTickCount64() + ANSWER_MS; SUCCEEDED(i->lpVtbl->get_Status(i, &st)) && st == Started && GetTickCount64() < end;) Sleep(2);
-    bar_drop(i);
-    return st == Completed;
-}
 static void find_radios(void) {
     HSTRING_HEADER h;
     HSTRING name = NULL;
@@ -84,7 +75,7 @@ static void find_radios(void) {
     Radios *list = NULL;
     for (int i = 0; i < 2; i++) { bar_drop(g_radio[i]); g_radio[i] = NULL; }
     if (FAILED(WindowsCreateStringReference(k_name, ARRAYSIZE(k_name) - 1, &h, &name)) || FAILED(RoGetActivationFactory(name, &k_radio_statics, (void **)&all))) return;
-    if (SUCCEEDED(all->lpVtbl->GetRadiosAsync(all, &op)) && finished(op) && SUCCEEDED(op->lpVtbl->GetResults(op, &list)) && list) {
+    if (SUCCEEDED(all->lpVtbl->GetRadiosAsync(all, &op)) && bar_waited(op, ANSWER_MS, false) == Completed && SUCCEEDED(op->lpVtbl->GetResults(op, &list)) && list) {
         unsigned n = 0;
         (void)list->lpVtbl->get_Size(list, &n);
         for (unsigned i = 0; i < n; i++) {
@@ -112,10 +103,10 @@ static void radio_set(int which, bool on) {
     AccessOp *op = NULL;
     if (!g_radio[which]) find_radios();
     if (!g_radio[which]) return;
-    if (SUCCEEDED(WindowsCreateStringReference(k_name, ARRAYSIZE(k_name) - 1, &h, &name)) && SUCCEEDED(RoGetActivationFactory(name, &k_radio_statics, (void **)&all)) && SUCCEEDED(all->lpVtbl->RequestAccessAsync(all, &op))) (void)finished(op);
+    if (SUCCEEDED(WindowsCreateStringReference(k_name, ARRAYSIZE(k_name) - 1, &h, &name)) && SUCCEEDED(RoGetActivationFactory(name, &k_radio_statics, (void **)&all)) && SUCCEEDED(all->lpVtbl->RequestAccessAsync(all, &op))) (void)bar_waited(op, ANSWER_MS, false);
     bar_drop(op); bar_drop(all);
     op = NULL;
-    if (SUCCEEDED(g_radio[which]->lpVtbl->SetStateAsync(g_radio[which], on ? RadioState_On : RadioState_Off, &op))) (void)finished(op);
+    if (SUCCEEDED(g_radio[which]->lpVtbl->SetStateAsync(g_radio[which], on ? RadioState_On : RadioState_Off, &op))) (void)bar_waited(op, ANSWER_MS, false);
     bar_drop(op);
 }
 

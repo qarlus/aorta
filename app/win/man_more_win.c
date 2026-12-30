@@ -18,7 +18,6 @@ static wchar_t g_start_key[STARTS][300];          // Its value, file or place in
 static ManSession g_sessions[SESSIONS];
 static uint32_t g_service_n, g_start_n, g_session_n;
 
-static void utf8(const wchar_t *t, char *out, int cap) { if (!WideCharToMultiByte(CP_UTF8, 0, t, -1, out, cap, NULL, NULL)) { wchar_t less[400]; (void)wcsncpy_s(less, 400, t, (size_t)cap / 3); (void)WideCharToMultiByte(CP_UTF8, 0, less, -1, out, cap, NULL, NULL); } }
 
 // ---- Services ----
 
@@ -46,8 +45,8 @@ void man_services(void) {
         o->pid = s[i].ServiceStatusProcess.dwProcessId;
         o->state = s[i].ServiceStatusProcess.dwCurrentState;
         o->more = s[i].ServiceStatusProcess.dwControlsAccepted;
-        utf8(s[i].lpServiceName, o->name, sizeof o->name);
-        utf8(s[i].lpDisplayName, o->shown, sizeof o->shown);
+        bar_utf8(s[i].lpServiceName, o->name, sizeof o->name);
+        bar_utf8(s[i].lpDisplayName, o->shown, sizeof o->shown);
         uint32_t k = i < known_n && strcmp(known[i].name, o->name) == 0 ? i : 0;
         while (k < known_n && strcmp(known[k].name, o->name) != 0) k++;
         if (k == known_n && known_n < SERVICES) {
@@ -58,7 +57,7 @@ void man_services(void) {
             if (h && QueryServiceConfigW(h, &u.c, sizeof u, &got)) {
                 known[k].start = u.c.dwStartType;
                 const wchar_t *g = StrStrIW(u.c.lpBinaryPathName, L"svchost.exe"); // The group it shares a process with
-                if (g && (g = wcsstr(g, L"-k ")) != NULL) { wchar_t t[40]; (void)wcsncpy_s(t, 40, g + 3, _TRUNCATE); wchar_t *e = wcschr(t, L' '); if (e) *e = 0; utf8(t, known[k].group, sizeof known[k].group); }
+                if (g && (g = wcsstr(g, L"-k ")) != NULL) { wchar_t t[40]; (void)wcsncpy_s(t, 40, g + 3, _TRUNCATE); wchar_t *e = wcschr(t, L' '); if (e) *e = 0; bar_utf8(t, known[k].group, sizeof known[k].group); }
             }
             if (h) (void)CloseServiceHandle(h);
             known_n++;
@@ -171,8 +170,8 @@ static void add(uint32_t from, const wchar_t *key, const wchar_t *name, const wc
     o->file = (uint32_t)(at + 1);
     (void)strncpy_s(o->name, sizeof o->name, man_file_what(at), _TRUNCATE);
     (void)strncpy_s(o->maker, sizeof o->maker, man_file_maker(at), _TRUNCATE);
-    if (!o->name[0] || (name[0] && from == 5)) utf8(name, o->name, sizeof o->name);
-    utf8(path, o->path, sizeof o->path);
+    if (!o->name[0] || (name[0] && from == 5)) bar_utf8(name, o->name, sizeof o->name);
+    bar_utf8(path, o->path, sizeof o->path);
 }
 static bool is_on(uint32_t from, const wchar_t *key) {
     uint8_t b[64];
@@ -322,8 +321,8 @@ void man_sessions(void) {
             memset(&s[k], 0, sizeof s[k]);
             s[k].id = all[i].SessionId;
             s[k].state = (uint32_t)all[i].State;
-            utf8(name, s[k].name, sizeof s[k].name);
-            utf8(all[i].pWinStationName, s[k].station, sizeof s[k].station);
+            bar_utf8(name, s[k].name, sizeof s[k].name);
+            bar_utf8(all[i].pWinStationName, s[k].station, sizeof s[k].station);
             k++;
         }
         if (name) WTSFreeMemory(name);

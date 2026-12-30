@@ -1,7 +1,7 @@
 namespace aorta
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.12.1"
+const VERSION: str = "0.12.2"
 const WIDE: f32 = 2900.0
 /// Rows that fit in Start.
 const ROWS: u64 = 10
@@ -53,7 +53,6 @@ fn follow(mut s: State, host: u64) needs { Dimmer, Sys, Apps, Net, Far, Files, A
         s.doing = move doing
     }
     s.was_open = s.open
-    s.was_tall = s.tall
 }
 
 /// Fetches what has other news since the last turn and has no pictures. Says whether that shows.
@@ -143,6 +142,22 @@ fn signs_of(mut s: State, mut sh: ui.Window) -> bool needs { ui.WindowHost } {
         again = true
     }
     again
+}
+
+/// The lists behind a window grow with what it shows and never shrink: a panel leaves megabytes behind. So once
+/// the last has closed the bar goes on with new ones. Not while something moves: then it says no.
+fn slim(mut r: ui.app.Runner<Win, Msg>, wide: f32) -> bool {
+    let .Some(at) = r.find_slot(.Bar) else { return false }
+    let slot = r.take_slot(at)
+    if move slot is .Some(w) {
+        defer r.restore_slot(at, move w)
+        if w.session.has_work() { return false }
+        let now = w.session.now_ns()
+        w.session = ui.Session.open_in<Msg>(w.session.window, 128u64, wide, SHORT)
+        w.session.sync_clock(now)
+        return true
+    }
+    false
 }
 
 pub fn main() -> u8 {
@@ -265,6 +280,9 @@ pub fn main() -> u8 {
                 if signs_of(mut s, mut sh) { again = true }
             })
             if again { r.invalidate(.Bar) }
+            if s.tidy_at != 0 && User32.ticks() > s.tidy_at && !s.tall && s.open == .None && s.hover == 0u32 && s.drag == 0u32 {
+                if slim(mut r, s.wide) { s.tidy_at = 0; Sys.tidy() }
+            }
         }
         0u8
     }

@@ -115,13 +115,7 @@ static void box(RECT r, int radius, uint32_t c) {
     for (int y = r.top; y < r.bottom; y++) for (int x = r.left; x < r.right; x++) {
         int dx = x < r.left + radius ? r.left + radius - x : x >= r.right - radius ? x - (r.right - radius) + 1 : 0;
         int dy = y < r.top + radius ? r.top + radius - y : y >= r.bottom - radius ? y - (r.bottom - radius) + 1 : 0;
-        uint32_t a = 255;
-        if (dx && dy) {
-            int in = 0;
-            for (int k = 0; k < 16; k++) { int u = dx * 8 - 7 + k % 4 * 2, v = dy * 8 - 7 + k / 4 * 2; in += u * u + v * v <= radius * radius * 64; }
-            a = (uint32_t)in * 255 / 16;
-        }
-        blend(x, y, c, a);
+        blend(x, y, c, bar_corner(dx, dy, radius) * 255 / 16);
     }
 }
 static void icon(const uint8_t *from, uint32_t side, int x, int y, int to) {

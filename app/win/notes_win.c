@@ -157,15 +157,11 @@ static bool ear_of_package(const wchar_t *id, GUID *o) {
     UINT32 count = 1, len = ARRAYSIZE(names), room = MAX_PATH - 20;
     if (!mark || wcsncpy_s(family, ARRAYSIZE(family), id, (size_t)(mark - id)) != 0 || GetPackagesByPackageFamily(family, &count, &name, &len, names) != ERROR_SUCCESS || !count
         || GetPackagePathByFullName(name, &room, path) != ERROR_SUCCESS || wcscat_s(path, MAX_PATH, L"\\AppxManifest.xml") != 0) return false;
-    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    DWORD size = GetFileSize(f, NULL), got = 0;
-    char *t = size < 2u << 20 ? malloc(size + 1u) : NULL;
-    bool ok = t && ReadFile(f, t, size, &got, NULL);
-    (void)CloseHandle(f);
+    DWORD got;
+    char *t = bar_whole(path, 2u << 20, &got);
+    bool ok = t != NULL;
     if (ok) {
         static const char k_what[] = "ToastActivatorCLSID=";
-        t[got] = 0;
         const char *p = strstr(t, k_what);
         wchar_t w[37] = L"";
         if (p) for (int i = 0; i < 36 && p[sizeof k_what + (size_t)i]; i++) w[i] = (wchar_t)(unsigned char)p[sizeof k_what + (size_t)i];
