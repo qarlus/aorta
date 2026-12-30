@@ -11,16 +11,15 @@ fn visited(s: State) -> Option<(bool, Away)> {
 /// What is known of it: the numbers belong to the page only if it was asked for this one.
 fn vital_state(s: State) -> u32 { if s.vital.id == s.who { s.vital.state } else { V_ASKING } }
 
-const CPU_H: f32 = 112.0
-const HALF_H: f32 = 78.0
-const FACT_H: f32 = 27.0
-const WHY_H: f32 = 170.0
+const GRAPH_H: f32 = 44.0
+const FACT_H: f32 = 24.0
+const WHY_H: f32 = 120.0
 
 /// Does the page show numbers, or say why there are none?
 fn has_numbers(s: State, a: Away) -> bool { a.info.online != 0u32 && a.info.ready != 0u32 && (vital_state(s) == V_LIVE || vital_state(s) == V_ASKING) }
 fn page_height(s: State, cloud: bool, a: Away) -> f32 {
-    let body = if cloud { 8.0 + FACT_H * 4.0 + 8.0 } else if has_numbers(s, a) { CPU_H + 8.0 + HALF_H + 8.0 + 8.0 + FACT_H * 6.0 + 8.0 } else { WHY_H }
-    12.0 + 40.0 + 8.0 + body + 8.0 + 34.0 + 12.0
+    let body = if cloud { FACT_H * 4.0 } else if has_numbers(s, a) { FACT_H + GRAPH_H + 8.0 + FACT_H * 2.0 + HAIR + FACT_H * 6.0 } else { WHY_H }
+    2.0 * BRIM + LINE + body + 4.0 + LINE
 }
 
 /// Orange once there is hardly any left.
@@ -45,35 +44,23 @@ fn graph(mut v: ui.View<Msg>, s: State, w: f32, h: f32) {
     }
 }
 
-/// How full something is: a card of half the width.
-fn full_card(mut v: ui.View<Msg>, s: State, key: str, name: str, part: u64, all: u64) {
+/// How full something is.
+fn full_line(mut v: ui.View<Msg>, s: State, key: str, name: str, part: u64, all: u64) {
     let level = filled(part, all)
-    card(mut v, s, key, 1.0, .Fixed(162.0), HALF_H, 12.0, card_color(s)) { mut v =>
-        v.row("t", ui.Box { w: .Fixed(138.0), align: .Center }) { mut v =>
-            line(mut v, "n", name, 12.5, ui.FACE_MEDIUM, pen(s, 0.65))
-            v.space()
-            line(mut v, "p", if all > 0 { percent(level) } else { "" }, 13.0, ui.FACE_SEMIBOLD, pen(s, 0.97))
-        }
-        let w: f32 = 138.0
-        v.row("gap", ui.Box { h: .Fixed(8.0) }) { mut _v => }
-        v.stack("bar", ui.Box { w: .Fixed(w), h: .Fixed(6.0), style: v.style(ui.Style { radius: 3.0, bg: .Some(lifted(s)), clip_children: true }) }) { mut v =>
-            let to = points(mut v, "full", w * level)
-            v.rect("on", ui.Box { w: .Fixed(ui.clamp01(to / w) * w), h: .Fixed(6.0), style: v.style(ui.Style { radius: 3.0, bg: .Some(gauge(s, level)) }) })
-        }
-        v.row("gap2", ui.Box { h: .Fixed(7.0) }) { mut _v => }
-        line(mut v, "u", if all > 0 { "${kb_text(part)} of ${kb_text(all)}" } else { " " }, 11.5, 0u8, pen(s, 0.5))
+    let w: f32 = 86.0
+    v.row(key, ui.Box { w: .Fixed(SUB_W), h: .Fixed(FACT_H), gap: 8.0, align: .Center, pad: ui.Insets.xy(INSET, 0.0) }) { mut v =>
+        v.row("n", ui.Box { w: .Fixed(50.0) }) { mut v => line(mut v, "n", name, 11.5, 0u8, pen(s, 0.5)) }
+        gauge_bar(mut v, s, "bar", points(mut v, "full", w * level) / w, w, gauge(s, level))
+        v.row("u", ui.Box { w: .Fill, justify: .End }) { mut v => line(mut v, "u", if all > 0 { "${kb_text(part)} of ${kb_text(all)}" } else { " " }, 11.5, ui.FACE_MEDIUM, pen(s, 0.85)) }
     }
 }
-/// A line of the card with the rest: what it is, and on the right how it is.
+/// A line: what it is, and on the right how it is.
 fn fact(mut v: ui.View<Msg>, s: State, key: str, name: str, value: str, end: |mut ui.View<Msg>| -> ()) {
-    v.row(key, ui.Box { w: .Fixed(SUB_W - 28.0), h: .Fixed(FACT_H), gap: 8.0, align: .Center }) { mut v =>
-        line(mut v, "n", name, 12.5, 0u8, pen(s, 0.55))
-        v.row("v", ui.Box { w: .Fill, h: .Fixed(FACT_H), align: .Center, justify: .End }) { mut v => line(mut v, "t", if value.len() > 0 { value } else { "…" }, 12.5, ui.FACE_MEDIUM, pen(s, 0.92)) }
+    v.row(key, ui.Box { w: .Fixed(SUB_W), h: .Fixed(FACT_H), gap: 8.0, align: .Center, pad: ui.Insets.xy(INSET, 0.0) }) { mut v =>
+        line(mut v, "n", name, 11.5, 0u8, pen(s, 0.5))
+        v.row("v", ui.Box { w: .Fill, h: .Fixed(FACT_H), align: .Center, justify: .End }) { mut v => line(mut v, "t", if value.len() > 0 { value } else { "…" }, 11.5, ui.FACE_MEDIUM, pen(s, 0.88)) }
         end(mut v)
     }
-}
-fn facts(mut v: ui.View<Msg>, s: State, rows: f32, body: |mut ui.View<Msg>| -> ()) {
-    v.col("facts", ui.Box { w: .Fixed(SUB_W), h: .Fixed(16.0 + FACT_H * rows), pad: ui.Insets.xy(14.0, 8.0), style: v.style(ui.Style { radius: 18.0, corners: .Squircle, bg: .Some(card_color(s)) }) }) { mut v => body(mut v) }
 }
 fn address(mut v: ui.View<Msg>, s: State, a: Away) {
     fact(mut v, s, "at", "Address", if s.copied == a.info.id { "Copied" } else { a.more }) { mut v =>
@@ -85,29 +72,23 @@ fn numbers(mut v: ui.View<Msg>, s: State, a: Away) {
     let live = vital_state(s) == V_LIVE
     let t = if live { s.vital } else { Vitals {} }
     let known = t.seen > 0u32
-    card(mut v, s, "cpu", 1.0, .Fixed(SUB_W), CPU_H, 14.0, card_color(s)) { mut v =>
-        v.row("t", ui.Box { w: .Fixed(SUB_W - 28.0), h: .Fixed(28.0), gap: 8.0, align: .Center }) { mut v =>
-            line(mut v, "n", "CPU", 12.5, ui.FACE_MEDIUM, pen(s, 0.65))
-            line(mut v, "c", if live { "${some(t.cores.to_u64(), "core")}, load ${tenths(t.load.to_f64())}" } else { "" }, 11.5, 0u8, pen(s, 0.45))
-            v.space()
-            line(mut v, "p", if known { percent(t.cpu) } else { " " }, 20.0, ui.FACE_SEMIBOLD, if t.cpu >= 0.9 { orange(s) } else { pen(s, 1.0) })
-        }
-        v.row("gap", ui.Box { h: .Fixed(8.0) }) { mut _v => }
-        if live { graph(mut v, s, SUB_W - 28.0, 48.0) }
+    v.row("cpu", ui.Box { w: .Fixed(SUB_W), h: .Fixed(FACT_H), gap: 8.0, align: .Center, pad: ui.Insets.xy(INSET, 0.0) }) { mut v =>
+        line(mut v, "n", "CPU", 11.5, 0u8, pen(s, 0.5))
+        line(mut v, "c", if live { "${some(t.cores.to_u64(), "core")}, load ${tenths(t.load.to_f64())}" } else { "" }, 11.5, 0u8, pen(s, 0.4))
+        v.space()
+        line(mut v, "p", if known { percent(t.cpu) } else { " " }, 13.0, ui.FACE_SEMIBOLD, if t.cpu >= 0.9 { orange(s) } else { pen(s, 1.0) })
     }
-    v.row("full", ui.Box { w: .Fixed(SUB_W), gap: 8.0 }) { mut v =>
-        full_card(mut v, s, "mem", "Memory", t.mem, t.mem_all)
-        full_card(mut v, s, "disk", "Disk", t.disk, t.disk_all)
-    }
-    facts(mut v, s, 6.0) { mut v =>
-        fact(mut v, s, "down", "Download", if known { speed_of(t.down) } else { "" }, { mut _v => })
-        fact(mut v, s, "sent", "Upload", if known { speed_of(t.sent) } else { "" }, { mut _v => })
-        let top = name_of(t.top)
-        fact(mut v, s, "top", "Most memory", if live && top.len() == 0 { "Not known" } else { top }, { mut _v => })
-        fact(mut v, s, "up", "Running for", if live { up_for(t.up) } else { "" }, { mut _v => })
-        fact(mut v, s, "is", "System", name_of(t.system), { mut _v => })
-        address(mut v, s, a)
-    }
+    v.row("graph", ui.Box { w: .Fixed(SUB_W), h: .Fixed(GRAPH_H + 8.0), pad: ui.Insets.xy(INSET, 2.0) }) { mut v => if live { graph(mut v, s, SUB_W - 2.0 * INSET, GRAPH_H) } }
+    full_line(mut v, s, "mem", "Memory", t.mem, t.mem_all)
+    full_line(mut v, s, "disk", "Disk", t.disk, t.disk_all)
+    hair(mut v, s, "r", SUB_W)
+    fact(mut v, s, "down", "Download", if known { speed_of(t.down) } else { "" }, { mut _v => })
+    fact(mut v, s, "sent", "Upload", if known { speed_of(t.sent) } else { "" }, { mut _v => })
+    let top = name_of(t.top)
+    fact(mut v, s, "top", "Most memory", if live && top.len() == 0 { "Not known" } else { top }, { mut _v => })
+    fact(mut v, s, "up", "Running for", if live { up_for(t.up) } else { "" }, { mut _v => })
+    fact(mut v, s, "is", "System", name_of(t.system), { mut _v => })
+    address(mut v, s, a)
 }
 
 /// Why there are no numbers: a sign, what is wrong, what helps.
@@ -119,13 +100,11 @@ fn reason(s: State, a: Away) -> (str, str, str) {
 }
 
 fn page_head(mut v: ui.View<Msg>, s: State, name: str, under: str, lit: bool) {
-    v.row("head", ui.Box { w: .Fixed(SUB_W), h: .Fixed(40.0), gap: 6.0, align: .Center }) { mut v =>
-        glyph(mut v, s, "back", "chevron.left", "Back to the servers", 32.0, 13.0, 0.9, .Visit { id: 0u32 })
-        v.row("n", ui.Box { w: .Fixed(186.0), align: .Center }) { mut v => line(mut v, "t", name, 19.0, ui.FACE_SEMIBOLD, pen(s, 1.0)) }
-        v.space()
-        v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(if lit { green(s) } else { pen(s, 0.3) }) }) })
-        line(mut v, "u", under, 12.0, ui.FACE_MEDIUM, pen(s, 0.6))
-        v.row("end", ui.Box { w: .Fixed(2.0) }) { mut _v => }
+    back_head(mut v, s, name, "", "Back to the servers", .Visit { id: 0u32 }) { mut v =>
+        v.row("st", ui.Box { w: .Hug, h: .Fixed(LINE), gap: 6.0, align: .Center, pad: ui.Insets { left: 0.0, right: 8.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+            v.rect("dot", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(if lit { green(s) } else { pen(s, 0.3) }) }) })
+            line(mut v, "u", under, 11.5, 0u8, pen(s, 0.55))
+        }
     }
 }
 
@@ -136,10 +115,10 @@ fn server_page(mut v: ui.View<Msg>, s: State, a: Away, alpha: f32) {
         page_head(mut v, s, a.name, if live || a.info.online == 1u32 { "Online" } else if a.info.online == 0u32 { "Offline" } else { "" }, live || a.info.online == 1u32)
         if has_numbers(s, a) { numbers(mut v, s, a) } else {
             let (icon, what, more) = reason(s, a)
-            v.col("card", ui.Box { w: .Fixed(SUB_W), h: .Fixed(WHY_H), style: v.style(ui.Style { radius: 18.0, corners: .Squircle, bg: .Some(card_color(s)) }) }) { mut v => nothing(mut v, s, icon, what, more, SUB_W, WHY_H) }
+            nothing(mut v, s, icon, what, more, SUB_W, WHY_H)
         }
-        v.row("foot", ui.Box { w: .Fixed(SUB_W), h: .Fixed(34.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-            if has_numbers(s, a) { line(mut v, "say", if live { if a.user.len() > 0 { "Signed in as ${a.user}" } else { "Signed in" } } else { "Signing in…" }, 12.0, 0u8, pen(s, 0.45)) }
+        v.row("foot", ui.Box { w: .Fixed(SUB_W), h: .Fixed(LINE + 4.0), gap: 6.0, align: .Center, pad: ui.Insets { left: INSET, right: 3.0, top: 7.0, bottom: 3.0 } }) { mut v =>
+            if has_numbers(s, a) { line(mut v, "say", if live { if a.user.len() > 0 { "Signed in as ${a.user}" } else { "Signed in" } } else { "Signing in…" }, 11.5, 0u8, pen(s, 0.45)) }
             v.space()
             if a.info.online != 0u32 {
                 if a.info.ready == 0u32 { ringed_button(mut v, s, "who", "Add a user name", true, foot_ring(s), .Far { what: FAR_GO, id: a.info.id }) } else {
@@ -159,17 +138,15 @@ fn cloud_page(mut v: ui.View<Msg>, s: State, a: Away, alpha: f32) {
     let k = a.info.kind
     sub_box(mut v, "cloud", alpha) { mut v =>
         page_head(mut v, s, a.name, cloud_state(k), k == 0u32)
-        facts(mut v, s, 4.0) { mut v =>
-            // "4x16G"
-            let at = a.more.find("x") catch { _ => a.more.len() }
-            let room = if at < a.more.len() { "${a.more[at + 1..a.more.len()]}B" } else { "" }
-            room = room.replace("GB", " GB").replace("MB", " MB")
-            fact(mut v, s, "cpu", "CPU", if at < a.more.len() { "${a.more[0..at]} ${if a.more[0..at] == "1" { "core" } else { "cores" }}" } else { "Not known" }, { mut _v => })
-            fact(mut v, s, "mem", "Memory", if at < a.more.len() { room } else { "Not known" }, { mut _v => })
-            fact(mut v, s, "st", "State", if k == 1u32 || k == 2u32 { "Wakes when you open it" } else { cloud_state(k) }, { mut _v => })
-            fact(mut v, s, "by", "Rented from", "boxd", { mut _v => })
-        }
-        v.row("foot", ui.Box { w: .Fixed(SUB_W), h: .Fixed(34.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+        // "4x16G"
+        let at = a.more.find("x") catch { _ => a.more.len() }
+        let room = if at < a.more.len() { "${a.more[at + 1..a.more.len()]}B" } else { "" }
+        room = room.replace("GB", " GB").replace("MB", " MB")
+        fact(mut v, s, "cpu", "CPU", if at < a.more.len() { "${a.more[0..at]} ${if a.more[0..at] == "1" { "core" } else { "cores" }}" } else { "Not known" }, { mut _v => })
+        fact(mut v, s, "mem", "Memory", if at < a.more.len() { room } else { "Not known" }, { mut _v => })
+        fact(mut v, s, "st", "State", if k == 1u32 || k == 2u32 { "Wakes when you open it" } else { cloud_state(k) }, { mut _v => })
+        fact(mut v, s, "by", "Rented from", "boxd", { mut _v => })
+        v.row("foot", ui.Box { w: .Fixed(SUB_W), h: .Fixed(LINE + 4.0), gap: 6.0, align: .End, pad: ui.Insets { left: INSET, right: 3.0, top: 0.0, bottom: 3.0 } }) { mut v =>
             v.space()
             if a.info.site != 0u32 { words_button(mut v, s, "site", "Website", false, .Far { what: FAR_SITE, id: a.info.id }) }
             if a.info.ready != 0u32 { ringed_button(mut v, s, "go", "Open a terminal", true, foot_ring(s), .Far { what: FAR_GO, id: a.info.id }) }

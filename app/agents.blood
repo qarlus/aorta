@@ -387,11 +387,17 @@ fn agent_text(a: Agent, now: i64) -> str {
         if m < 1 { "${what} just now" } else { "${what} ${long} ago" }
     }
 }
+/// The same in a word, for the end of a line.
+fn agent_brief(a: Agent, now: i64) -> str {
+    let m = std.num.max<i64>((now - a.since) / 60, 0)
+    let long = if m < 1 { "now" } else if m < 60 { "${m} min" } else if m < 1440 { "${m / 60} h" } else { "${m / 1440} d" }
+    if a.phase == G_QUESTION { "Question" } else if a.phase == G_APPROVAL { "Approval" } else if a.phase == G_FAILED { "Failed" } else if a.phase == G_DONE && a.fresh != 0u32 { "Done" } else { long }
+}
 /// "2 waiting, 3 working"
 fn agents_text(waits: u64, works: u64, fresh: u64) -> str {
     let out = ""
-    for (n, what) in [(waits, "waiting for you"), (works, "working"), (fresh, "just finished")] { if n > 0 { out.push("${if out.len() > 0 { ", " } else { "" }}${n} ${what}") } }
-    if out.len() == 0 { "Nobody is at work" } else { out }
+    for (n, what) in [(waits, "waiting"), (works, "working"), (fresh, "done")] { if n > 0 { out.push("${if out.len() > 0 { ", " } else { "" }}${n} ${what}") } }
+    if out.len() == 0 { "All quiet" } else { out }
 }
 
 // ---- Tests ----
@@ -471,5 +477,6 @@ test "models" {
 }
 test "agents in words" {
     assert agent_text(Agent { phase: G_WORKING, since: 50 }, 100) == "Just started" && agent_text(Agent { phase: G_WORKING, since: 0 }, 7300) == "Working, 2 h" && agent_text(Agent { phase: G_DONE, since: 0 }, 300) == "Done 5 min ago"
-    assert agents_text(1, 0, 2) == "1 waiting for you, 2 just finished" && agents_text(0, 0, 0) == "Nobody is at work"
+    assert agents_text(1, 0, 2) == "1 waiting, 2 done" && agents_text(0, 0, 0) == "All quiet"
+    assert agent_brief(Agent { phase: G_WORKING, since: 0 }, 7300) == "2 h" && agent_brief(Agent { phase: G_DONE, since: 0 }, 300) == "5 min" && agent_brief(Agent { phase: G_DONE, since: 0, fresh: 1 }, 300) == "Done" && agent_brief(Agent { phase: G_QUESTION, since: 0 }, 300) == "Question"
 }

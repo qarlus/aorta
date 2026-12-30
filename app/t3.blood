@@ -111,12 +111,8 @@ fn t3_pill(mut v: ui.View<Msg>, s: State) {
 
 // ---- The panel ----
 
-const T3_W: f32 = 460.0
-const T3_IN: f32 = T3_W - 28.0
-const T3_ROW: f32 = 58.0
-const T3_NOTE: f32 = 32.0
-const T3_CAP: f32 = 24.0
-const T3_FOOT: f32 = 32.0
+const T3_ROW: f32 = 32.0
+const T3_NOTE: f32 = 28.0
 fn site_ill(c: Site) -> bool { c.state == T_NEW || c.state == T_SILENT || c.state == T_ENDED }
 /// What is the matter with a computer, and what helps.
 fn site_trouble(c: Site) -> str {
@@ -124,49 +120,33 @@ fn site_trouble(c: Site) -> str {
     if c.state == T_SILENT { "${name} doesn't answer" } else if c.state == T_ENDED { "${name} has ended the session. Connect it again" } else if c.state == T_NEW { "${name} has a T3 Code that Aorta doesn't understand" } else { "" }
 }
 fn site_name(c: Site) -> str { let n = name_of(c.name); if n.len() > 0 { n } else { "This PC" } }
-/// What a part of the list is about. Only named when there is more than one.
-const T3_PARTS: [str; 4] = ["Needs you", "Working", "Just finished", "Earlier"]
-fn t3_parts(s: State) -> u64 {
-    let n: u64 = 0
-    for i in 0..s.agents.len() { if i == 0 || g_rank(s.agents[i]) != g_rank(s.agents[i - 1]) { n += 1 } }
-    n
-}
 fn t3_list_height(s: State) -> f32 {
     let ills: f32 = 0.0
-    for c in s.sites { if site_ill(c) { ills += T3_NOTE + 6.0 } }
-    let parts = t3_parts(s)
-    ills + (if s.agents.len() == 0 { 130.0 } else { s.agents.len().to_f32() * (T3_ROW + 6.0) - 6.0 + (if parts > 1 { parts.to_f32() * (T3_CAP + 6.0) } else { 0.0 }) })
+    for c in s.sites { if site_ill(c) { ills += T3_NOTE } }
+    ills + (if s.agents.len() == 0 { 96.0 } else { s.agents.len().to_f32() * T3_ROW })
 }
-const T3_REST: f32 = 12.0 + 40.0 + 8.0 + 8.0 + T3_FOOT + 12.0
+const T3_REST: f32 = 2.0 * BRIM + LINE + 28.0
 fn t3_height(s: State) -> f32 { std.num.min<f32>(T3_REST + t3_list_height(s), 640.0) }
 
-fn agent_row(mut v: ui.View<Msg>, s: State, i: u64, a: f32) {
+/// Whether the pointer is on it.
+fn agent_row(mut v: ui.View<Msg>, s: State, i: u64, a: f32) -> bool {
     let g = s.agents[i]
     let k = g_rank(g).to_u64()
-    let color = if g.phase == G_FAILED { red() } else if k < 3 { t3_color(s, k) } else { tone(s, 110u8) }
-    let look = v.style(ui.Style { opacity: a, radius: 16.0, corners: .Squircle, bg: .Some(card_color(s)), hover_bg: .Some(tone(s, 46u8)), pressed_bg: .Some(tone(s, 54u8)) })
-    v.row_ix(i, ui.Box { w: .Fixed(T3_IN), h: .Fixed(T3_ROW), gap: 12.0, align: .Center, pad: ui.Insets { left: 10.0, right: 12.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
+    let failed = g.phase == G_FAILED
+    let color = if failed { ill_red(s) } else if k < 3 { t3_color(s, k) } else { pen(s, 0.45) }
+    // Only what waits for the user has a colour of its own.
+    let look = if k == 0 { v.style(ui.Style { opacity: a, radius: 12.0, corners: .Squircle, bg: .Some(ui.Color.mix_srgb(base(s), color, 0.15)), hover_bg: .Some(ui.Color.mix_srgb(base(s), color, 0.25)), pressed_bg: .Some(ui.Color.mix_srgb(base(s), color, 0.34)) }) } else { line_look(mut v, s, a, false) }
+    let over = v.hover_within(v.id_at("agent", i))
+    v.row_at("agent", i, ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(T3_ROW), gap: 10.0, align: .Center, pad: ui.Insets.xy(INSET, 0.0), style: look }) { mut v =>
         v.on_click(.Thread { ix: i })
-        let state = agent_text(g, s.ai_now)
-        v.describe_click_label("${name_of(g.title)}: ${state}")
-        // Whose model it is, and how it is doing at its corner.
-        v.stack("who", ui.Box { w: .Fixed(40.0), h: .Fixed(40.0) }) { mut v =>
-            v.row("tile", ui.Box { w: .Fixed(38.0), h: .Fixed(38.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(tone(s, if k < 2 { 56u8 } else { 44u8 })) }) }) { mut v => logo(mut v, s, std.num.min<u64>(g.maker.to_u64(), LOGO_ANY), 20.0, if k < 3 { 0.95 } else { 0.55 }) }
-            v.row("at", ui.Box { w: .Fixed(40.0), h: .Fixed(40.0), align: .End, justify: .End }) { mut v =>
-                v.rect("d", ui.Box { w: .Fixed(13.0), h: .Fixed(13.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(color), border_w: 2.5, border: .Some(card_color(s)) }) })
-            }
-        }
-        let end = std.f32.ceil(v.measure_text(state, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))) + 2.0 + (if k == 0 { 20.0 } else { 0.0 }) + 2.0
-        let room = std.f32.round(T3_IN - 22.0 - 40.0 - 36.0 - end)
-        v.col("t", ui.Box { w: .Fixed(room), gap: 2.0 }) { mut v =>
-            v.row("n", ui.Box { w: .Fixed(room) }) { mut v => line(mut v, "l", name_of(g.title), 13.5, ui.FACE_SEMIBOLD, pen(s, if k < 3 { 0.97 } else { 0.75 })) }
-            v.row("p", ui.Box { w: .Fixed(room) }) { mut v => line(mut v, "l", agent_place(s, g), 11.5, 0u8, pen(s, 0.5)) }
-        }
-        v.space()
-        if k == 0 {
-            v.row("s", ui.Box { w: .Hug, h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { radius: 13.0, bg: .Some(orange(s)) }) }) { mut v => line(mut v, "l", state, 12.0, ui.FACE_SEMIBOLD, on_pen(s)) }
-        } else { line(mut v, "l", state, 12.0, if k == 3 { 0u8 } else { ui.FACE_MEDIUM }, if g.phase == G_FAILED { red() } else if k < 3 { color } else { pen(s, 0.45) }) }
+        v.describe_click_label("${name_of(g.title)}: ${agent_text(g, s.ai_now)}")
+        logo(mut v, s, std.num.min<u64>(g.maker.to_u64(), LOGO_ANY), 16.0, if k < 3 { 0.95 } else { 0.5 })
+        let state = agent_brief(g, s.ai_now)
+        let end = std.f32.ceil(v.measure_text(state, ui.Font.sized(11.5, ui.FACE_MEDIUM))) + 3.0
+        v.row("n", ui.Box { w: .Fixed(SLIM_IN - 2.0 * INSET - 36.0 - end) }) { mut v => line(mut v, "l", name_of(g.title), 12.5, if k < 3 { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, pen(s, if k < 3 { 0.97 } else { 0.8 })) }
+        v.row("s", ui.Box { w: .Fixed(end), justify: .End }) { mut v => line(mut v, "l", state, 11.5, if k < 3 || failed { ui.FACE_MEDIUM } else { 0u8 }, color) }
     }
+    over
 }
 /// "Opus 5.6 · shop, 2 helpers"
 fn agent_place(s: State, g: Agent) -> str {
@@ -180,47 +160,35 @@ fn agent_place(s: State, g: Agent) -> str {
 }
 fn t3_panel(mut v: ui.View<Msg>, s: State, q: f32) {
     let n = t3_counts(s)
-    let parts = std.num.min<u64>(s.agents.len(), 12) + 2
-    let named = t3_parts(s) > 1
-    v.col("in", ui.Box { w: .Fixed(T3_W), gap: 8.0, pad: ui.Insets { left: 14.0, right: 14.0, top: 12.0, bottom: 12.0 } }) { mut v =>
-        v.row("head", ui.Box { w: .Fixed(T3_IN), h: .Fixed(40.0), gap: 4.0, align: .Center, pad: ui.Insets { left: 6.0, right: 0.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: part(s, q, 0, parts) }) }) { mut v =>
-            line(mut v, "t", "T3 Code", 19.0, ui.FACE_SEMIBOLD, pen(s, 1.0))
-            v.space()
-            if s.agents.len() > 0 { line(mut v, "w", agents_text(n[0], n[1], n[2]), 12.0, 0u8, pen(s, 0.5)) }
-            v.row("gap", ui.Box { w: .Fixed(2.0) }) { mut _v => }
-            glyph(mut v, s, "cog", "gear", "Servers, and what is here", 30.0, 14.0, 0.8, .SetUp { page: PAGE_T3 })
+    let parts = std.num.min<u64>(s.agents.len(), 8) + 2
+    frame(mut v, "in", SLIM) { mut v =>
+        head(mut v, s, "T3 Code", agents_text(n[0], n[1], n[2]), SLIM_IN, part(s, q, 0, parts)) { mut v =>
+            mini(mut v, s, "add", "plus", "Add a server", .SetUp { page: PAGE_T3 })
+            mini(mut v, s, "cog", "gear", "Servers, and what is here", .SetUp { page: PAGE_T3 })
         }
-        let h = t3_height(s) - T3_REST
-        v.scroll("list", ui.Box { w: .Fixed(T3_IN), h: .Fixed(h), gap: 6.0 }) { mut v =>
+        let more = ""
+        v.scroll("list", ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(t3_height(s) - T3_REST) }) { mut v =>
             for i in 0..s.sites.len() {
                 if !site_ill(s.sites[i]) { continue }
-                v.row_at("ill", i, ui.Box { w: .Fixed(T3_IN), h: .Fixed(T3_NOTE), gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { opacity: part(s, q, 0, parts) }) }) { mut v =>
-                    sign(mut v, "i", "exclamationmark.triangle", 12.0, orange(s))
-                    line(mut v, "t", site_trouble(s.sites[i]), 12.0, 0u8, pen(s, 0.7))
+                v.row_at("ill", i, ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(T3_NOTE), gap: 10.0, align: .Center, pad: ui.Insets.xy(INSET, 0.0), style: v.style(ui.Style { opacity: part(s, q, 0, parts) }) }) { mut v =>
+                    v.row("i", ui.Box { w: .Fixed(16.0), justify: .Center }) { mut v => sign(mut v, "i", "exclamationmark.triangle", 12.0, orange(s)) }
+                    v.row("n", ui.Box { w: .Fill }) { mut v => line(mut v, "t", site_trouble(s.sites[i]), 11.5, 0u8, orange(s)) }
                 }
             }
-            for i in 0..s.agents.len() {
-                let a = part(s, q, std.num.min<u64>(i + 1, parts - 2), parts)
-                let k = g_rank(s.agents[i]).to_u64()
-                if named && (i == 0 || g_rank(s.agents[i - 1]).to_u64() != k) {
-                    v.row_at("part", k, ui.Box { w: .Fixed(T3_IN), h: .Fixed(T3_CAP), align: .End, pad: ui.Insets { left: 8.0, right: 0.0, top: 0.0, bottom: 3.0 }, style: v.style(ui.Style { opacity: a }) }) { mut v => line(mut v, "t", T3_PARTS[k], 11.5, ui.FACE_SEMIBOLD, if k == 0 { orange(s) } else { pen(s, 0.45) }) }
-                }
-                agent_row(mut v, s, i, a)
-            }
-            if s.agents.len() == 0 { nothing(mut v, s, T3_SIGN, "Nobody is at work", "Threads of the last two days show up here", T3_IN, 130.0) }
+            for i in 0..s.agents.len() { if agent_row(mut v, s, i, part(s, q, std.num.min<u64>(i + 1, parts - 2), parts)) { more = agent_place(s, s.agents[i]) } }
+            if s.agents.len() == 0 { nothing(mut v, s, T3_SIGN, "Nobody is at work", "Threads of the last two days show up here", SLIM_IN, 96.0) }
         }
-        // The computers that are asked, and a way to one more.
-        v.row("foot", ui.Box { w: .Fixed(T3_IN), h: .Fixed(T3_FOOT), gap: 14.0, align: .Center, pad: ui.Insets { left: 8.0, right: 0.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: part(s, q, parts - 1, parts) }) }) { mut v =>
+        foot(mut v, s, SLIM_IN, part(s, q, parts - 1, parts)) { mut v =>
+            // Which model it is and where, or else the computers that are asked.
+            if more.len() > 0 { v.row("more", ui.Box { w: .Fill }) { mut v => line(mut v, "t", more, 11.5, 0u8, pen(s, 0.6)) }; return }
             for i in 0..std.num.min<u64>(s.sites.len(), 3) {
                 let c = s.sites[i]
-                v.row_ix(i, ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                    v.rect("d", ui.Box { w: .Fixed(7.0), h: .Fixed(7.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(if c.state == T_TOLD { green(s) } else if site_ill(c) { orange(s) } else { tone(s, 110u8) }) }) })
-                    line(mut v, "n", site_name(c), 12.0, 0u8, pen(s, 0.6))
+                v.row_ix(i, ui.Box { w: .Hug, h: .Fixed(28.0), max_w: 110.0, gap: 6.0, align: .Center, pad: ui.Insets { left: 0.0, right: 6.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+                    v.rect("d", ui.Box { w: .Fixed(5.0), h: .Fixed(5.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(if c.state == T_TOLD { green(s) } else if site_ill(c) { orange(s) } else { tone(s, 110u8) }) }) })
+                    line(mut v, "n", site_name(c), 11.5, 0u8, pen(s, 0.45))
                 }
             }
-            if s.sites.len() > 3 { line(mut v, "more", "and ${s.sites.len() - 3} more", 12.0, 0u8, pen(s, 0.45)) }
-            v.space()
-            words_button(mut v, s, "add", "Add a server", false, .SetUp { page: PAGE_T3 })
+            if s.sites.len() > 3 { line(mut v, "more", "and ${s.sites.len() - 3} more", 11.5, 0u8, pen(s, 0.45)) }
         }
     }
 }
@@ -250,5 +218,5 @@ fn t3_page(mut v: ui.View<Msg>, s: State) {
         v.space()
         words_button(mut v, s, "go", "Connect", s.pass.trim().len() > 0 && s.pairing != PAIR_BUSY, .PassGo)
     }
-    v.row("how", ui.Box { w: .Fixed(PAGE_W), pad: ui.Insets.xy(24.0, 0.0) }) { mut v => line(mut v, "t", pairing_text(s), 11.5, 0u8, if s.pairing > PAIR_DONE { orange(s) } else if s.pairing == PAIR_DONE { green(s) } else { pen(s, 0.45) }) }
+    v.row("how", ui.Box { w: .Fixed(PAGE_W), pad: ui.Insets.xy(12.0, 0.0) }) { mut v => line(mut v, "t", pairing_text(s), 11.5, 0u8, if s.pairing > PAIR_DONE { orange(s) } else if s.pairing == PAIR_DONE { green(s) } else { pen(s, 0.45) }) }
 }

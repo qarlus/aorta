@@ -123,6 +123,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky
             c.send(.HomeTab { to: 2 })
         }
         .AiAgain => Ai.again()
+        .AiLook { which } => { s.ai_look = which }
         .Thread { ix } => if ix < s.agents.len() {
             s.agents[ix].fresh = 0u32
             T3.open(std.bytes.of_str(name_of(s.agents[ix].id)), s.agents[ix].site)

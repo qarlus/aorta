@@ -28,16 +28,16 @@ fn song_bar(mut v: ui.View<Msg>, s: State, w: f32) {
                 if ev.kind is .Cancel { .None } else { .Some(.Seek { to: ev.ratio_x(), done: ev.kind is .End }) }
             }
         }
-        let track = v.style(ui.Style { radius: 2.5, bg: .Some(pen(s, 0.22)), clip_children: true })
-        let fill = v.style(ui.Style { radius: 2.5, bg: .Some(pen(s, 0.95)) })
-        v.row("track", ui.Box { w: .Fixed(w), h: .Fixed(5.0), style: track }) { mut v =>
-            v.row("fill", ui.Box { w: .Fixed(w * at), h: .Fixed(5.0), style: fill }) { mut _v => }
+        let track = v.style(ui.Style { radius: 2.0, bg: .Some(pen(s, 0.22)), clip_children: true })
+        let fill = v.style(ui.Style { radius: 2.0, bg: .Some(pen(s, 0.95)) })
+        v.row("track", ui.Box { w: .Fixed(w), h: .Fixed(4.0), style: track }) { mut v =>
+            v.row("fill", ui.Box { w: .Fixed(w * at), h: .Fixed(4.0), style: fill }) { mut _v => }
         }
     }
 }
 
 fn music_panel(mut v: ui.View<Msg>, s: State, q: f32) {
-    let w: f32 = 340.0
+    let w = SLIM
     let body = tint(s, s.sys.accent, 0.3)
     let art = part(s, q, 0, 3)
     let words = part(s, q, 1, 3)
@@ -48,26 +48,26 @@ fn music_panel(mut v: ui.View<Msg>, s: State, q: f32) {
             v.row("none", ui.Box { w: .Fixed(w), h: .Fixed(w), align: .Center, justify: .Center, style: v.style(ui.Style { color: .Some(pen(s, 0.3)) }) }) { mut v => sign(mut v, "n", "music.note", 80.0, pen(s, 0.3)) }
         }
         v.col("low", ui.Box { w: .Fixed(w), h: .Fixed(w), justify: .End }) { mut v =>
-            v.rect("fade", ui.Box { w: .Fixed(w), h: .Fixed(150.0), style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: body.with_alpha(0.0), to: body, vertical: true }) }) })
+            v.rect("fade", ui.Box { w: .Fixed(w), h: .Fixed(130.0), style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: body.with_alpha(0.0), to: body, vertical: true }) }) })
         }
     }
-    v.col("words", ui.Box { w: .Fixed(w), gap: 2.0, pad: ui.Insets.xy(22.0, 0.0), style: v.style(ui.Style { opacity: words }) }) { mut v =>
-        line(mut v, "t", s.title, 21.0, ui.FACE_SEMIBOLD, pen(s, 1.0))
-        line(mut v, "a", if s.artist.len() > 0 { s.artist } else { " " }, 14.0, 0u8, pen(s, 0.65))
-        v.spacer("s", .Fill, .Fixed(8.0))
+    v.col("words", ui.Box { w: .Fixed(w), gap: 2.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { opacity: words }) }) { mut v =>
+        line(mut v, "t", s.title, 17.0, ui.FACE_SEMIBOLD, pen(s, 1.0))
+        line(mut v, "a", if s.artist.len() > 0 { s.artist } else { " " }, 12.5, 0u8, pen(s, 0.65))
+        v.spacer("s", .Fill, .Fixed(4.0))
         if s.song[1] > 0.0 {
-            song_bar(mut v, s, w - 44.0)
-            v.row("times", ui.Box { w: .Fixed(w - 44.0) }) { mut v =>
-                line(mut v, "at", minutes(s.song[0]), 11.5, ui.FACE_MEDIUM, pen(s, 0.6))
+            song_bar(mut v, s, w - 32.0)
+            v.row("times", ui.Box { w: .Fixed(w - 32.0) }) { mut v =>
+                line(mut v, "at", minutes(s.song[0]), 11.0, ui.FACE_MEDIUM, pen(s, 0.6))
                 v.space()
-                line(mut v, "to", "-${minutes(s.song[1] - s.song[0])}", 11.5, ui.FACE_MEDIUM, pen(s, 0.6))
+                line(mut v, "to", "-${minutes(s.song[1] - s.song[0])}", 11.0, ui.FACE_MEDIUM, pen(s, 0.6))
             }
         }
     }
-    v.row("keys", ui.Box { w: .Fixed(w), h: .Fixed(88.0), gap: 26.0, align: .Center, justify: .Center, style: v.style(ui.Style { opacity: keys }) }) { mut v =>
-        glyph(mut v, s, "prev", "backward.fill", "Previous", 48.0, 22.0, if s.sys.can_prev != 0u32 { 1.0 } else { 0.35 }, .Media { button: 0u32 })
-        round(mut v, s, "play", if s.sys.playing != 0u32 { "pause.fill" } else { "play.fill" }, "Play or pause", 60.0, 25.0, pen(s, 1.0), .Media { button: 1u32 })
-        glyph(mut v, s, "next", "forward.fill", "Next", 48.0, 22.0, if s.sys.can_next != 0u32 { 1.0 } else { 0.35 }, .Media { button: 2u32 })
+    v.row("keys", ui.Box { w: .Fixed(w), h: .Fixed(68.0), gap: 20.0, align: .Center, justify: .Center, style: v.style(ui.Style { opacity: keys }) }) { mut v =>
+        glyph(mut v, s, "prev", "backward.fill", "Previous", 40.0, 18.0, if s.sys.can_prev != 0u32 { 1.0 } else { 0.35 }, .Media { button: 0u32 })
+        round(mut v, s, "play", if s.sys.playing != 0u32 { "pause.fill" } else { "play.fill" }, "Play or pause", 46.0, 19.0, pen(s, 1.0), .Media { button: 1u32 })
+        glyph(mut v, s, "next", "forward.fill", "Next", 40.0, 18.0, if s.sys.can_next != 0u32 { 1.0 } else { 0.35 }, .Media { button: 2u32 })
     }
 }
 
@@ -86,64 +86,42 @@ const MODES: [str; 3] = ["Efficient", "Balanced", "Fast"]
 fn tile(mut v: ui.View<Msg>, s: State, i: u64) {
     let (icon, label) = TILES[i]
     let lit = (i == 0 && s.dark) || (i == NIGHT && s.quick.night == 2u32)
-    let at = stands(s, K_TILE + i)
-    let look = v.style(ui.Style {
-        radius: 16.0, corners: .Squircle, bg: .Some(if lit { pen(s, 0.95) } else if at { lifted(s) } else { card_color(s) }), color: .Some(if lit { on_pen(s) } else { pen(s, 0.92) })
-        hover_bg: .Some(if lit { pen(s, 1.0) } else { lifted(s) }), pressed_bg: .Some(tone(s, 60u8)), border_w: if at { 1.5 } else { 0.0 }, border: if at { .Some(accent(s)) } else { .None }
-    })
-    v.col_ix(i, ui.Box { w: .Fixed(77.0), h: .Fixed(64.0), gap: 5.0, align: .Center, justify: .Center, style: look }) { mut v =>
+    let look = line_look(mut v, s, 1.0, stands(s, K_TILE + i))
+    v.col_ix(i, ui.Box { w: .Fixed(TILE_WIDE), h: .Fixed(TILE_TALL), gap: 4.0, align: .Center, justify: .Center, style: look }) { mut v =>
         v.on_click(press_of(s, i))
         v.describe_click_label(if i == NIGHT && s.quick.night != 0u32 { "${label}: ${if lit { "on" } else { "off" }}" } else { label })
-        sign(mut v, "i", icon, 18.0, if lit { on_pen(s) } else { pen(s, 0.92) })
-        line(mut v, "l", label, 11.5, ui.FACE_MEDIUM, if lit { on_pen(s) } else { pen(s, 0.7) })
+        sign(mut v, "i", icon, 16.0, if lit { accent(s) } else { pen(s, 0.85) })
+        line(mut v, "l", label, 11.0, if lit { ui.FACE_SEMIBOLD } else { 0u8 }, pen(s, if lit { 0.95 } else { 0.55 }))
     }
     // Its strength and hours are Windows' to set.
     if i == NIGHT { v.on_input { move e => match e.kind { .Down { button, .. } => if button is .Right { .Send(tile_press(NIGHT)) } else { .Pass }, _ => .Pass } } }
 }
+const TILE_WIDE: f32 = 70.0
+const TILE_TALL: f32 = 52.0
 
 fn controls_height(s: State) -> f32 {
     if s.sub != .All { return sub_height(s) }
-    12.0 + 40.0 + 8.0 + 62.0 + 8.0 + 46.0 + 8.0 + 136.0 + 14.0 + (if s.quick.bright != 0u32 { 54.0 } else { 0.0 }) + (if s.quick.power != 0u32 { 50.0 } else { 0.0 })
+    2.0 * BRIM + LINE * 4.0 + 2.0 * HAIR + 2.0 * TILE_TALL + 4.0 + (if s.quick.bright != 0u32 { LINE } else { 0.0 }) + (if s.quick.power != 0u32 { LINE } else { 0.0 })
 }
 
-/// One of the power modes, all in one card.
+/// One of the power modes.
 fn mode_row(mut v: ui.View<Msg>, s: State, a: f32) {
-    let look = v.style(ui.Style { opacity: a, radius: 15.0, corners: .Squircle, bg: .Some(card_color(s)), pad: ui.Insets { left: 14.0, right: 5.0, top: 0.0, bottom: 0.0 } })
-    v.row("mode", ui.Box { w: .Fixed(SUB_W), h: .Fixed(42.0), align: .Center, gap: 2.0, style: look }) { mut v =>
-        line(mut v, "t", "Power mode", 12.5, ui.FACE_MEDIUM, pen(s, 0.75))
+    v.row("mode", ui.Box { w: .Fixed(SUB_W), h: .Fixed(LINE), align: .Center, gap: 2.0, pad: ui.Insets { left: INSET, right: 4.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: a }) }) { mut v =>
+        line(mut v, "t", "Power", 12.5, ui.FACE_MEDIUM, pen(s, 0.97))
         v.space()
         for i in 0..MODES.len() {
             let on = s.quick.power.to_u64() == i + 1
-            let at = stands(s, K_MODE + i)
-            let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(if on { pen(s, 0.95) } else { card_color(s) }), hover_bg: .Some(if on { pen(s, 1.0) } else { lifted(s) }), border_w: 1.5, border: .Some(if at { accent(s) } else { ui.Color.clear() }) })
-            v.row_ix(i, ui.Box { w: .Fixed(72.0), h: .Fixed(32.0), align: .Center, justify: .Center, style: look }) { mut v =>
+            v.row_ix(i, ui.Box { w: .Fixed(68.0), h: .Fixed(26.0), align: .Center, justify: .Center, style: pick_look(mut v, s, on, stands(s, K_MODE + i)) }) { mut v =>
                 v.on_click(.Quick { what: 2u32, to: (i + 1).to_f32() })
                 v.describe_click_label("Power mode: ${MODES[i]}")
-                line(mut v, "l", MODES[i], 12.0, ui.FACE_MEDIUM, if on { on_pen(s) } else { pen(s, 0.8) })
+                line(mut v, "l", MODES[i], 11.5, ui.FACE_MEDIUM, pen(s, if on { 1.0 } else { 0.5 }))
             }
         }
     }
 }
-
-/// The volume, and the button that mutes it.
-fn volume_row(mut v: ui.View<Msg>, s: State, a: f32) {
-    let w = SUB_W
-    v.row("sound", ui.Box { w: .Fixed(w), h: .Fixed(46.0), gap: 8.0, style: v.style(ui.Style { opacity: a }) }) { mut v =>
-        if s.sys.fixed == 0u32 {
-            slider(mut v, s, "vol", speaker(s.sys), "", s.sys.volume, w - 54.0, 46.0, if s.sys.muted != 0u32 { 0.35 } else { 0.96 }) { to => .Volume { to } }
-        } else {
-            // A device that sets its own volume: a slider would do nothing.
-            let note = v.style(ui.Style { radius: 16.0, corners: .Squircle, bg: .Some(card_color(s)), pad: ui.Insets.xy(14.0, 0.0) })
-            v.row("note", ui.Box { w: .Fixed(w - 54.0), h: .Fixed(46.0), align: .Center, style: note }) { mut v => line(mut v, "t", if s.device.len() > 0 { s.device } else { "Sound" }, 13.0, ui.FACE_MEDIUM, pen(s, 0.9)) }
-        }
-        let muted = s.sys.muted != 0u32
-        let look = v.style(ui.Style { radius: 16.0, corners: .Squircle, bg: .Some(if muted { pen(s, 0.95) } else { card_color(s) }), color: .Some(if muted { on_pen(s) } else { pen(s, 0.92) }), hover_bg: .Some(if muted { pen(s, 1.0) } else { lifted(s) }) })
-        v.row("mute", ui.Box { w: .Fixed(46.0), h: .Fixed(46.0), align: .Center, justify: .Center, style: look }) { mut v =>
-            v.on_click(.Mute)
-            v.describe_click_label("Mute")
-            sign(mut v, "i", if muted { "speaker.slash" } else { speaker(s.sys) }, 18.0, if muted { on_pen(s) } else { pen(s, 0.92) })
-        }
-    }
+/// One of a few beside each other: only the chosen one has a ground.
+fn pick_look(mut v: ui.View<Msg>, s: State, on: bool, at: bool) -> ui.StyleId {
+    v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(if on { tone(s, 50u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, if on { 50u8 } else { 34u8 })), border_w: if at { 1.5 } else { 0.0 }, border: if at { .Some(accent(s)) } else { .None } })
 }
 fn controls_panel(mut v: ui.View<Msg>, s: State, q: f32) {
     // One fades out before the other fades in.
@@ -152,28 +130,17 @@ fn controls_panel(mut v: ui.View<Msg>, s: State, q: f32) {
     if s.direct || t > 0.5 { let t: f32 = if s.direct { 1.0 } else { t }; sub_panel(mut v, s, ui.clamp01(t * 2.0 - 1.0) * part(s, q, 0, 2)) } else { all_controls(mut v, s, q * ui.clamp01(1.0 - t * 2.0)) }
 }
 fn all_controls(mut v: ui.View<Msg>, s: State, q: f32) {
-    let w: f32 = 332.0
-    v.col("all", ui.Box { w: .Fixed(w + 28.0), gap: 8.0, pad: ui.Insets { left: 14.0, right: 14.0, top: 12.0, bottom: 14.0 } }) { mut v =>
-        let a0 = part(s, q, 0, 5)
-        v.row("head", ui.Box { w: .Fixed(w), h: .Fixed(40.0), align: .Center, pad: ui.Insets { left: 6.0, right: 0.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: a0 }) }) { mut v =>
-            line(mut v, "t", "Controls", 19.0, ui.FACE_SEMIBOLD, pen(s, 1.0))
-            v.space()
-            glyph(mut v, s, "all", "gear", "Settings of the bar", 34.0, 17.0, 0.85, .HomeTab { to: 2 })
-        }
-        let a1 = part(s, q, 1, 5)
-        v.row("cards", ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
-            radio_cards(mut v, s, a1)
-        }
-        volume_row(mut v, s, part(s, q, 2, 5))
-        if s.quick.bright != 0u32 {
-            v.row("light", ui.Box { w: .Fixed(w), h: .Fixed(46.0), style: v.style(ui.Style { opacity: part(s, q, 2, 5) }) }) { mut v =>
-                slider(mut v, s, "dim", "sun.max", "", s.quick.level, w, 46.0, 0.96) { to => .Quick { what: 0u32, to } }
-            }
-        }
+    frame(mut v, "all", SLIM) { mut v =>
+        head(mut v, s, "Controls", "", SUB_W, part(s, q, 0, 5)) { mut v => mini(mut v, s, "all", "gear", "Settings of the bar", .HomeTab { to: 2 }) }
+        radio_lines(mut v, s, part(s, q, 1, 5))
+        hair(mut v, s, "a", SUB_W)
+        let a = part(s, q, 2, 5)
+        if s.sys.fixed == 0u32 { volume_line(mut v, s, a) } else { v.col("out", ui.Box { w: .Fixed(SUB_W), style: v.style(ui.Style { opacity: a }) }) { mut v => output(mut v, s) } }
+        if s.quick.bright != 0u32 { level_line(mut v, s, "dim", a, "sun.max", "Brightness", s.quick.level, false, .None) { to => .Quick { what: 0u32, to } } }
         if s.quick.power != 0u32 { mode_row(mut v, s, part(s, q, 3, 5)) }
-        let a4 = part(s, q, 4, 5)
-        v.col("tiles", ui.Box { w: .Fixed(w), gap: 8.0, style: v.style(ui.Style { opacity: a4 }) }) { mut v =>
-            for r in 0..2u64 { v.row_ix(r, ui.Box { gap: 8.0 }) { mut v => for i in r * 4..r * 4 + 4 { tile(mut v, s, i) } } }
+        hair(mut v, s, "b", SUB_W)
+        v.col("tiles", ui.Box { w: .Fixed(SUB_W), gap: 4.0, style: v.style(ui.Style { opacity: part(s, q, 4, 5) }) }) { mut v =>
+            for r in 0..2u64 { v.row_ix(r, ui.Box { gap: 4.0 }) { mut v => for i in r * 4..r * 4 + 4 { tile(mut v, s, i) } } }
         }
     }
 }
@@ -199,11 +166,11 @@ fn greeting(hour: u16) -> str { if hour < 5u16 { "Good night" } else if hour < 1
 
 // ---- The bar ----
 
-const TRAY_ROW: f32 = 40.0
+const TRAY_ROW: f32 = LINE
 /// Rows that fit in the panel.
 const MANY: u64 = 16
 
-fn tray_height(s: State) -> f32 { 14.0 + 26.0 + 8.0 + std.num.min<u64>(s.tray.len(), MANY).to_f32() * TRAY_ROW + 12.0 }
+fn tray_height(s: State) -> f32 { 2.0 * BRIM + LINE + std.num.min<u64>(s.tray.len(), MANY).to_f32() * TRAY_ROW }
 
 /// Clicks go on to the program the icon belongs to: what they do is up to that.
 fn tray_input(mut v: ui.View<Msg>, id: u32) {
@@ -219,14 +186,14 @@ fn tray_input(mut v: ui.View<Msg>, id: u32) {
 }
 
 fn tray_panel(mut v: ui.View<Msg>, s: State, q: f32) {
-    v.col("all", ui.Box { w: .Fixed(320.0), pad: ui.Insets { left: 10.0, right: 10.0, top: 14.0, bottom: 12.0 } }) { mut v =>
-        v.row("head", ui.Box { w: .Fixed(300.0), h: .Fixed(34.0), pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { opacity: part(s, q, 0, 4) }) }) { mut v => line(mut v, "t", "Running in the background", 14.5, ui.FACE_SEMIBOLD, pen(s, 0.95)) }
+    frame(mut v, "all", SLIM) { mut v =>
+        head(mut v, s, "Background programs", "${s.tray.len()}", SLIM_IN, part(s, q, 0, 4), { mut _v => })
         for i in 0..std.num.min<u64>(s.tray.len(), MANY) {
-            let look = v.style(ui.Style { opacity: part(s, q, std.num.min<u64>(1 + i / 3, 3), 4), radius: 11.0, corners: .Squircle, hover_bg: .Some(pen(s, 0.11)), pressed_bg: .Some(pen(s, 0.18)) })
-            v.row_at("icon", s.tray[i].icon.id.to_u64(), ui.Box { w: .Fixed(300.0), h: .Fixed(TRAY_ROW), gap: 12.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
-                v.image("i", ui.Size { w: 20.0, h: 20.0 }, s.tray[i].image)
+            let look = line_look(mut v, s, part(s, q, std.num.min<u64>(1 + i / 3, 3), 4), false)
+            v.row_at("icon", s.tray[i].icon.id.to_u64(), ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(TRAY_ROW), gap: 10.0, align: .Center, pad: ui.Insets.xy(INSET, 0.0), style: look }) { mut v =>
+                v.image("i", ui.Size { w: 16.0, h: 16.0 }, s.tray[i].image)
                 v.describe_image(s.tray[i].tip)
-                v.row("t", ui.Box { w: .Fixed(246.0) }) { mut v => line(mut v, "t", if s.tray[i].tip.len() > 0 { s.tray[i].tip } else { "No name" }, 13.0, ui.FACE_MEDIUM, pen(s, if s.tray[i].tip.len() > 0 { 0.95 } else { 0.5 })) }
+                v.row("t", ui.Box { w: .Fill }) { mut v => line(mut v, "t", if s.tray[i].tip.len() > 0 { s.tray[i].tip } else { "No name" }, 12.5, ui.FACE_MEDIUM, pen(s, if s.tray[i].tip.len() > 0 { 0.9 } else { 0.5 })) }
             }
             tray_input(mut v, s.tray[i].icon.id)
         }

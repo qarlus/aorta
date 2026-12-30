@@ -28,12 +28,12 @@ pub extern service Net {
 /// What the controls show: all of them, or one thing.
 @derive(Copy, Eq) pub enum Sub { All, Wifi, Blue, Sound, Far }
 
-const SUB_W: f32 = 332.0
-const NET_ROW: f32 = 46.0
-const ASK_H: f32 = 86.0
+const SUB_W: f32 = SLIM_IN
+const NET_ROW: f32 = LINE
+const ASK_H: f32 = HAIR + 22.0 + 38.0 + 4.0
 
 fn pass_id() -> ui.Id {
-    ui.Id.root().child("root").child("all").child("bar").child("clock").child("island").child("panel").child("net").child("ask").child("c").child("line").child("box").child("pass")
+    ui.Id.root().child("root").child("all").child("bar").child("clock").child("island").child("panel").child("net").child("ask").child("line").child("box").child("pass")
 }
 
 fn sync_net(mut s: State) needs { Net } {
@@ -70,15 +70,17 @@ fn by_cable(s: State) -> bool { s.sys.wireless == 0u32 && s.network.len() > 0 }
 
 fn list_height(s: State) -> f32 {
     if s.sub_is == .Far { return far_height(s) }
+    if s.sub_is == .Blue && s.net.blue == 2u32 && s.blues.len() > 0 { return std.num.min<u64>(s.blues.len(), 10).to_f32() * NET_ROW }
     let near = if s.net.wifi == 2u32 { s.nets.len() } else { 0 }
     // The cable has a row of its own, above the networks or the reason why there are none.
     let rows = if s.sub_is == .Blue { if s.net.blue == 2u32 { s.blues.len() } else { 0 } } else if by_cable(s) { 1 + (if near == 0 { 3 } else { near }) } else { near }
-    std.num.clamp<f32>(rows.to_f32() * NET_ROW, NET_ROW * 3.0, NET_ROW * 8.0)
+    std.num.clamp<f32>(rows.to_f32() * NET_ROW, NET_ROW * (if near > 0 && s.sub_is != .Blue { 1.0 } else { 3.0 }), NET_ROW * 10.0)
 }
 fn sub_height(s: State) -> f32 {
+    let rest = 2.0 * BRIM + LINE
     if s.sub_is == .Far { if visited(s) is .Some(who) { return page_height(s, who.0, who.1) } }
-    if s.sub_is == .Sound { return 12.0 + 40.0 + 8.0 + sound_height(s) + 8.0 + 34.0 + 12.0 }
-    12.0 + 40.0 + 8.0 + list_height(s) + 16.0 + (if s.ask != 0u32 { ASK_H + 8.0 } else { 0.0 }) + 8.0 + 34.0 + 12.0
+    if s.sub_is == .Sound { return rest + sound_height(s) }
+    rest + list_height(s) + (if s.ask != 0u32 { ASK_H } else { 0.0 }) + 28.0
 }
 
 /// Three arcs above a dot, lit as far as the signal reaches.
@@ -96,60 +98,64 @@ fn waves(mut v: ui.View<Msg>, key: str, bars: u32, color: ui.Color) {
 fn words_button(mut v: ui.View<Msg>, s: State, key: str, text: str, lit: bool, move msg: Msg) { ringed_button(mut v, s, key, text, lit, ui.Color.clear(), msg.clone()) }
 /// `ring`: its edge, for where the arrows stand.
 fn ringed_button(mut v: ui.View<Msg>, s: State, key: str, text: str, lit: bool, ring: ui.Color, move msg: Msg) {
-    let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, border_w: 2.0, border: .Some(ring), bg: .Some(if lit { pen(s, 0.94) } else { tone(s, 44u8) }), hover_bg: .Some(if lit { pen(s, 1.0) } else { tone(s, 58u8) }), pressed_bg: .Some(if lit { pen(s, 0.8) } else { tone(s, 70u8) }) })
-    v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(11.0, 0.0), style: look }) { mut v =>
+    let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, border_w: 2.0, border: .Some(ring), bg: .Some(if lit { pen(s, 0.94) } else { tone(s, 38u8) }), hover_bg: .Some(if lit { pen(s, 1.0) } else { tone(s, 58u8) }), pressed_bg: .Some(if lit { pen(s, 0.8) } else { tone(s, 70u8) }) })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
         v.on_click(msg.clone())
         v.describe_click_label(text)
-        line(mut v, "t", text, 12.0, ui.FACE_MEDIUM, if lit { on_pen(s) } else { pen(s, 0.9) })
+        line(mut v, "t", text, 11.5, ui.FACE_MEDIUM, if lit { on_pen(s) } else { pen(s, 0.9) })
     }
 }
 
-/// What the arrows stand on.
-fn at_look(mut v: ui.View<Msg>, s: State, radius: f32) -> ui.StyleId { v.style(ui.Style { radius, corners: .Squircle, bg: .Some(lifted(s)), border_w: 1.5, border: .Some(accent(s)) }) }
-
-/// A row of either list: a sign, a name, a line below it, and room for a button.
-fn net_row(mut v: ui.View<Msg>, s: State, id: u32, lit: bool, name: str, under: str, w: f32, bad: bool, icon: |mut ui.View<Msg>, ui.Color| -> (), end: |mut ui.View<Msg>| -> (), click: Option<Msg>) {
+/// A line of a list: a sign, a name, a word on how it is, and what can be done. Coloured when it is `lit`.
+/// `deed`: a button that takes the place of the word while the pointer is there. Says whether it is.
+fn net_row(mut v: ui.View<Msg>, s: State, id: u32, lit: bool, name: str, brief: str, bad: bool, deed: str, icon: |mut ui.View<Msg>, ui.Color| -> (), end: |mut ui.View<Msg>| -> (), move go: Msg, click: Option<Msg>) -> bool {
     let at = stands(s, K_ROW + id.to_u64()) && !(s.sub == .Sound && id == 0u32)
-    let look = if at { at_look(mut v, s, 12.0) } else if click.is_some() { v.style(ui.Style { radius: 12.0, corners: .Squircle, hover_bg: .Some(pen(s, 0.07)), pressed_bg: .Some(pen(s, 0.12)) }) } else { v.style(ui.Style { radius: 12.0 }) }
-    v.row_at("row", id.to_u64(), ui.Box { w: .Fixed(SUB_W - 16.0), h: .Fixed(NET_ROW), gap: 10.0, align: .Center, pad: ui.Insets { left: 7.0, right: 8.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
+    let over = v.hover_within(v.id_at("row", id.to_u64())) || at
+    let look = line_look(mut v, s, 1.0, at)
+    v.row_at("row", id.to_u64(), ui.Box { w: .Fixed(SUB_W), h: .Fixed(NET_ROW), gap: 10.0, align: .Center, pad: ui.Insets { left: INSET, right: 4.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
         if click is .Some(m) {
             v.on_click(m.clone())
-            v.describe_click_label(name)
+            v.describe_click_label("${name}, ${brief}")
         }
-        let dot = v.style(ui.Style { corners: .Circle, bg: .Some(if lit { accent(s) } else { pen(s, 0.1) }) })
-        v.row("i", ui.Box { w: .Fixed(32.0), h: .Fixed(32.0), align: .Center, justify: .Center, style: dot }) { mut v => icon(mut v, if lit { snow(1.0) } else { pen(s, 0.85) }) }
-        v.col("t", ui.Box { w: .Fixed(w) }) { mut v =>
-            line(mut v, "n", name, 13.0, ui.FACE_MEDIUM, pen(s, 0.96))
-            if under.len() > 0 { line(mut v, "u", under, 11.5, 0u8, if bad { orange(s) } else { pen(s, 0.5) }) }
+        v.row("i", ui.Box { w: .Fixed(18.0), h: .Fixed(NET_ROW), align: .Center, justify: .Center }) { mut v => icon(mut v, if lit { accent(s) } else { pen(s, 0.5) }) }
+        v.row("n", ui.Box { w: .Fill }) { mut v => line(mut v, "n", name, 12.5, if lit { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, pen(s, if lit { 0.97 } else { 0.8 })) }
+        if over && deed.len() > 0 { words_button(mut v, s, "deed", deed, false, go.clone()) } else if brief.len() > 0 {
+            v.row("b", ui.Box { w: .Hug, max_w: 150.0, pad: ui.Insets { left: 0.0, right: 6.0, top: 0.0, bottom: 0.0 } }) { mut v => line(mut v, "b", brief, 11.5, 0u8, if bad { orange(s) } else { pen(s, 0.45) }) }
         }
-        v.space()
         end(mut v)
     }
+    over
 }
 
 fn cable_row(mut v: ui.View<Msg>, s: State) {
-    net_row(mut v, s, 0u32, true, s.network, if s.sys.online != 0u32 { "Connected by cable" } else { "Cable, no internet" }, 224.0, false, { mut v, color => sign(mut v, "i", "cable.connector", 15.0, color) }, { mut _v => }, .None)
+    let _ = net_row(mut v, s, 0u32, true, s.network, if s.sys.online != 0u32 { "Connected" } else { "No internet" }, s.sys.online == 0u32, "", { mut v, color => sign(mut v, "i", "cable.connector", 14.0, color) }, { mut _v => }, .None, .None)
 }
-fn wifi_row(mut v: ui.View<Msg>, s: State, i: u64) {
+/// How a network is, in full.
+fn wifi_text(s: State, n: NearInfo) -> str {
+    if n.state == 1u32 { "Connecting…" } else if n.state == 2u32 { if n.lock == 1u32 { "Couldn't connect. Is the password right?" } else { "Couldn't connect" } } else if n.connected != 0u32 { "Connected" } else if n.known != 0u32 { if s.net.blocked != 0u32 { "Saved, click to connect" } else { "Saved" } } else if n.lock == 0u32 { "Open to everyone" } else if n.lock == 2u32 { "Needs signing in" } else { "Needs a password" }
+}
+fn wifi_row(mut v: ui.View<Msg>, s: State, i: u64) -> bool {
     let n = s.nets[i].info
     let on = n.connected != 0u32
-    let under = if n.state == 1u32 { "Connecting…" } else if n.state == 2u32 { if n.lock == 1u32 { "Couldn't connect. Is the password right?" } else { "Couldn't connect" } } else if on { "Connected" } else if n.known != 0u32 { if s.net.blocked != 0u32 { "Saved, click to connect" } else { "Saved" } } else if n.lock == 0u32 { "Open to everyone" } else if n.lock == 2u32 { "Needs signing in" } else { "" }
+    let brief = if n.state == 1u32 { "Connecting…" } else if n.state == 2u32 { "Didn't connect" } else if on { "Connected" } else if n.known != 0u32 { "Saved" } else if n.lock == 0u32 { "Open" } else { "" }
     let click: Option<Msg> = if on || n.state == 1u32 { .None } else { .Some(.Join { id: n.id }) }
-    net_row(mut v, s, n.id, on, s.nets[i].name, under, if on { 150.0 } else { 224.0 }, n.state == 2u32, { mut v, color => waves(mut v, "w", n.bars, color) }, { mut v =>
-        if on { words_button(mut v, s, "off", "Disconnect", false, .Leave) } else if n.lock != 0u32 && n.known == 0u32 { sign(mut v, "lock", "lock", 11.0, pen(s, 0.4)) }
-    }, click)
+    net_row(mut v, s, n.id, on, s.nets[i].name, brief, n.state == 2u32, if on { "Disconnect" } else { "" }, { mut v, color => waves(mut v, "w", n.bars, color) }, { mut v =>
+        if !on && n.lock != 0u32 && n.known == 0u32 { v.row("lock", ui.Box { w: .Fixed(20.0), justify: .Center }) { mut v => sign(mut v, "lock", "lock", 11.0, pen(s, 0.4)) } }
+    }, .Leave, click)
 }
 
 fn blue_icon(kind: u32) -> str {
     if kind == 1u32 { "music.note" } else if kind == 2u32 { "speaker.wave.2" } else if kind == 3u32 { "keyboard" } else if kind == 4u32 { "computermouse" } else if kind == 6u32 { "display" } else { "bluetooth" }
 }
-fn blue_row(mut v: ui.View<Msg>, s: State, i: u64) {
+fn blue_text(b: BlueInfo) -> str {
+    let on = b.connected != 0u32
+    if b.state == 1u32 { if on { "Disconnecting…" } else { "Connecting…" } } else if b.state == 2u32 { if on { "Couldn't disconnect" } else { "Not found. Is it on?" } } else if on && b.battery <= 100u32 { "Connected, ${b.battery}% battery" } else if on { "Connected" } else if b.sound == 0u32 { "Connects when you use it" } else { "Not connected" }
+}
+fn blue_row(mut v: ui.View<Msg>, s: State, i: u64) -> bool {
     let b = s.blues[i].info
     let on = b.connected != 0u32
-    let under = if b.state == 1u32 { if on { "Disconnecting…" } else { "Connecting…" } } else if b.state == 2u32 { if on { "Couldn't disconnect" } else { "Not found. Is it on?" } } else if on && b.battery <= 100u32 { "Connected, ${b.battery}% battery" } else if on { "Connected" } else if b.sound == 0u32 { "Connects when you use it" } else { "Not connected" }
-    net_row(mut v, s, b.id, on, s.blues[i].name, under, if b.sound != 0u32 && b.state != 1u32 { 150.0 } else { 224.0 }, b.state == 2u32, { mut v, color => sign(mut v, "i", blue_icon(b.kind), 15.0, color) }, { mut v =>
-        if b.sound != 0u32 && b.state != 1u32 { words_button(mut v, s, "go", if on { "Disconnect" } else { "Connect" }, false, .Link { id: b.id, on: !on }) }
-    }, .None)
+    let brief = if b.state != 0u32 { blue_text(b) } else if on && b.battery <= 100u32 { "${b.battery}%" } else if on { "Connected" } else { "" }
+    net_row(mut v, s, b.id, on, s.blues[i].name, brief, b.state == 2u32, if b.sound != 0u32 && b.state != 1u32 { if on { "Disconnect" } else { "Connect" } } else { "" }, { mut v, color => sign(mut v, "i", blue_icon(b.kind), 14.0, color) }, { mut _v => }, .Link { id: b.id, on: !on }, .None)
 }
 
 /// The password, as dots that sit where the letters are, so that the caret is where it seems to be.
@@ -157,7 +163,7 @@ fn pass_field(mut v: ui.View<Msg>, s: State, hint: str, w: f32) {
     let empty = s.pass.len() == 0
     let hide = !empty && !s.pass_shown
     v.stack("box", ui.Box { w: .Fixed(w), h: .Fixed(34.0) }) { mut v =>
-        let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(lifted(s)), hover_bg: .Some(lifted(s)), pressed_bg: .Some(lifted(s)), color: .Some(if hide { ui.Color.clear() } else { pen(s, if empty { 0.5 } else { 0.97 }) }), caret_ink: .Some(pen(s, 1.0)), font: ui.Font.sized(13.0, 0u8), pad: ui.Insets.xy(12.0, 7.0) })
+        let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(tone(s, 30u8)), hover_bg: .Some(tone(s, 38u8)), pressed_bg: .Some(tone(s, 38u8)), color: .Some(if hide { ui.Color.clear() } else { pen(s, if empty { 0.5 } else { 0.97 }) }), caret_ink: .Some(pen(s, 1.0)), font: ui.Font.sized(12.5, 0u8), pad: ui.Insets.xy(INSET, 8.0) })
         v.field("pass", hint, s.pass, ui.FieldSpec { w: .Fixed(w), h: .Fixed(34.0), style: look }) { move text => .Pass { text: move text } }
         v.on_key(.Enter, ui.Mods {}, .PassGo)
         if hide {
@@ -170,7 +176,7 @@ fn pass_field(mut v: ui.View<Msg>, s: State, hint: str, w: f32) {
                 // To the end of the letter.
                 while at < bytes.len() && (bytes[at] & 192u8) == 128u8 { at += 1 }
                 let to = v.measure_text(s.pass[0..at], font)
-                let x = 12.0 + (from + to) / 2.0 - 2.5
+                let x = INSET + (from + to) / 2.0 - 2.5
                 from = to
                 if x > w - 16.0 { break }
                 v.col_ix(at, ui.Box { w: .Fixed(w), h: .Fixed(34.0), justify: .Center, pad: ui.Insets { left: x, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v => v.rect("d", ui.Box { w: .Fixed(5.0), h: .Fixed(5.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(pen(s, 0.95)) }) }) }
@@ -179,20 +185,32 @@ fn pass_field(mut v: ui.View<Msg>, s: State, hint: str, w: f32) {
     }
 }
 
-/// The way back to all controls, unless this was opened by itself, and what it is.
-fn sub_head(mut v: ui.View<Msg>, s: State, name: str, end: |mut ui.View<Msg>| -> ()) {
-    v.row("head", ui.Box { w: .Fixed(SUB_W), h: .Fixed(40.0), gap: 6.0, align: .Center, pad: ui.Insets { left: if s.direct { 6.0 } else { 0.0 }, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
-        if !s.direct { glyph(mut v, s, "back", "chevron.left", "Back to the controls", 32.0, 13.0, 0.9, .Sub { to: .All }) }
-        line(mut v, "t", name, 19.0, ui.FACE_SEMIBOLD, pen(s, 1.0))
-        v.space()
-        end(mut v)
+/// What this is, and the way back to all controls unless it was opened by itself.
+fn sub_head(mut v: ui.View<Msg>, s: State, name: str, more: str, end: |mut ui.View<Msg>| -> ()) {
+    if s.direct { head(mut v, s, name, more, SUB_W, 1.0) { mut v => end(mut v) } } else { back_head(mut v, s, name, more, "Back to the controls", .Sub { to: .All }) { mut v => end(mut v) } }
+}
+fn back_head(mut v: ui.View<Msg>, s: State, name: str, more: str, label: str, move to: Msg, end: |mut ui.View<Msg>| -> ()) {
+    v.row("back", ui.Box { w: .Fixed(SUB_W), h: .Fixed(LINE), align: .Center, pad: ui.Insets { left: 3.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+        mini(mut v, s, "b", "chevron.left", label, to.clone())
+        v.row("in", ui.Box { w: .Fixed(SUB_W - 35.0), h: .Fixed(LINE), pad: ui.Insets.all(0.0) }) { mut v => head(mut v, s, name, more, SUB_W - 29.0, 1.0) { mut v => end(mut v) } }
+    }
+}
+/// The switch of a radio, or of Tailscale.
+fn head_switch(mut v: ui.View<Msg>, s: State, key: str, label: str, on: bool, move msg: Msg) {
+    v.row("power", ui.Box { w: .Fixed(SWITCH_W + 8.0), h: .Fixed(LINE), align: .Center, justify: .Center }) { mut v =>
+        v.on_click(msg.clone())
+        v.describe_click_label("${label}: ${if on { "on" } else { "off" }}")
+        switch(mut v, s, key, on)
     }
 }
 fn sub_panel(mut v: ui.View<Msg>, s: State, a: f32) {
     if s.sub_is == .Sound { sound_panel(mut v, s, a) } else if s.sub_is == .Far { far_panel(mut v, s, a) } else { net_panel(mut v, s, a) }
 }
 fn sub_box(mut v: ui.View<Msg>, key: str, a: f32, body: |mut ui.View<Msg>| -> ()) {
-    v.col(key, ui.Box { w: .Fixed(SUB_W + 28.0), gap: 8.0, pad: ui.Insets { left: 14.0, right: 14.0, top: 12.0, bottom: 12.0 }, style: v.style(ui.Style { opacity: std.num.max<f32>(a, 0.02) }) }) { mut v => body(mut v) }
+    v.col(key, ui.Box { w: .Fixed(SLIM), pad: ui.Insets.all(BRIM), style: v.style(ui.Style { opacity: std.num.max<f32>(a, 0.02) }) }) { mut v => body(mut v) }
+}
+fn foot_words(mut v: ui.View<Msg>, s: State, text: str, bad: bool) {
+    v.row("say", ui.Box { w: .Fill }) { mut v => line(mut v, "t", text, 11.5, 0u8, if bad { orange(s) } else { pen(s, 0.5) }) }
 }
 /// Networks or Bluetooth devices, with the radio's switch on the right.
 fn net_panel(mut v: ui.View<Msg>, s: State, a: f32) {
@@ -200,26 +218,23 @@ fn net_panel(mut v: ui.View<Msg>, s: State, a: f32) {
     let radio = if blue { s.net.blue } else { s.net.wifi }
     let h = list_height(s)
     sub_box(mut v, "net", a) { mut v =>
-        sub_head(mut v, s, if blue { "Bluetooth" } else { "Network" }) { mut v =>
-            if radio != 0u32 {
-                if !blue { line(mut v, "of", "Wi-Fi", 12.5, ui.FACE_MEDIUM, pen(s, 0.6)) }
-                v.row("power", ui.Box { w: .Fixed(42.0), h: .Fixed(24.0) }) { mut v =>
-                    v.on_click(.Radio { blue, on: radio != 2u32 })
-                    v.describe_click_label("${if blue { "Bluetooth" } else { "Wi-Fi" }}: ${if radio == 2u32 { "on" } else { "off" }}")
-                    switch(mut v, s, if blue { "blue" } else { "wifi" }, radio == 2u32)
-                }
-            }
+        sub_head(mut v, s, if blue { "Bluetooth" } else { "Network" }, "") { mut v =>
+            if !blue && radio != 0u32 { line(mut v, "of", "Wi-Fi", 11.5, 0u8, pen(s, 0.5)) }
+            if radio != 0u32 { head_switch(mut v, s, if blue { "blue" } else { "wifi" }, if blue { "Bluetooth" } else { "Wi-Fi" }, radio == 2u32, .Radio { blue, on: radio != 2u32 }) }
+            if blue { mini(mut v, s, "more", "plus", "Add a device", .Act { what: 2u32 }) } else { mini(mut v, s, "more", "gear", "Windows settings", .Act { what: 12u32 }) }
         }
-        v.col("card", ui.Box { w: .Fixed(SUB_W), h: .Fixed(h + 16.0), pad: ui.Insets.all(8.0), style: v.style(ui.Style { radius: 18.0, corners: .Squircle, bg: .Some(card_color(s)) }) }) { mut v =>
-            let w = SUB_W - 16.0
-            let cable = !blue && by_cable(s)
-            // With networks to see it scrolls along with them.
-            let alone = cable && (radio != 2u32 || s.nets.len() == 0)
+        // More about the one the pointer is on.
+        let more = ""
+        let w = SUB_W
+        let cable = !blue && by_cable(s)
+        // With networks to see it scrolls along with them.
+        let alone = cable && (radio != 2u32 || s.nets.len() == 0)
+        v.col("list", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
             let h = if alone { h - NET_ROW } else { h }
             if alone { cable_row(mut v, s) }
             if blue {
-                if radio == 0u32 { nothing(mut v, s, "bluetooth", "No Bluetooth", "This PC has none", w, h) } else if radio == 1u32 { nothing(mut v, s, "bluetooth", "Bluetooth is off", "Switch it on to see your devices", w, h) } else if s.blues.len() == 0 { nothing(mut v, s, "bluetooth", "No devices yet", "Add one in the Windows settings", w, h) } else {
-                    v.scroll("list", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v => for i in 0..s.blues.len() { blue_row(mut v, s, i) } }
+                if radio == 0u32 { nothing(mut v, s, "bluetooth", "No Bluetooth", "This PC has none", w, h) } else if radio == 1u32 { nothing(mut v, s, "bluetooth", "Bluetooth is off", "Switch it on to see your devices", w, h) } else if s.blues.len() == 0 { nothing(mut v, s, "bluetooth", "No devices yet", "Add one with the plus above", w, h) } else {
+                    v.scroll("list", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v => for i in 0..s.blues.len() { if blue_row(mut v, s, i) { more = blue_text(s.blues[i].info) } } }
                 }
             } else if radio == 0u32 { nothing(mut v, s, "wifi.slash", "No Wi-Fi", "This PC has none", w, h) } else if radio == 1u32 {
                 nothing(mut v, s, "wifi.slash", "Wi-Fi is off", "Switch it on to see networks", w, h)
@@ -228,63 +243,61 @@ fn net_panel(mut v: ui.View<Msg>, s: State, a: f32) {
             } else {
                 v.scroll("list", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
                     if cable { cable_row(mut v, s) }
-                    for i in 0..s.nets.len() { wifi_row(mut v, s, i) }
+                    for i in 0..s.nets.len() { if wifi_row(mut v, s, i) { more = wifi_text(s, s.nets[i].info) } }
                 }
             }
         }
         let at = net_at(s, s.ask)
         if s.ask != 0u32 && at < s.nets.len() {
-            card(mut v, s, "ask", 1.0, .Fixed(SUB_W), ASK_H, 10.0, card_color(s)) { mut v =>
-                v.row("for", ui.Box { w: .Fixed(SUB_W - 20.0), h: .Fixed(24.0), pad: ui.Insets.xy(4.0, 0.0) }) { mut v => line(mut v, "t", "Password for ${s.nets[at].name}", 12.5, ui.FACE_MEDIUM, pen(s, 0.75)) }
-                v.row("line", ui.Box { w: .Fixed(SUB_W - 20.0), h: .Fixed(42.0), gap: 6.0, align: .Center }) { mut v =>
-                    pass_field(mut v, s, "Password", 206.0)
-                    glyph(mut v, s, "eye", if s.pass_shown { "eye.slash" } else { "eye" }, if s.pass_shown { "Hide the password" } else { "Show the password" }, 30.0, 13.0, 0.8, .PassShow)
+            v.col("ask", ui.Box { w: .Fixed(w), h: .Fixed(ASK_H) }) { mut v =>
+                hair(mut v, s, "r", w)
+                v.row("for", ui.Box { w: .Fixed(w), h: .Fixed(22.0), align: .Center, pad: ui.Insets.xy(INSET, 0.0) }) { mut v => line(mut v, "t", "Password for ${s.nets[at].name}", 11.5, ui.FACE_MEDIUM, pen(s, 0.7)) }
+                v.row("line", ui.Box { w: .Fixed(w), h: .Fixed(38.0), gap: 4.0, align: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+                    pass_field(mut v, s, "Password", 204.0)
+                    mini(mut v, s, "eye", if s.pass_shown { "eye.slash" } else { "eye" }, if s.pass_shown { "Hide the password" } else { "Show the password" }, .PassShow)
                     words_button(mut v, s, "go", "Join", s.pass.len() >= 8, .PassGo)
                 }
             }
         }
-        v.row("foot", ui.Box { w: .Fixed(SUB_W), h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-            if !blue && s.net.scanning != 0u32 && s.nets.len() > 0 { line(mut v, "look", "Looking around…", 12.0, 0u8, pen(s, 0.45)) }
-            let hidden = !blue && s.net.wifi == 2u32 && s.net.blocked != 0u32
-            if hidden { line(mut v, "why", "Only saved ones: location is off", 12.0, 0u8, pen(s, 0.45)) }
-            v.space()
-            words_button(mut v, s, "more", if hidden { "All networks" } else if blue { "Add a device" } else { "Windows settings" }, false, .Act { what: if hidden { 0u32 } else if blue { 2u32 } else { 12u32 } })
+        let hidden = !blue && s.net.wifi == 2u32 && s.net.blocked != 0u32
+        let some: u64 = 0
+        for b in s.blues { if b.info.connected != 0u32 { some += 1 } }
+        foot(mut v, s, w, 1.0) { mut v =>
+            foot_words(mut v, s, if more.len() > 0 { more } else if blue { if radio == 2u32 && s.blues.len() > 0 { if some == 0 { "None connected" } else { "${some} connected" } } else { "" } } else if s.net.scanning != 0u32 && s.nets.len() > 0 { "Looking around…" } else if hidden { "Only saved ones: location is off" } else if s.sys.online != 0u32 { "Online" } else { "No internet" }, false)
+            if hidden { words_button(mut v, s, "more", "All networks", false, .Act { what: 0u32 }) }
         }
     }
 }
 
-/// A card of the controls for a radio: the round sign switches it, the rest opens the list.
-fn radio_card(mut v: ui.View<Msg>, s: State, key: str, a: f32, icon: str, title: str, under: str, lit: bool, flip: Option<Msg>, move open: Msg) {
-    card_at(mut v, s, key, a, .Fixed(162.0), 62.0, 11.0, stands(s, if key == "blue" { K_BLUE } else { K_WIFI })) { mut v =>
+/// A line of the controls for a radio: its sign switches it, the rest opens the list.
+fn radio_line(mut v: ui.View<Msg>, s: State, key: str, a: f32, icon: str, title: str, under: str, lit: bool, flip: Option<Msg>, move open: Msg) {
+    let look = line_look(mut v, s, a, stands(s, if key == "blue" { K_BLUE } else { K_WIFI }))
+    v.row(key, ui.Box { w: .Fixed(SUB_W), h: .Fixed(LINE), gap: 6.0, align: .Center, pad: ui.Insets { left: 5.0, right: INSET, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
         v.on_click(open.clone())
         v.describe_click_label("${title}, ${under}")
-        v.row("in", ui.Box { h: .Fill, gap: 10.0, align: .Center }) { mut v =>
-            let dot = v.style(ui.Style { corners: .Circle, bg: .Some(if lit { accent(s) } else { pen(s, 0.14) }), color: .Some(pen(s, 1.0)), hover_opacity: if flip.is_some() { .Some(0.8) } else { .None } })
-            v.row("dot", ui.Box { w: .Fixed(38.0), h: .Fixed(38.0), align: .Center, justify: .Center, style: dot }) { mut v =>
-                if flip is .Some(m) {
-                    v.on_click(m.clone())
-                    v.describe_click_label("${if key == "blue" { "Bluetooth" } else { "Wi-Fi" }}: ${if lit { "on" } else { "off" }}")
-                }
-                sign(mut v, "i", icon, 17.0, if lit { snow(1.0) } else { pen(s, 1.0) })
+        let dot = if flip.is_some() { v.style(ui.Style { corners: .Circle, hover_bg: .Some(tone(s, 58u8)), pressed_bg: .Some(tone(s, 70u8)) }) } else { v.style(ui.Style { corners: .Circle }) }
+        v.row("dot", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center, style: dot }) { mut v =>
+            if flip is .Some(m) {
+                v.on_click(m.clone())
+                v.describe_click_label("${if key == "blue" { "Bluetooth" } else { "Wi-Fi" }}: ${if lit { "on" } else { "off" }}")
             }
-            v.col("text", ui.Box { w: .Fixed(80.0) }) { mut v =>
-                line(mut v, "t", title, 13.0, ui.FACE_SEMIBOLD, pen(s, 1.0))
-                line(mut v, "u", under, 12.0, 0u8, pen(s, 0.55))
-            }
-            sign(mut v, "more", "chevron.right", 8.0, pen(s, 0.35))
+            sign(mut v, "i", icon, 15.0, if lit { accent(s) } else { pen(s, 0.5) })
         }
+        v.row("t", ui.Box { w: .Fill }) { mut v => line(mut v, "t", title, 12.5, ui.FACE_MEDIUM, pen(s, 0.97)) }
+        v.row("u", ui.Box { w: .Hug, max_w: 130.0 }) { mut v => line(mut v, "u", under, 11.5, 0u8, pen(s, 0.5)) }
+        sign(mut v, "more", "chevron.right", 8.0, pen(s, 0.35))
     }
 }
 
-fn radio_cards(mut v: ui.View<Msg>, s: State, a: f32) {
+fn radio_lines(mut v: ui.View<Msg>, s: State, a: f32) {
     let open: Msg = if s.net.wifi == 0u32 { .Act { what: 0u32 } } else { .Sub { to: .Wifi } }
-    if s.network.len() > 0 { radio_card(mut v, s, "net", a, net_icon(s), s.network, if s.sys.online != 0u32 { "Connected" } else { "No internet" }, s.sys.online != 0u32, if by_cable(s) || s.net.wifi == 0u32 { .None } else { .Some(.Radio { blue: false, on: false }) }, move open) } else {
+    if s.network.len() > 0 { radio_line(mut v, s, "net", a, net_icon(s), s.network, if s.sys.online != 0u32 { "Connected" } else { "No internet" }, s.sys.online != 0u32, if by_cable(s) || s.net.wifi == 0u32 { .None } else { .Some(.Radio { blue: false, on: false }) }, move open) } else {
         let on = s.net.wifi == 2u32
-        radio_card(mut v, s, "net", a, if on { "wifi" } else { "wifi.slash" }, if s.net.wifi == 0u32 { "Network" } else { "Wi-Fi" }, if on { "Not connected" } else if s.net.wifi == 0u32 { "No internet" } else { "Off" }, on, if s.net.wifi == 0u32 { .None } else { .Some(.Radio { blue: false, on: !on }) }, move open)
+        radio_line(mut v, s, "net", a, if on { "wifi" } else { "wifi.slash" }, if s.net.wifi == 0u32 { "Network" } else { "Wi-Fi" }, if on { "Not connected" } else if s.net.wifi == 0u32 { "No internet" } else { "Off" }, on, if s.net.wifi == 0u32 { .None } else { .Some(.Radio { blue: false, on: !on }) }, move open)
     }
     let on = s.net.blue == 2u32
     let some: u64 = 0
     for b in s.blues { if b.info.connected != 0u32 { some += 1 } }
     let under = if s.net.blue == 0u32 { "Not there" } else if !on { "Off" } else if some == 0 { "On" } else if some == 1 { s.blues[0].name.clone() } else { "${some} connected" }
-    radio_card(mut v, s, "blue", a, "bluetooth", "Bluetooth", under, on, if s.net.blue == 0u32 { .None } else { .Some(.Radio { blue: true, on: !on }) }, if s.net.blue == 0u32 { .Act { what: 2u32 } } else { .Sub { to: .Blue } })
+    radio_line(mut v, s, "blue", a, "bluetooth", "Bluetooth", under, on, if s.net.blue == 0u32 { .None } else { .Some(.Radio { blue: true, on: !on }) }, if s.net.blue == 0u32 { .Act { what: 2u32 } } else { .Sub { to: .Blue } })
 }

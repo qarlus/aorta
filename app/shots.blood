@@ -104,8 +104,8 @@ fn hand_out(mut v: ui.View<Msg>, s: State, move out: Msg, move msg: Msg) {
     }
 }
 
-const SHOT_W: f32 = 400.0
-const SHOT_IN: f32 = SHOT_W - 32.0
+const SHOT_IN: f32 = 368.0
+const SHOT_W: f32 = SHOT_IN + 2.0 * BRIM
 /// How large the picture is on the card, and the room it has there.
 fn shot_drawn(i: ShotInfo) -> (f32, f32) { (std.f32.round(i.big_w.to_f32() / i.dots), std.f32.round(i.big_h.to_f32() / i.dots)) }
 fn shot_room(i: ShotInfo) -> f32 { let (_w, h) = shot_drawn(i); std.num.max<f32>(h, 90.0) }
@@ -113,15 +113,15 @@ fn shot_room(i: ShotInfo) -> f32 { let (_w, h) = shot_drawn(i); std.num.max<f32>
 fn shot_others(s: State) -> bool { s.shots.len() > (if shot_place(s, s.shot) < s.shots.len() { 1 } else { 0 }) }
 fn shot_height(s: State) -> f32 {
     let room: f32 = if shot_with(s, s.shot) is .Some(i) { shot_room(i) } else { 90.0 }
-    16.0 + 36.0 + 12.0 + room + (if shot_others(s) { 12.0 + 52.0 } else { 0.0 }) + 12.0 + 32.0 + 14.0
+    2.0 * BRIM + LINE + room + (if shot_others(s) { 8.0 + 52.0 } else { 0.0 }) + 6.0 + LINE
 }
 fn shot_button(mut v: ui.View<Msg>, s: State, key: str, icon: str, label: str, w: f32, move msg: Msg) {
-    let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(card_color(s)), hover_bg: .Some(lifted(s)), pressed_bg: .Some(tone(s, 58u8)) })
+    let look = line_look(mut v, s, 1.0, false)
     v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(32.0), gap: 7.0, align: .Center, justify: .Center, style: look }) { mut v =>
         v.on_click(msg.clone())
         v.describe_click_label(label)
-        sign(mut v, "i", icon, 13.0, pen(s, 0.9))
-        if w > 40.0 { line(mut v, "t", label, 12.5, ui.FACE_MEDIUM, pen(s, 0.95)) }
+        sign(mut v, "i", icon, 13.0, pen(s, 0.8))
+        if w > 40.0 { line(mut v, "t", label, 12.0, ui.FACE_MEDIUM, pen(s, 0.9)) }
     }
 }
 fn shot_panel(mut v: ui.View<Msg>, s: State, q: f32) {
@@ -133,31 +133,24 @@ fn shot_panel(mut v: ui.View<Msg>, s: State, q: f32) {
     let b = part(s, q, 1, 2)
     let room = shot_room(i)
     let (w, h) = shot_drawn(i)
-    v.col("shot", ui.Box { w: .Fixed(SHOT_W), pad: ui.Insets { left: 16.0, right: 16.0, top: 16.0, bottom: 0.0 } }) { mut v =>
-        v.row("head", ui.Box { w: .Fixed(SHOT_IN), h: .Fixed(36.0), align: .Center, style: v.style(ui.Style { opacity: a }) }) { mut v =>
-            v.col("t", ui.Box { w: .Fixed(SHOT_IN - 40.0), gap: 1.0 }) { mut v =>
-                line(mut v, "t", if loose { "Picture" } else { "Screenshot" }, 15.0, ui.FACE_SEMIBOLD, pen(s, 1.0))
-                line(mut v, "w", "${shot_size(i)}  ·  ${ago(i.minutes)}  ·  ${if i.saved != 0u32 { "drag it anywhere" } else { "copied, but it couldn't be saved" }}", 11.5, 0u8, pen(s, 0.5))
-            }
-            v.space()
-            glyph(mut v, s, "x", "xmark", if id == s.look.id { "Back to Home" } else { "Put it away. The file stays" }, 28.0, 11.0, 0.7, .Shot { id, what: SHOT_FORGET })
-        }
-        v.row("picture", ui.Box { w: .Fixed(SHOT_IN), h: .Fixed(12.0 + room), align: .End, justify: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: 12.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: a }) }) { mut v =>
-            v.row("p", ui.Box { w: .Fixed(SHOT_IN), h: .Fixed(room), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 12.0, bg: .Some(card_color(s)), clip_children: true }) }) { mut v =>
+    frame(mut v, "shot", SHOT_W) { mut v =>
+        head(mut v, s, if loose { "Picture" } else { "Screenshot" }, "${shot_size(i)} · ${ago(i.minutes)} · ${if i.saved != 0u32 { "drag it anywhere" } else { "copied, but not saved" }}", SHOT_IN, a) { mut v => mini(mut v, s, "x", "xmark", if id == s.look.id { "Back to Home" } else { "Put it away. The file stays" }, .Shot { id, what: SHOT_FORGET }) }
+        v.row("picture", ui.Box { w: .Fixed(SHOT_IN), h: .Fixed(room), justify: .Center, style: v.style(ui.Style { opacity: a }) }) { mut v =>
+            v.row("p", ui.Box { w: .Fixed(SHOT_IN), h: .Fixed(room), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 13.0, bg: .Some(tone(s, 22u8)), clip_children: true }) }) { mut v =>
                 if i.saved != 0u32 {
                     v.on_click(.Shot { id, what: SHOT_OPEN })
                     hand_out(mut v, s, .ShotDrag { id }, .Shot { id, what: SHOT_OPEN })
                     v.describe_click_label("Open the screenshot, or drag it into a program")
                 }
-                if !s.shot_big.is_none() && s.shot_big_of == id { v.image_styled("i", ui.Size { w, h }, s.shot_big, v.style(ui.Style { radius: if w > SHOT_IN - 1.0 || h > room - 1.0 { 12.0 } else { 4.0 } })) }
+                if !s.shot_big.is_none() && s.shot_big_of == id { v.image_styled("i", ui.Size { w, h }, s.shot_big, v.style(ui.Style { radius: if w > SHOT_IN - 1.0 || h > room - 1.0 { 13.0 } else { 4.0 } })) }
             }
         }
         if shot_others(s) {
-            v.row("all", ui.Box { w: .Fixed(SHOT_IN), h: .Fixed(64.0), gap: 8.0, align: .End, style: v.style(ui.Style { opacity: b }) }) { mut v =>
+            v.row("all", ui.Box { w: .Fixed(SHOT_IN), h: .Fixed(60.0), gap: 8.0, align: .End, style: v.style(ui.Style { opacity: b }) }) { mut v =>
                 for k in 0..s.shots.len() {
                     let o = s.shots[k].info
                     let on = o.id == id
-                    let look = v.style(ui.Style { radius: 9.0, bg: .Some(card_color(s)), border_w: if on { 2.0 } else { 1.0 }, border: .Some(if on { accent(s) } else { rim(s) }), hover_opacity: .Some(0.85), clip_children: true })
+                    let look = v.style(ui.Style { radius: 9.0, bg: .Some(tone(s, 22u8)), border_w: if on { 2.0 } else { 1.0 }, border: .Some(if on { accent(s) } else { rim(s) }), hover_opacity: .Some(0.85), clip_children: true })
                     v.row_at("one", o.id.to_u64(), ui.Box { w: .Fixed(86.0), h: .Fixed(52.0), align: .Center, justify: .Center, style: look }) { mut v =>
                         v.on_click(.ShotPick { id: o.id })
                         if o.saved != 0u32 { hand_out(mut v, s, .ShotDrag { id: o.id }, .ShotPick { id: o.id }) }
@@ -167,12 +160,12 @@ fn shot_panel(mut v: ui.View<Msg>, s: State, q: f32) {
                 }
             }
         }
-        v.row("do", ui.Box { w: .Fixed(SHOT_IN), h: .Fixed(44.0), gap: 8.0, align: .End, style: v.style(ui.Style { opacity: b }) }) { mut v =>
+        v.row("do", ui.Box { w: .Fixed(SHOT_IN), h: .Fixed(6.0 + LINE), align: .End, style: v.style(ui.Style { opacity: b }) }) { mut v =>
             if i.saved != 0u32 {
-                shot_button(mut v, s, "copy", "doc.on.doc", "Copy", 101.0, .Shot { id, what: SHOT_COPY })
-                shot_button(mut v, s, "edit", "pencil", "Edit", 101.0, .Shot { id, what: SHOT_EDIT })
+                shot_button(mut v, s, "copy", "doc.on.doc", "Copy", 109.0, .Shot { id, what: SHOT_COPY })
+                shot_button(mut v, s, "edit", "pencil", "Edit", 109.0, .Shot { id, what: SHOT_EDIT })
                 if loose { shot_button(mut v, s, "save", "square.and.arrow.down", "Save", 150.0, .Shot { id, what: SHOT_SAVE }) } else {
-                    shot_button(mut v, s, "where", "folder", "Folder", 102.0, .Shot { id, what: SHOT_FOLDER })
+                    shot_button(mut v, s, "where", "folder", "Folder", 110.0, .Shot { id, what: SHOT_FOLDER })
                     shot_button(mut v, s, "bin", "trash", "Delete", 40.0, .Shot { id, what: SHOT_DELETE })
                 }
             }

@@ -58,12 +58,12 @@ fn rest_of(mut v: ui.View<Msg>, s: State, k: u64) -> f32 {
 fn size_of(mut v: ui.View<Msg>, s: State, k: u64) -> ui.Size {
     if k == B_START { return ui.Size { w: START_W, h: start_height() } }
     if k == B_HOME { return if panel_of(s, k) == .Shot { ui.Size { w: SHOT_W, h: shot_height(s) } } else if panel_of(s, k) == .Answer { ui.Size { w: ANSWER_W, h: answer_height(mut v, s) } } else { ui.Size { w: HOME_W, h: HOME_H } } }
-    if k == B_MUSIC { return ui.Size { w: 340.0, h: if s.song[1] > 0.0 { 526.0 } else { 486.0 } } }
-    if k == B_AI { return ui.Size { w: AI_W, h: ai_height(s) } }
-    if k == B_T3 { return ui.Size { w: T3_W, h: t3_height(s) } }
-    if k == B_TALK { return ui.Size { w: VOICE_W, h: voice_height(s) } }
-    if k == B_TRAY { return ui.Size { w: 320.0, h: tray_height(s) } }
-    if s.clock_is == .Controls { ui.Size { w: 360.0, h: controls_height(s) } } else if s.clock_is == .Weather { ui.Size { w: SKY_W, h: SKY_H } } else { ui.Size { w: DAYS_W, h: DAYS_H } }
+    if k == B_MUSIC { return ui.Size { w: SLIM, h: if s.song[1] > 0.0 { 458.0 } else { 422.0 } } }
+    if k == B_AI { return ui.Size { w: SLIM, h: ai_height(s) } }
+    if k == B_T3 { return ui.Size { w: SLIM, h: t3_height(s) } }
+    if k == B_TALK { return ui.Size { w: SLIM, h: voice_height(s) } }
+    if k == B_TRAY { return ui.Size { w: SLIM, h: tray_height(s) } }
+    if s.clock_is == .Controls { ui.Size { w: SLIM, h: controls_height(s) } } else if s.clock_is == .Weather { ui.Size { w: SLIM, h: SKY_H } } else { ui.Size { w: SLIM, h: days_height(s) } }
 }
 
 fn shape(mut v: ui.View<Msg>, s: State, k: u64, to: f32) -> Shape {
@@ -79,7 +79,7 @@ fn shape(mut v: ui.View<Msg>, s: State, k: u64, to: f32) -> Shape {
     let full = points(mut v, "${key}.full", size.w)
     let low = pill_high(s)
     let h = low + (high - low) * p
-    Shape { rest, w: rest + (full - rest) * p, h, r: std.num.min<f32>(low / 2.0 + (26.0 - low / 2.0) * ui.clamp01(p), h / 2.0), q, high, full: size.w }
+    Shape { rest, w: rest + (full - rest) * p, h, r: std.num.min<f32>(low / 2.0 + (20.0 - low / 2.0) * ui.clamp01(p), h / 2.0), q, high, full: size.w }
 }
 
 fn pull(s: State, p: Place, e: ui.DragEvent, done: bool) -> Msg {

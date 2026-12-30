@@ -78,15 +78,14 @@ fn greyish(s: State, c: u8) -> ui.Color {
     ui.Color.srgb(c, c, c + 4u8, 1.0)
 }
 fn rim(s: State) -> ui.Color { greyish(s, if is_light(s) { 212u8 } else { 44u8 }) }
-fn lifted(s: State) -> ui.Color { greyish(s, if is_light(s) { 226u8 } else { 46u8 }) }
 /// Solid, for buttons on a card: see-through white comes out much lighter. `c` is how bright it is in the dark look.
 fn tone(s: State, c: u8) -> ui.Color { greyish(s, if is_light(s) { 249u8 - c / 2u8 } else { c }) }
-/// In the light look a card is brighter than the panel, unless that is white already.
-fn card_color(s: State) -> ui.Color { if !is_light(s) { greyish(s, 30u8) } else if pref(s, P_SHADE) == 1u32 { greyish(s, 241u8) } else { ui.Color.srgb(255u8, 255u8, 255u8, 1.0) } }
 /// Darker in the light look, where they have to be read on white.
 fn orange(s: State) -> ui.Color { if is_light(s) { ui.Color.srgb(204u8, 98u8, 0u8, 1.0) } else { ui.Color.srgb(255u8, 149u8, 41u8, 1.0) } }
 fn green(s: State) -> ui.Color { if is_light(s) { ui.Color.srgb(20u8, 140u8, 72u8, 1.0) } else { ui.Color.srgb(62u8, 207u8, 122u8, 1.0) } }
 fn red() -> ui.Color { ui.Color.srgb(214u8, 62u8, 58u8, 1.0) }
+/// For words and thin lines, where `red` is too dark to read.
+fn ill_red(s: State) -> ui.Color { if is_light(s) { red() } else { ui.Color.srgb(255u8, 92u8, 84u8, 1.0) } }
 fn blue(s: State) -> ui.Color { if is_light(s) { ui.Color.srgb(20u8, 108u8, 224u8, 1.0) } else { ui.Color.srgb(74u8, 158u8, 255u8, 1.0) } }
 
 fn solid(c: [u8; 3]) -> ui.Color { ui.Color.srgb(c[0], c[1], c[2], 1.0) }
@@ -144,7 +143,7 @@ fn remove(mut v: ui.View<Msg>, s: State, seen: bool, move msg: Msg) {
     v.row("x", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center, style: look }) { mut v =>
         v.on_click(msg.clone())
         v.describe_click_label("Remove")
-        sign(mut v, "i", "xmark", 12.5, if seen { pen(s, 0.9) } else { ui.Color.clear() })
+        sign(mut v, "i", "xmark", 11.0, if seen { pen(s, 0.9) } else { ui.Color.clear() })
     }
 }
 
@@ -165,53 +164,53 @@ fn part(s: State, q: f32, i: u64, n: u64) -> f32 {
     ui.clamp01((q - 0.12 - late) / 0.38)
 }
 
-/// A card of a panel, sliding the last few points into place as it fades in.
-fn card(mut v: ui.View<Msg>, s: State, key: str, a: f32, w: ui.Sizing, h: f32, pad: f32, bg: ui.Color, body: |mut ui.View<Msg>| -> ()) {
-    let slip = v.style(ui.Style { opacity: a, pad: ui.Insets { left: 0.0, right: 0.0, top: std.f32.round((1.0 - a) * 14.0), bottom: 0.0 } })
-    let look = v.style(ui.Style { radius: 18.0, corners: .Squircle, bg: .Some(bg), color: .Some(pen(s, 1.0)), pad: ui.Insets.all(pad) })
-    v.col(key, ui.Box { w, h: .Hug, style: slip }) { mut v =>
-        v.col("c", ui.Box { w: .Fill, h: .Fixed(h), style: look }) { mut v => body(mut v) }
+// ---- What panels are made of ----
+
+/// Most panels are this wide. What can be pressed reaches to `BRIM` from the rim, words begin `INSET` further in.
+const SLIM: f32 = 304.0
+const BRIM: f32 = 6.0
+const INSET: f32 = 10.0
+const LINE: f32 = 32.0
+const SLIM_IN: f32 = SLIM - 2.0 * BRIM
+/// Between two parts of a panel.
+const HAIR: f32 = 9.0
+const CAP: f32 = 24.0
+
+fn frame(mut v: ui.View<Msg>, key: str, w: f32, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { w: .Fixed(w), pad: ui.Insets.all(BRIM) }) { mut v => body(mut v) }
+}
+/// The first line of a panel: its name, a word on how things are, and small buttons.
+fn head(mut v: ui.View<Msg>, s: State, name: str, more: str, w: f32, a: f32, end: |mut ui.View<Msg>| -> ()) {
+    v.row("head", ui.Box { w: .Fixed(w), h: .Fixed(LINE), gap: 8.0, align: .Center, pad: ui.Insets { left: INSET, right: 2.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: a }) }) { mut v =>
+        line(mut v, "t", name, 12.5, ui.FACE_SEMIBOLD, pen(s, 1.0))
+        v.row("m", ui.Box { w: .Fill, h: .Fixed(LINE), align: .Center }) { mut v => if more.len() > 0 { line(mut v, "t", more, 11.5, 0u8, pen(s, 0.5)) } }
+        v.row("end", ui.Box { w: .Hug, h: .Fixed(LINE), align: .Center }) { mut v => end(mut v) }
     }
 }
-
-/// A card, or with `at` the one the arrows stand on.
-fn card_at(mut v: ui.View<Msg>, s: State, key: str, a: f32, w: ui.Sizing, h: f32, pad: f32, at: bool, body: |mut ui.View<Msg>| -> ()) {
-    let slip = v.style(ui.Style { opacity: a, pad: ui.Insets { left: 0.0, right: 0.0, top: std.f32.round((1.0 - a) * 14.0), bottom: 0.0 } })
-    let look = v.style(ui.Style { radius: 18.0, corners: .Squircle, bg: .Some(if at { lifted(s) } else { card_color(s) }), color: .Some(pen(s, 1.0)), pad: ui.Insets.all(pad), border_w: if at { 1.5 } else { 0.0 }, border: if at { .Some(accent(s)) } else { .None } })
-    v.col(key, ui.Box { w, h: .Hug, style: slip }) { mut v =>
-        v.col("c", ui.Box { w: .Fill, h: .Fixed(h), style: look }) { mut v => body(mut v) }
-    }
+/// A small button of a header or a row.
+fn mini(mut v: ui.View<Msg>, s: State, key: str, icon: str, label: str, move msg: Msg) { glyph(mut v, s, key, icon, label, 26.0, 12.5, 0.62, msg.clone()) }
+/// The last line: more on what the pointer is at, or how it stands.
+fn foot(mut v: ui.View<Msg>, s: State, w: f32, a: f32, body: |mut ui.View<Msg>| -> ()) {
+    v.row("foot", ui.Box { w: .Fixed(w), h: .Fixed(28.0), gap: 6.0, align: .Center, pad: ui.Insets { left: INSET, right: 2.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: a }) }) { mut v => body(mut v) }
 }
-
-/// A slider as tall as a button: the filled part carries the sign, the value stands at the end.
-fn slider(mut v: ui.View<Msg>, s: State, key: str, icon: str, label: str, value: f32, w: f32, h: f32, alpha: f32, send: |f32| -> Msg) {
-    let look = v.style(ui.Style { radius: h * 0.36, corners: .Squircle, bg: .Some(lifted(s)), clip_children: true })
-    let fill = v.style(ui.Style { bg: .Some(if alpha > 0.6 { pen(s, alpha) } else { if is_light(s) { tone(s, 150u8) } else { ui.Color.srgb(96u8, 96u8, 104u8, 1.0) } }) })
-    let edge = w * ui.clamp01(value)
-    let on_white = edge > 30.0 && alpha > 0.6
-    let pct = "${std.f32.round(value * 100.0).to_u32()}"
-    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h), style: look }) { mut v =>
-        v.describe_range(value, 0.0, 1.0, true, true)
-        v.on_drag { ev => if ev.kind is .Cancel { .None } else { .Some(send(ev.ratio_x())) } }
-        v.row("fill", ui.Box { w: .Fixed(edge), h: .Fixed(h), style: fill }) { mut _v => }
-        v.row("over", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, gap: 10.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-            if icon.len() > 0 {
-                sign(mut v, "i", icon, 16.0, if on_white { on_pen(s) } else { pen(s, 0.9) })
-            }
-            if label.len() > 0 {
-                let far = edge > 96.0 && alpha > 0.6
-                v.row("l", ui.Box { w: .Fixed(w - 76.0) }) { mut v => line(mut v, "t", label, 13.0, ui.FACE_SEMIBOLD, if far { on_pen(s) } else { pen(s, 0.9) }) }
-            }
-            v.space()
-            line(mut v, "p", pct, 13.0, ui.FACE_SEMIBOLD, if edge > w - 20.0 && alpha > 0.6 { on_pen(s) } else { pen(s, 0.75) })
-        }
-    }
-    // Goes with the part before it.
-    v.on_input { move e =>
-        match e.kind {
-            .Wheel { dy, .. } => if dy == 0.0 { .Pass } else { .Send(send(ui.clamp01(value + (if dy < 0.0 { STEP } else { -STEP })))) }
-            _ => .Pass
-        }
+fn hair(mut v: ui.View<Msg>, s: State, key: str, w: f32) {
+    v.col(key, ui.Box { w: .Fixed(w), h: .Fixed(HAIR), align: .Center, justify: .Center }) { mut v => v.rect("l", ui.Box { w: .Fixed(w - 2.0 * INSET), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(tone(s, 34u8)) }) }) }
+}
+fn hair_up(mut v: ui.View<Msg>, s: State, h: f32) {
+    v.row("vr", ui.Box { w: .Fixed(17.0), h: .Fixed(h), align: .Center, justify: .Center }) { mut v => v.rect("l", ui.Box { w: .Fixed(1.0), h: .Fixed(h - 12.0), style: v.style(ui.Style { bg: .Some(tone(s, 34u8)) }) }) }
+}
+/// What the lines below it are.
+fn heading(mut v: ui.View<Msg>, s: State, key: str, text: str, w: f32) {
+    v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(CAP), align: .End, pad: ui.Insets { left: INSET, right: INSET, top: 0.0, bottom: 4.0 } }) { mut v => line(mut v, "t", text, 11.0, ui.FACE_SEMIBOLD, pen(s, 0.45)) }
+}
+/// A line that can be pressed: nothing around it until the pointer is there. `at`: the arrows stand on it.
+fn line_look(mut v: ui.View<Msg>, s: State, a: f32, at: bool) -> ui.StyleId {
+    v.style(ui.Style { opacity: a, radius: 12.0, corners: .Squircle, bg: .Some(if at { tone(s, 34u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, 34u8)), pressed_bg: .Some(tone(s, 48u8)), border_w: if at { 1.5 } else { 0.0 }, border: if at { .Some(accent(s)) } else { .None } })
+}
+/// A thin line that is full so far.
+fn gauge_bar(mut v: ui.View<Msg>, s: State, key: str, level: f32, w: f32, color: ui.Color) {
+    v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(4.0), style: v.style(ui.Style { radius: 2.0, bg: .Some(tone(s, 48u8)), clip_children: true }) }) { mut v =>
+        v.rect("on", ui.Box { w: .Fixed(ui.clamp01(level) * w), h: .Fixed(4.0), style: v.style(ui.Style { radius: 2.0, bg: .Some(color) }) })
     }
 }
 

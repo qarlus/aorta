@@ -66,7 +66,7 @@ pub enum Msg {
     Page { page: u64 }
     /// The settings, at this page.
     SetUp { page: u64 }
-    AiAgain, AiKeyDrop
+    AiAgain, AiLook { which: u64 }, AiKeyDrop
     /// Opens a thread of T3 Code. Forgets a server.
     Thread { ix: u64 }
     T3Drop { site: u32 }
@@ -303,6 +303,8 @@ pub struct State {
     ai: [Usage; 6] = [Usage {}; 6]
     ai_rev: u32 = 0
     ai_busy: u32 = 0
+    /// The tool whose limits were asked for with a press.
+    ai_look: u64 = 99
     ai_now: i64 = 0
     logos: [ui.ImageId; 7] = [ui.ImageId.none(); 7]
     /// A key for OpenCode Go was typed here once.

@@ -1,17 +1,18 @@
 /// Start: search over the installed apps and files, and the menus of the app buttons.
 namespace aorta
 
-const START_W: f32 = 600.0
-/// What is between its edges.
-const START_IN: f32 = START_W - 28.0
-const ROW_H: f32 = 40.0
+const START_IN: f32 = 524.0
+const START_W: f32 = START_IN + 2.0 * BRIM
+const ROW_H: f32 = 35.0
 /// Between the search field and the row with the power buttons.
-const START_BODY: f32 = 440.0
+const START_BODY: f32 = 388.0
 /// Where that begins, from the top of the panel.
-const START_AT: f32 = 14.0 + 40.0 + 8.0
+const START_AT: f32 = BRIM + 36.0 + 4.0
 const HEAD_H: f32 = 28.0
-const TILE_W: f32 = 92.0
-const TILE_H: f32 = 78.0
+const TILE_W: f32 = 84.0
+const TILE_H: f32 = 68.0
+/// A file that was open lately.
+const FILE_H: f32 = 36.0
 /// Beside the list of all apps: the letters in front of it, and the ones to jump to.
 const GUTTER: f32 = 30.0
 const STRIP: f32 = 26.0
@@ -21,7 +22,7 @@ fn search_id() -> ui.Id {
     ui.Id.root().child("root").child("all").child("bar").child("start").child("island").child("panel").child("in").child("body").child("find")
 }
 
-fn start_height() -> f32 { START_AT + START_BODY + 8.0 + 44.0 + 12.0 }
+fn start_height() -> f32 { START_AT + START_BODY + 4.0 + LINE + BRIM }
 
 /// Four small squares: the sign of Start.
 fn squares(mut v: ui.View<Msg>, s: State, d: f32) {
@@ -33,7 +34,7 @@ fn squares(mut v: ui.View<Msg>, s: State, d: f32) {
 
 /// What something in Start that can be pressed looks like.
 fn spot(mut v: ui.View<Msg>, s: State, a: f32, on: bool, r: f32) -> ui.StyleId {
-    v.style(ui.Style { opacity: a, radius: r, corners: .Squircle, bg: .Some(if on { tone(s, 50u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, if on { 50u8 } else { 34u8 })), pressed_bg: .Some(tone(s, 62u8)) })
+    v.style(ui.Style { opacity: a, radius: r, corners: .Squircle, bg: .Some(if on { tone(s, 42u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, if on { 42u8 } else { 30u8 })), pressed_bg: .Some(tone(s, 62u8)) })
 }
 /// A right click on what was just drawn opens the menu of row `i`. `x` and `y`: where it is in the panel.
 fn picks(mut v: ui.View<Msg>, i: u64, x: f32, y: f32) {
@@ -52,11 +53,11 @@ fn start_row(mut v: ui.View<Msg>, s: State, i: u64, a: f32, on: bool, w: f32, at
     v.row_at("row", i, ui.Box { w: .Fixed(w), h: .Fixed(ROW_H), gap: 11.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: look }) { mut v =>
         v.on_click(.FindRun { row: i })
         v.describe_click_label(name)
-        v.row("i", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center }) { mut v =>
-            if !image.is_none() { v.image("p", ui.Size { w: 26.0, h: 26.0 }, image) } else if place.len() > 0 { sign(mut v, "s", "doc", 16.0, pen(s, 0.6)) } else if icon.len() > 0 { sign(mut v, "s", icon, 16.0, pen(s, 0.8)) }
+        v.row("i", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center }) { mut v =>
+            if !image.is_none() { v.image("p", ui.Size { w: 22.0, h: 22.0 }, image) } else if place.len() > 0 { sign(mut v, "s", "doc", 16.0, pen(s, 0.6)) } else if icon.len() > 0 { sign(mut v, "s", icon, 16.0, pen(s, 0.8)) }
         }
         let file = place.len() > 0
-        v.row("n", ui.Box { w: .Fixed(w - (if file { 220.0 } else { 132.0 })) }) { mut v => line(mut v, "t", name, 13.5, ui.FACE_MEDIUM, pen(s, 0.95)) }
+        v.row("n", ui.Box { w: .Fixed(w - (if file { 220.0 } else { 132.0 })) }) { mut v => line(mut v, "t", name, 12.5, ui.FACE_MEDIUM, pen(s, 0.95)) }
         v.space()
         if file {
             // Where it is, with a way there.
@@ -70,13 +71,13 @@ fn start_row(mut v: ui.View<Msg>, s: State, i: u64, a: f32, on: bool, w: f32, at
 /// A pinned app.
 fn app_tile(mut v: ui.View<Msg>, s: State, i: u64, a: f32, x: f32, y: f32) {
     let look = spot(mut v, s, a, i == s.chosen, 14.0)
-    v.col_at("tile", i, ui.Box { w: .Fixed(TILE_W), h: .Fixed(TILE_H), gap: 6.0, align: .Center, pad: ui.Insets { left: 4.0, right: 4.0, top: 9.0, bottom: 0.0 }, style: look }) { mut v =>
+    v.col_at("tile", i, ui.Box { w: .Fixed(TILE_W), h: .Fixed(TILE_H), gap: 4.0, align: .Center, pad: ui.Insets { left: 4.0, right: 4.0, top: 7.0, bottom: 0.0 }, style: look }) { mut v =>
         v.on_click(.FindRun { row: i })
         v.describe_click_label(s.found[i].name)
-        v.row("i", ui.Box { w: .Fixed(40.0), h: .Fixed(40.0), align: .Center, justify: .Center }) { mut v =>
-            if !s.found[i].image.is_none() { v.image("p", ui.Size { w: 40.0, h: 40.0 }, s.found[i].image) }
+        v.row("i", ui.Box { w: .Fixed(36.0), h: .Fixed(36.0), align: .Center, justify: .Center }) { mut v =>
+            if !s.found[i].image.is_none() { v.image("p", ui.Size { w: 36.0, h: 36.0 }, s.found[i].image) }
         }
-        v.row("n", ui.Box { w: .Fixed(TILE_W - 8.0), h: .Fixed(17.0), justify: .Center }) { mut v => line(mut v, "t", s.found[i].name, 12.0, 0u8, pen(s, 0.9)) }
+        v.row("n", ui.Box { w: .Fixed(TILE_W - 8.0), h: .Fixed(17.0), justify: .Center }) { mut v => line(mut v, "t", s.found[i].name, 11.5, 0u8, pen(s, 0.85)) }
     }
     picks(mut v, i, x, y)
 }
@@ -84,15 +85,15 @@ fn app_tile(mut v: ui.View<Msg>, s: State, i: u64, a: f32, x: f32, y: f32) {
 fn recent_cell(mut v: ui.View<Msg>, s: State, i: u64, a: f32, x: f32, y: f32) {
     let w = (START_IN - 8.0) / 2.0
     let look = spot(mut v, s, a, i == s.chosen, 11.0)
-    v.row_at("file", i, ui.Box { w: .Fixed(w), h: .Fixed(42.0), gap: 11.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: look }) { mut v =>
+    v.row_at("file", i, ui.Box { w: .Fixed(w), h: .Fixed(FILE_H), gap: 10.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: look }) { mut v =>
         v.on_click(.FindRun { row: i })
         v.describe_click_label(s.found[i].name)
-        v.row("i", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center }) { mut v =>
-            if !s.found[i].image.is_none() { v.image("p", ui.Size { w: 26.0, h: 26.0 }, s.found[i].image) } else { sign(mut v, "s", "doc", 16.0, pen(s, 0.6)) }
+        v.row("i", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center }) { mut v =>
+            if !s.found[i].image.is_none() { v.image("p", ui.Size { w: 22.0, h: 22.0 }, s.found[i].image) } else { sign(mut v, "s", "doc", 16.0, pen(s, 0.6)) }
         }
-        v.col("n", ui.Box { w: .Fixed(w - 58.0), gap: 1.0 }) { mut v =>
-            v.row("a", ui.Box { w: .Fixed(w - 58.0) }) { mut v => line(mut v, "t", s.found[i].name, 13.0, ui.FACE_MEDIUM, pen(s, 0.95)) }
-            v.row("b", ui.Box { w: .Fixed(w - 58.0) }) { mut v => line(mut v, "t", s.found[i].place, 11.0, 0u8, pen(s, 0.45)) }
+        v.col("n", ui.Box { w: .Fixed(w - 58.0) }) { mut v =>
+            v.row("a", ui.Box { w: .Fixed(w - 58.0) }) { mut v => line(mut v, "t", s.found[i].name, 12.0, ui.FACE_MEDIUM, pen(s, 0.95)) }
+            v.row("b", ui.Box { w: .Fixed(w - 58.0) }) { mut v => line(mut v, "t", s.found[i].place, 10.5, 0u8, pen(s, 0.45)) }
         }
     }
     picks(mut v, i, x, y)
@@ -104,12 +105,12 @@ fn start_head(mut v: ui.View<Msg>, s: State, key: str, a: f32, name: str, more: 
         line(mut v, "m", more, 11.5, 0u8, pen(s, 0.45))
         v.space()
         if go.len() > 0 {
-            let look = v.style(ui.Style { radius: 8.0, corners: .Squircle, bg: .Some(card_color(s)), hover_bg: .Some(lifted(s)), pressed_bg: .Some(rim(s)) })
+            let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(tone(s, 34u8)), pressed_bg: .Some(tone(s, 46u8)) })
             v.row("go", ui.Box { w: .Hug, h: .Fixed(24.0), gap: 5.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: look }) { mut v =>
                 v.on_click(.AllApps { on: all })
                 v.describe_click_label(go)
                 if !all { sign(mut v, "b", "chevron.left", 9.0, pen(s, 0.7)) }
-                line(mut v, "t", go, 12.0, ui.FACE_MEDIUM, pen(s, 0.9))
+                line(mut v, "t", go, 11.5, 0u8, pen(s, 0.7))
                 if all { sign(mut v, "i", "chevron.right", 9.0, pen(s, 0.7)) }
             }
         }
@@ -134,7 +135,7 @@ fn shelf(mut v: ui.View<Msg>, s: State, q: f32) {
             v.row_ix(r, ui.Box { w: .Fixed(START_IN), h: .Fixed(TILE_H), gap: 4.0 }) { mut v =>
                 for c in 0..TILE_COLS {
                     let i = r * TILE_COLS + c
-                    if i < front { app_tile(mut v, s, i, a, 14.0 + c.to_f32() * (TILE_W + 4.0), START_AT + HEAD_H + r.to_f32() * (TILE_H + 4.0)) }
+                    if i < front { app_tile(mut v, s, i, a, BRIM + c.to_f32() * (TILE_W + 4.0), START_AT + HEAD_H + r.to_f32() * (TILE_H + 4.0)) }
                 }
             }
         }
@@ -144,10 +145,10 @@ fn shelf(mut v: ui.View<Msg>, s: State, q: f32) {
     start_head(mut v, s, "lately", b, "Recent", "", "", true)
     let top = START_AT + 2.0 * HEAD_H + rows.to_f32() * (TILE_H + 4.0)
     for r in 0..(recent + 1) / RECENT_COLS {
-        v.row_ix(100 + r, ui.Box { w: .Fixed(START_IN), h: .Fixed(44.0), gap: 8.0 }) { mut v =>
+        v.row_ix(100 + r, ui.Box { w: .Fixed(START_IN), h: .Fixed(FILE_H), gap: 8.0 }) { mut v =>
             for c in 0..RECENT_COLS {
                 let i = front + r * RECENT_COLS + c
-                if i < s.found.len() { recent_cell(mut v, s, i, b, 14.0 + c.to_f32() * (START_IN + 8.0) / 2.0, top + r.to_f32() * 44.0) }
+                if i < s.found.len() { recent_cell(mut v, s, i, b, BRIM + c.to_f32() * (START_IN + 8.0) / 2.0, top + r.to_f32() * FILE_H) }
             }
         }
     }
@@ -166,7 +167,7 @@ fn all_apps(mut v: ui.View<Msg>, s: State, a: f32) {
             }
         }
         v.col("rows", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
-            for i in 0..s.found.len() { start_row(mut v, s, i, a, i == s.chosen, w, (14.0 + GUTTER, START_AT + HEAD_H + i.to_f32() * ROW_H), s.found[i].image, "", s.found[i].name, "Open", "") }
+            for i in 0..s.found.len() { start_row(mut v, s, i, a, i == s.chosen, w, (BRIM + GUTTER, START_AT + HEAD_H + i.to_f32() * ROW_H), s.found[i].image, "", s.found[i].name, "Open", "") }
             if s.found.len() == 0 { line(mut v, "wait", "Reading your apps...", 13.0, 0u8, pen(s, 0.5)) }
         }
         let high = std.num.min<f32>(ROWS.to_f32() * ROW_H / std.num.max<f32>(s.letters.len().to_f32(), 1.0), 18.0)
@@ -186,13 +187,13 @@ fn all_apps(mut v: ui.View<Msg>, s: State, a: f32) {
 
 fn power(mut v: ui.View<Msg>, s: State, key: str, icon: str, label: str, what: u32) {
     let hot = s.armed == what
-    let w = points(mut v, "power.${key}", if hot { 104.0 } else { 48.0 })
-    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(if hot { red() } else { card_color(s) }), hover_bg: .Some(if hot { red() } else { lifted(s) }), pressed_bg: .Some(rim(s)), clip_children: true })
-    v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(40.0), gap: 7.0, align: .Center, justify: .Center, style: look }) { mut v =>
+    let w = points(mut v, "power.${key}", if hot { 96.0 } else { 34.0 })
+    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(if hot { red() } else { ui.Color.clear() }), hover_bg: .Some(if hot { red() } else { tone(s, 34u8) }), pressed_bg: .Some(tone(s, 46u8)), clip_children: true })
+    v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(LINE), gap: 7.0, align: .Center, justify: .Center, style: look }) { mut v =>
         v.on_click(.Power { what })
         v.describe_click_label(label)
         // Once pressed it says what the second press will do.
-        if hot { line(mut v, "t", "${label}?", 12.0, ui.FACE_MEDIUM, pen(s, 0.95)) } else { sign(mut v, "i", icon, 16.0, pen(s, 0.9)) }
+        if hot { line(mut v, "t", "${label}?", 12.0, ui.FACE_MEDIUM, pen(s, 0.95)) } else { sign(mut v, "i", icon, 14.0, pen(s, 0.7)) }
     }
 }
 
@@ -250,10 +251,10 @@ fn start_panel(mut v: ui.View<Msg>, s: State, q: f32) {
     let w = START_IN
     let low = v.style(ui.Style { opacity: part(s, q, 3, 4) })
     v.stack("in", ui.Box { w: .Fixed(START_W), h: .Fixed(start_height()) }) { mut v =>
-        v.col("body", ui.Box { w: .Fixed(START_W), gap: 8.0, pad: ui.Insets { left: 14.0, right: 14.0, top: 14.0, bottom: 12.0 } }) { mut v =>
+        v.col("body", ui.Box { w: .Fixed(START_W), gap: 4.0, pad: ui.Insets.all(BRIM) }) { mut v =>
             // Never quite invisible: what cannot be seen cannot take the keyboard.
-            let field = v.style(ui.Style { opacity: std.num.max<f32>(part(s, q, 0, 4), 0.02), radius: 13.0, corners: .Squircle, bg: .Some(lifted(s)), hover_bg: .Some(lifted(s)), pressed_bg: .Some(lifted(s)), color: .Some(pen(s, if s.query.len() > 0 { 0.97 } else { 0.5 })), font: ui.Font.sized(15.0, 0u8), pad: ui.Insets.xy(14.0, 9.0) })
-            v.field("find", "Search apps, files, settings and the web", s.query, ui.FieldSpec { w: .Fixed(w), h: .Fixed(40.0), style: field }) { move text => .Find { text: move text } }
+            let field = v.style(ui.Style { opacity: std.num.max<f32>(part(s, q, 0, 4), 0.02), radius: 13.0, corners: .Squircle, bg: .Some(tone(s, 30u8)), hover_bg: .Some(tone(s, 30u8)), pressed_bg: .Some(tone(s, 30u8)), color: .Some(pen(s, if s.query.len() > 0 { 0.97 } else { 0.5 })), font: ui.Font.sized(13.5, 0u8), pad: ui.Insets.xy(12.0, 8.0) })
+            v.field("find", "Search apps, files, settings and the web", s.query, ui.FieldSpec { w: .Fixed(w), h: .Fixed(36.0), style: field }) { move text => .Find { text: move text } }
             v.on_key(.Enter, ui.Mods {}, .FindRun { row: s.chosen })
             v.on_key(.Down, ui.Mods {}, .FindStep { x: 0, y: 1 })
             v.on_key(.Up, ui.Mods {}, .FindStep { x: 0, y: -1 })
@@ -268,7 +269,7 @@ fn start_panel(mut v: ui.View<Msg>, s: State, q: f32) {
             v.col("rows", ui.Box { w: .Fixed(w), h: .Fixed(START_BODY) }) { mut v =>
                 if on_shelf(s) { shelf(mut v, s, q) } else if s.query.len() == 0 { all_apps(mut v, s, a) } else {
                     let n = s.found.len()
-                    for i in 0..n { start_row(mut v, s, i, a, i == s.chosen, w, (14.0, START_AT + i.to_f32() * ROW_H), s.found[i].image, "", s.found[i].name, "Open", s.found[i].place) }
+                    for i in 0..n { start_row(mut v, s, i, a, i == s.chosen, w, (BRIM, START_AT + i.to_f32() * ROW_H), s.found[i].image, "", s.found[i].name, "Open", s.found[i].place) }
                     if s.answer.len() > 0 { start_row(mut v, s, n, a, s.chosen >= n, w, (0.0, 0.0), ui.ImageId.none(), "plus", "= ${s.answer}", "Copy", "") } else { start_row(mut v, s, n, a, s.chosen >= n, w, (0.0, 0.0), ui.ImageId.none(), "globe", "Search the web for \"${s.query}\"", "Browser", "") }
                 }
             }
@@ -278,14 +279,14 @@ fn start_panel(mut v: ui.View<Msg>, s: State, q: f32) {
                     _ => .Pass
                 }
             }
-            v.row("low", ui.Box { w: .Fixed(w), h: .Fixed(44.0), gap: 6.0, align: .Center, style: low }) { mut v =>
+            v.row("low", ui.Box { w: .Fixed(w), h: .Fixed(LINE), gap: 2.0, align: .Center, style: low }) { mut v =>
                 if s.name.len() > 0 {
-                    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, hover_bg: .Some(lifted(s)), pressed_bg: .Some(rim(s)) })
-                    v.row("me", ui.Box { w: .Hug, h: .Fixed(40.0), gap: 9.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: look }) { mut v =>
+                    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, hover_bg: .Some(tone(s, 34u8)), pressed_bg: .Some(tone(s, 46u8)) })
+                    v.row("me", ui.Box { w: .Hug, h: .Fixed(LINE), gap: 9.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: look }) { mut v =>
                         v.on_click(.Account)
                         v.describe_click_label("Your account")
-                        sign(mut v, "i", "person", 15.0, pen(s, 0.8))
-                        line(mut v, "t", s.name, 13.0, ui.FACE_MEDIUM, pen(s, 0.9))
+                        sign(mut v, "i", "person", 13.0, pen(s, 0.8))
+                        line(mut v, "t", s.name, 12.5, ui.FACE_MEDIUM, pen(s, 0.9))
                     }
                 }
                 v.space()

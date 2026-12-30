@@ -23,9 +23,9 @@ fn stops(s: State) -> Vec<Stop> {
     if s.open != .Controls || s.ask != 0u32 { return out }
     if s.sub == .All {
         out.push(Stop { row: 0, key: K_WIFI, press: if s.net.wifi == 0u32 { .Act { what: 0u32 } } else { .Sub { to: .Wifi } } })
-        out.push(Stop { row: 0, key: K_BLUE, press: if s.net.blue == 0u32 { .Act { what: 2u32 } } else { .Sub { to: .Blue } } })
-        if s.quick.power != 0u32 { for i in 0..MODES.len() { out.push(Stop { row: 1, key: K_MODE + i, press: .Quick { what: 2u32, to: (i + 1).to_f32() } }) } }
-        for i in 0..TILES.len() { out.push(Stop { row: 2 + i / 4, key: K_TILE + i, press: press_of(s, i) }) }
+        out.push(Stop { row: 1, key: K_BLUE, press: if s.net.blue == 0u32 { .Act { what: 2u32 } } else { .Sub { to: .Blue } } })
+        if s.quick.power != 0u32 { for i in 0..MODES.len() { out.push(Stop { row: 2, key: K_MODE + i, press: .Quick { what: 2u32, to: (i + 1).to_f32() } }) } }
+        for i in 0..TILES.len() { out.push(Stop { row: 3 + i / 4, key: K_TILE + i, press: press_of(s, i) }) }
     } else if s.sub == .Wifi && s.net.wifi == 2u32 {
         for n in s.nets {
             let on = n.info.connected != 0u32

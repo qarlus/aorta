@@ -20,7 +20,7 @@ typedef M() Session;
 typedef __x_ABI_CWindows_CStorage_CStreams_CIRandomAccessStreamReference StreamRef;
 
 enum { VOLUME = 1, DEVICE = 2, NET = 4, SESSION = 8, SONG = 16, PLAY = 32, SET_VOLUME = 64, SET_MUTE = 128, PREV = 256, TOGGLE = 512, NEXT = 1024, TIME = 2048, SEEK = 4096, BIG = 8192, APPS = 16384, APP_SET = 32768, OUTS = 65536, OUT_SET = 131072 };
-enum { COVER = 56, BIG_COVER = 340, MAX_APPS = 6, APPS_REFRESH_MS = 1000, WIFI_REFRESH_MS = 15000, WINRT_TIMEOUT_MS = 3000 };
+enum { COVER = 56, BIG_COVER = 304, MAX_APPS = 6, APPS_REFRESH_MS = 1000, WIFI_REFRESH_MS = 15000, WINRT_TIMEOUT_MS = 3000 };
 
 void bar_drop(void *p) { if (p) (void)IUnknown_Release((IUnknown *)p); }
 static SRWLOCK g_mu = SRWLOCK_INIT;

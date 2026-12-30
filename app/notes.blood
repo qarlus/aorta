@@ -1,8 +1,8 @@
 /// The notifications: a tab of Home, and the bell in its pill.
 namespace aorta
 
-const NOTE_H: f32 = 62.0
-const NOTE_FACE: f32 = 28.0
+const NOTE_H: f32 = 46.0
+const NOTE_FACE: f32 = 24.0
 
 fn ago(minutes: u32) -> str {
     if minutes < 1u32 { "now" } else if minutes < 60u32 { "${minutes} min" } else if minutes < 1440u32 { "${minutes / 60u32} h" } else { "${minutes / 1440u32} d" }
@@ -12,23 +12,24 @@ fn ago(minutes: u32) -> str {
 fn note_image(s: State, n: Note, points: f32) -> ui.ImageId { if n.since != 0 { face_of(s, n.from, points.to_u32()) } else { n.image } }
 fn note_row(mut v: ui.View<Msg>, s: State, n: Note, w: f32) {
     let id = n.info.id
-    let look = v.style(ui.Style { radius: 15.0, corners: .Squircle, bg: .Some(card_color(s)), hover_bg: .Some(lifted(s)), pressed_bg: .Some(rim(s)) })
-    let room = w - 116.0
-    v.row_at("note", id.to_u64(), ui.Box { w: .Fixed(w), h: .Fixed(NOTE_H), gap: 13.0, align: .Center, pad: ui.Insets { left: 14.0, right: 8.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
+    let look = line_look(mut v, s, 1.0, false)
+    let over = v.hover_within(v.id_at("note", id.to_u64()))
+    let room = w - 88.0
+    v.row_at("note", id.to_u64(), ui.Box { w: .Fixed(w), h: .Fixed(NOTE_H), gap: 11.0, align: .Center, pad: ui.Insets { left: INSET, right: 6.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
         v.on_click(note_press(n))
         v.describe_click_label(n.title)
         let image = note_image(s, n, NOTE_FACE)
-        if !image.is_none() { v.image("i", ui.Size { w: NOTE_FACE, h: NOTE_FACE }, image) } else { v.row("i", ui.Box { w: .Fixed(28.0), justify: .Center }) { mut v => sign(mut v, "s", "bell", 18.0, pen(s, 0.7)) } }
-        v.col("t", ui.Box { w: .Fixed(room), gap: 2.0 }) { mut v =>
+        if !image.is_none() { v.image("i", ui.Size { w: NOTE_FACE, h: NOTE_FACE }, image) } else { v.row("i", ui.Box { w: .Fixed(NOTE_FACE), justify: .Center }) { mut v => sign(mut v, "s", "bell", 15.0, pen(s, 0.7)) } }
+        v.col("t", ui.Box { w: .Fixed(room), gap: 0.0 }) { mut v =>
             v.row("s", ui.Box { w: .Fixed(room), gap: 10.0, align: .Center }) { mut v =>
-                v.row("a", ui.Box { w: .Fixed(room - 190.0) }) { mut v => line(mut v, "t", n.title, 13.5, ui.FACE_SEMIBOLD, pen(s, 0.95)) }
+                v.row("a", ui.Box { w: .Fixed(room - 190.0) }) { mut v => line(mut v, "t", n.title, 12.5, ui.FACE_SEMIBOLD, pen(s, 0.95)) }
                 v.space()
                 v.row("w", ui.Box { w: .Fixed(180.0), justify: .End }) { mut v => line(mut v, "t", "${n.app}  ·  ${ago(n.info.minutes)}", 11.5, 0u8, pen(s, 0.45)) }
             }
-            if n.body.len() > 0 { v.row("b", ui.Box { w: .Fixed(room) }) { mut v => line(mut v, "t", n.body, 12.5, 0u8, pen(s, 0.65)) } }
+            if n.body.len() > 0 { v.row("b", ui.Box { w: .Fixed(room) }) { mut v => line(mut v, "t", n.body, 12.0, 0u8, pen(s, 0.6)) } }
         }
         v.space()
-        glyph(mut v, s, "x", "xmark", "Remove", 28.0, 10.0, 0.6, .Note { id, what: 1u32 })
+        remove(mut v, s, over, .Note { id, what: 1u32 })
     }
 }
 
@@ -40,7 +41,7 @@ fn notes_list(mut v: ui.View<Msg>, s: State, w: f32, h: f32, a: f32) {
                 words_button(mut v, s, "on", "Windows settings", false, .Act { what: 13u32 })
             }
         } else if s.notes.len() == 0 { nothing(mut v, s, "bell", "Nothing new", "What your programs tell you waits here", w, h) } else {
-            v.scroll("list", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 6.0 }) { mut v => for n in s.notes { note_row(mut v, s, n, w) } }
+            v.scroll("list", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v => for n in s.notes { note_row(mut v, s, n, w) } }
         }
     }
 }
@@ -184,7 +185,7 @@ fn news(mut v: ui.View<Msg>, s: State, p: Place) {
 const SENT_BUSY: u32 = 1
 const SENT_WELL: u32 = 2
 const SENT_FAILED: u32 = 3
-const ANSWER_W: f32 = 400.0
+const ANSWER_W: f32 = 340.0
 const ANSWER_IN: f32 = ANSWER_W - 32.0
 fn answer_id() -> ui.Id {
     ui.Id.root().child("root").child("all").child("bar").child("home").child("island").child("panel").child("answer").child("say").child("field")
@@ -193,23 +194,23 @@ fn replies(n: Note) -> bool { n.info.flags & T_REPLY != 0u32 }
 /// As many lines as it needs, but not more than five.
 fn answer_lines(mut v: ui.View<Msg>, n: Note) -> f32 {
     if n.body.len() == 0 { return 0.0 }
-    std.num.clamp<f32>(std.f32.ceil(v.measure_text(n.body, ui.Font.sized(13.5, 0u8)) * 1.06 / ANSWER_IN), 1.0, 5.0)
+    std.num.clamp<f32>(std.f32.ceil(v.measure_text(n.body, ui.Font.sized(12.5, 0u8)) * 1.06 / ANSWER_IN), 1.0, 5.0)
 }
 fn answer_height(mut v: ui.View<Msg>, s: State) -> f32 {
     let n = s.answering ?? return 100.0
-    let body = answer_lines(mut v, n) * 19.0
-    16.0 + 36.0 + (if body > 0.0 { 10.0 + body } else { 0.0 }) + (if replies(n) { 12.0 + 38.0 } else { 0.0 }) + (if s.sent == SENT_FAILED { 24.0 } else { 0.0 }) + 12.0 + 28.0 + 14.0
+    let body = answer_lines(mut v, n) * 18.0
+    10.0 + 36.0 + (if body > 0.0 { 6.0 + body } else { 0.0 }) + (if replies(n) { 10.0 + FIELD_H } else { 0.0 }) + (if s.sent == SENT_FAILED { 24.0 } else { 0.0 }) + 10.0 + 26.0 + 14.0
 }
 fn answer_panel(mut v: ui.View<Msg>, s: State, q: f32) {
     let n = s.answering ?? return
     let id = n.info.id
     let a = part(s, q, 0, 2)
     let b = part(s, q, 1, 2)
-    v.col("answer", ui.Box { w: .Fixed(ANSWER_W), pad: ui.Insets { left: 16.0, right: 16.0, top: 16.0, bottom: 0.0 } }) { mut v =>
+    v.col("answer", ui.Box { w: .Fixed(ANSWER_W), pad: ui.Insets { left: 16.0, right: 16.0, top: 10.0, bottom: 0.0 } }) { mut v =>
         v.row("head", ui.Box { w: .Fixed(ANSWER_IN), h: .Fixed(36.0), gap: 11.0, align: .Center, style: v.style(ui.Style { opacity: a }) }) { mut v =>
-            if !n.image.is_none() { v.image("i", ui.Size { w: 32.0, h: 32.0 }, n.image) } else { v.row("i", ui.Box { w: .Fixed(32.0), justify: .Center }) { mut v => sign(mut v, "s", "bell", 20.0, pen(s, 0.7)) } }
-            v.col("t", ui.Box { w: .Fixed(ANSWER_IN - 90.0), gap: 1.0 }) { mut v =>
-                line(mut v, "t", if n.title.len() > 0 { n.title } else { n.app }, 15.0, ui.FACE_SEMIBOLD, pen(s, 1.0))
+            if !n.image.is_none() { v.image("i", ui.Size { w: 24.0, h: 24.0 }, n.image) } else { v.row("i", ui.Box { w: .Fixed(24.0), justify: .Center }) { mut v => sign(mut v, "s", "bell", 16.0, pen(s, 0.7)) } }
+            v.col("t", ui.Box { w: .Fixed(ANSWER_IN - 72.0), gap: 0.0 }) { mut v =>
+                line(mut v, "t", if n.title.len() > 0 { n.title } else { n.app }, 13.0, ui.FACE_SEMIBOLD, pen(s, 1.0))
                 line(mut v, "w", "${n.app}  ·  ${ago(n.info.minutes)}", 11.5, 0u8, pen(s, 0.5))
             }
             v.space()
@@ -217,19 +218,19 @@ fn answer_panel(mut v: ui.View<Msg>, s: State, q: f32) {
         }
         let lines = answer_lines(mut v, n)
         if lines > 0.0 {
-            let look = v.style(ui.Style { opacity: a, font: ui.Font.sized(13.5, 0u8), color: .Some(pen(s, 0.88)) })
-            v.col("body", ui.Box { w: .Fixed(ANSWER_IN), h: .Fixed(10.0 + lines * 19.0), pad: ui.Insets { left: 0.0, right: 0.0, top: 10.0, bottom: 0.0 } }) { mut v => v.text_box("t", n.body, .Fixed(ANSWER_IN), .Fixed(lines * 19.0), look) }
+            let look = v.style(ui.Style { opacity: a, font: ui.Font.sized(12.5, 0u8), color: .Some(pen(s, 0.88)) })
+            v.col("body", ui.Box { w: .Fixed(ANSWER_IN), h: .Fixed(6.0 + lines * 18.0), pad: ui.Insets { left: 0.0, right: 0.0, top: 6.0, bottom: 0.0 } }) { mut v => v.text_box("t", n.body, .Fixed(ANSWER_IN), .Fixed(lines * 18.0), look) }
         }
         if replies(n) {
             let look = text_box(mut v, s, b, s.answer_text.len() > 0)
-            v.row("say", ui.Box { w: .Fixed(ANSWER_IN), h: .Fixed(50.0), gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: 12.0, bottom: 0.0 } }) { mut v =>
-                v.field("field", if n.hint.len() > 0 { n.hint } else { "Reply" }, s.answer_text, ui.FieldSpec { w: .Fixed(ANSWER_IN - 46.0), h: .Fixed(38.0), style: look }) { move text => .AnswerDraft { text: move text } }
+            v.row("say", ui.Box { w: .Fixed(ANSWER_IN), h: .Fixed(10.0 + FIELD_H), gap: 6.0, align: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: 10.0, bottom: 0.0 } }) { mut v =>
+                v.field("field", if n.hint.len() > 0 { n.hint } else { "Reply" }, s.answer_text, ui.FieldSpec { w: .Fixed(ANSWER_IN - 40.0), h: .Fixed(FIELD_H), style: look }) { move text => .AnswerDraft { text: move text } }
                 v.on_key(.Enter, ui.Mods {}, .AnswerSend)
-                v.row("s", ui.Box { w: .Hug, style: v.style(ui.Style { opacity: b * (if s.answer_text.trim().len() == 0 || s.sent == SENT_BUSY { if is_light(s) { 0.65 } else { 0.4 } } else { 1.0 }) }) }) { mut v => round(mut v, s, "send", "arrow.up", "Send", 38.0, 15.0, accent(s), .AnswerSend) }
+                v.row("s", ui.Box { w: .Hug, style: v.style(ui.Style { opacity: b * (if s.answer_text.trim().len() == 0 || s.sent == SENT_BUSY { if is_light(s) { 0.65 } else { 0.4 } } else { 1.0 }) }) }) { mut v => round(mut v, s, "send", "arrow.up", "Send", FIELD_H, 14.0, accent(s), .AnswerSend) }
             }
             if s.sent == SENT_FAILED { v.row("ill", ui.Box { w: .Fixed(ANSWER_IN), h: .Fixed(24.0), align: .End }) { mut v => line(mut v, "t", "${n.app} didn't take it. Open it to answer there.", 12.0, 0u8, orange(s)) } }
         }
-        v.row("do", ui.Box { w: .Fixed(ANSWER_IN), h: .Fixed(40.0), gap: 8.0, align: .End, style: v.style(ui.Style { opacity: b, clip_children: true }) }) { mut v =>
+        v.row("do", ui.Box { w: .Fixed(ANSWER_IN), h: .Fixed(36.0), gap: 6.0, align: .End, style: v.style(ui.Style { opacity: b, clip_children: true }) }) { mut v =>
             words_button(mut v, s, "open", "Open ${n.app}", !replies(n), .Note { id, what: 0u32 })
             for i in 0..n.info.count.to_u64() { v.row_ix(i, ui.Box { w: .Hug }) { mut v => words_button(mut v, s, "b", label_of(n.info.labels, i), false, .Note { id, what: 10u32 + i.to_u32() }) } }
         }

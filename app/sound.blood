@@ -1,9 +1,9 @@
 /// Sound: what it comes out of, how loud, and how loud each app is.
 namespace aorta
 
-const APP_ROW: f32 = 54.0
-fn sound_height(s: State) -> f32 { (if s.sys.fixed == 0u32 { 104.0 } else { 62.0 }) + (if s.players.len() > 0 { 8.0 + 38.0 + s.players.len().to_f32() * APP_ROW } else { 0.0 }) + outs_height(s) }
-fn outs_height(s: State) -> f32 { if s.outs.len() > 0 { 8.0 + 40.0 + s.outs.len().to_f32() * NET_ROW } else { 0.0 } }
+/// Under the header: the device and its volume, the others, the apps.
+fn sound_height(s: State) -> f32 { LINE * (if s.sys.fixed == 0u32 { 2.0 } else { 1.0 }) + outs_height(s) + (if s.players.len() > 0 { CAP + s.players.len().to_f32() * LINE } else { 0.0 }) }
+fn outs_height(s: State) -> f32 { if s.outs.len() > 0 { CAP + s.outs.len().to_f32() * NET_ROW } else { 0.0 } }
 
 /// What to call a device: the product, unless that is only the chip that drives it. And what it is, if that says more.
 fn out_names(maker: str, part: str) -> (str, str) {
@@ -14,32 +14,28 @@ fn out_icon(form: u32) -> str { if form == 3u32 || form == 5u32 { "headphones" }
 
 /// The other devices: a click, and it plays there.
 fn outs(mut v: ui.View<Msg>, s: State) {
-    card(mut v, s, "outs", 1.0, .Fixed(SUB_W), 40.0 + s.outs.len().to_f32() * NET_ROW, 0.0, card_color(s)) { mut v =>
-        v.col("in", ui.Box { w: .Fixed(SUB_W), pad: ui.Insets { left: 8.0, right: 8.0, top: 0.0, bottom: 0.0 } }) { mut v =>
-            v.row("h", ui.Box { h: .Fixed(32.0), align: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v => line(mut v, "t", "Play on", 12.0, ui.FACE_SEMIBOLD, pen(s, 0.5)) }
-            for o in s.outs {
-                let (name, what) = out_names(name_of(o.maker), name_of(o.part))
-                net_row(mut v, s, o.id, false, name, what, 250.0, false, { mut v, color => sign(mut v, "i", out_icon(o.form), 15.0, color) }, { mut _v => }, .Some(.PlayOn { id: o.id }))
-            }
-        }
+    heading(mut v, s, "outs", "Play on", SUB_W)
+    for o in s.outs {
+        let (name, what) = out_names(name_of(o.maker), name_of(o.part))
+        net_row(mut v, s, o.id, false, name, what, false, "", { mut v, color => sign(mut v, "i", out_icon(o.form), 14.0, color) }, { mut _v => }, .None, .Some(.PlayOn { id: o.id }))
     }
 }
 
 /// A thin slider with a knob. It can be held anywhere in its height.
 fn thin(mut v: ui.View<Msg>, s: State, key: str, value: f32, w: f32, color: ui.Color, send: |f32| -> Msg) {
     let at = ui.clamp01(value)
-    let edge = std.f32.round(7.0 + (w - 14.0) * at)
+    let edge = std.f32.round(6.0 + (w - 12.0) * at)
     v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(20.0) }) { mut v =>
         v.describe_range(value, 0.0, 1.0, true, true)
         // The knob's middle is where the pointer is, also at the ends.
-        v.on_drag { ev => if ev.kind is .Cancel { .None } else { .Some(send(ui.clamp01((ev.ratio_x() * w - 7.0) / (w - 14.0)))) } }
+        v.on_drag { ev => if ev.kind is .Cancel { .None } else { .Some(send(ui.clamp01((ev.ratio_x() * w - 6.0) / (w - 12.0)))) } }
         v.row("track", ui.Box { w: .Fixed(w), h: .Fixed(20.0), align: .Center }) { mut v =>
-            v.row("rail", ui.Box { w: .Fixed(w), h: .Fixed(4.0), style: v.style(ui.Style { radius: 2.0, bg: .Some(pen(s, 0.14)), clip_children: true }) }) { mut v =>
+            v.row("rail", ui.Box { w: .Fixed(w), h: .Fixed(4.0), style: v.style(ui.Style { radius: 2.0, bg: .Some(tone(s, 48u8)), clip_children: true }) }) { mut v =>
                 v.row("fill", ui.Box { w: .Fixed(edge), h: .Fixed(4.0), style: v.style(ui.Style { radius: 2.0, bg: .Some(color) }) }) { mut _v => }
             }
         }
-        v.row("at", ui.Box { w: .Fixed(w), h: .Fixed(20.0), align: .Center, pad: ui.Insets { left: edge - 7.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
-            v.rect("knob", ui.Box { w: .Fixed(14.0), h: .Fixed(14.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(pen(s, 1.0)) }) })
+        v.row("at", ui.Box { w: .Fixed(w), h: .Fixed(20.0), align: .Center, pad: ui.Insets { left: edge - 6.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+            v.rect("knob", ui.Box { w: .Fixed(12.0), h: .Fixed(12.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(pen(s, 1.0)) }) })
         }
     }
     // Goes with the part before it.
@@ -52,71 +48,70 @@ fn thin(mut v: ui.View<Msg>, s: State, key: str, value: f32, w: f32, color: ui.C
 }
 fn percent(value: f32) -> str { "${std.f32.round(value * 100.0).to_u32()}%" }
 
-/// The device, with the button that mutes it, and its volume if Windows can set that.
+/// A sign that is pressed, a thin slider and its value.
+fn level_line(mut v: ui.View<Msg>, s: State, key: str, a: f32, icon: str, label: str, value: f32, off: bool, press: Option<Msg>, send: |f32| -> Msg) {
+    v.row(key, ui.Box { w: .Fixed(SUB_W), h: .Fixed(LINE), gap: 6.0, align: .Center, pad: ui.Insets { left: 5.0, right: INSET, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: a }) }) { mut v =>
+        let dot = if press.is_some() { v.style(ui.Style { corners: .Circle, hover_bg: .Some(tone(s, 58u8)), pressed_bg: .Some(tone(s, 70u8)) }) } else { v.style(ui.Style { corners: .Circle }) }
+        v.row("dot", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center, style: dot }) { mut v =>
+            if press is .Some(m) {
+                v.on_click(m.clone())
+                v.describe_click_label(label)
+            }
+            sign(mut v, "i", icon, 15.0, if off { orange(s) } else { pen(s, 0.75) })
+        }
+        thin(mut v, s, "at", value, SUB_W - 15.0 - 26.0 - 12.0 - 34.0, if off { tone(s, 110u8) } else { accent(s) }) { to => send(to) }
+        v.row("p", ui.Box { w: .Fixed(34.0), justify: .End }) { mut v => line(mut v, "t", percent(value), 11.5, ui.FACE_MEDIUM, pen(s, if off { 0.4 } else { 0.8 })) }
+    }
+}
+fn volume_line(mut v: ui.View<Msg>, s: State, a: f32) {
+    let muted = s.sys.muted != 0u32
+    level_line(mut v, s, "vol", a, speaker(s.sys), if muted { "Sound is off" } else { "Sound is on" }, s.sys.volume, muted, .Some(.Mute)) { to => .Volume { to } }
+}
+
+/// The device, and its volume if Windows can set that.
 fn output(mut v: ui.View<Msg>, s: State) {
     let muted = s.sys.muted != 0u32
     let fixed = s.sys.fixed != 0u32
-    card_at(mut v, s, "device", 1.0, .Fixed(SUB_W), if fixed { 62.0 } else { 104.0 }, 12.0, stands(s, K_ROW)) { mut v =>
-        v.row("top", ui.Box { w: .Fixed(SUB_W - 24.0), h: .Fixed(38.0), gap: 11.0, align: .Center }) { mut v =>
-            let dot = v.style(ui.Style { corners: .Circle, bg: .Some(if muted { pen(s, 0.14) } else { accent(s) }), hover_opacity: .Some(0.8), pressed_opacity: .Some(0.65) })
-            v.row("mute", ui.Box { w: .Fixed(38.0), h: .Fixed(38.0), align: .Center, justify: .Center, style: dot }) { mut v =>
-                v.on_click(.Mute)
-                v.describe_click_label(if muted { "Sound is off" } else { "Sound is on" })
-                sign(mut v, "i", speaker(s.sys), 17.0, if muted { pen(s, 1.0) } else { snow(1.0) })
-            }
-            v.col("text", ui.Box { w: .Fixed(200.0) }) { mut v =>
-                line(mut v, "n", if s.device.len() > 0 { s.device } else { "Sound" }, 13.5, ui.FACE_SEMIBOLD, pen(s, 1.0))
-                line(mut v, "u", if muted { "Muted" } else if fixed { "Change the volume on the device" } else { "Playing here" }, 12.0, 0u8, pen(s, 0.55))
-            }
-            v.space()
-            if !fixed { line(mut v, "p", percent(s.sys.volume), 13.0, ui.FACE_SEMIBOLD, pen(s, if muted { 0.4 } else { 0.9 })) }
+    let at = stands(s, K_ROW)
+    let look = if fixed || at { line_look(mut v, s, 1.0, at) } else { v.style(ui.Style { radius: 12.0 }) }
+    v.row("device", ui.Box { w: .Fixed(SUB_W), h: .Fixed(LINE), gap: 10.0, align: .Center, pad: ui.Insets.xy(INSET, 0.0), style: look }) { mut v =>
+        if fixed {
+            v.on_click(.Mute)
+            v.describe_click_label(if muted { "Sound is off" } else { "Sound is on" })
         }
-        if !fixed {
-            v.spacer("s", .Fill, .Fixed(18.0))
-            thin(mut v, s, "vol", s.sys.volume, SUB_W - 24.0, if muted { pen(s, 0.35) } else { accent(s) }) { to => .Volume { to } }
-        }
+        v.row("i", ui.Box { w: .Fixed(18.0), justify: .Center }) { mut v => sign(mut v, "i", if muted { "speaker.slash" } else { "speaker.wave.2" }, 14.0, if muted { orange(s) } else { accent(s) }) }
+        v.row("n", ui.Box { w: .Fill }) { mut v => line(mut v, "n", if s.device.len() > 0 { s.device } else { "Sound" }, 12.5, ui.FACE_SEMIBOLD, pen(s, 0.97)) }
+        line(mut v, "u", if muted { "Muted" } else if fixed { "Has its own volume" } else { "Playing here" }, 11.5, 0u8, pen(s, 0.45))
     }
+    if !fixed { volume_line(mut v, s, 1.0) }
 }
 
+/// An app: its picture mutes it, and it has a volume of its own.
 fn app_row(mut v: ui.View<Msg>, s: State, i: u64) {
     let p = s.players[i]
     let id = p.id
-    let w = SUB_W - 24.0
     let quiet = p.muted || !p.active
-    v.row_at("app", id.to_u64(), ui.Box { w: .Fixed(w), h: .Fixed(APP_ROW), gap: 11.0, align: .Center }) { mut v =>
-        let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(if p.muted { pen(s, 0.14) } else { ui.Color.clear() }), border_w: if stands(s, K_APP + id.to_u64()) { 1.5 } else { 0.0 }, border: .Some(accent(s)), hover_bg: .Some(pen(s, 0.12)), pressed_bg: .Some(pen(s, 0.2)) })
-        v.row("face", ui.Box { w: .Fixed(38.0), h: .Fixed(38.0), align: .Center, justify: .Center, style: look }) { mut v =>
+    v.row_at("app", id.to_u64(), ui.Box { w: .Fixed(SUB_W), h: .Fixed(LINE), gap: 6.0, align: .Center, pad: ui.Insets { left: 5.0, right: INSET, top: 0.0, bottom: 0.0 } }) { mut v =>
+        let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, border_w: if stands(s, K_APP + id.to_u64()) { 1.5 } else { 0.0 }, border: .Some(accent(s)), hover_bg: .Some(tone(s, 48u8)), pressed_bg: .Some(tone(s, 62u8)) })
+        v.row("face", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: look }) { mut v =>
             v.on_click(.AppVolume { id, to: -1.0 })
             v.describe_click_label("${p.name}: ${if p.muted { "muted" } else { "on" }}")
-            if p.muted { sign(mut v, "i", "speaker.slash", 17.0, pen(s, 0.9)) } else if p.image.is_none() { sign(mut v, "i", "music.note", 17.0, pen(s, 0.8)) } else { v.image_styled("i", ui.Size { w: 26.0, h: 26.0 }, p.image, v.style(ui.Style { opacity: if quiet { 0.6 } else { 1.0 } })) }
+            if p.muted { sign(mut v, "i", "speaker.slash", 14.0, orange(s)) } else if p.image.is_none() { sign(mut v, "i", "music.note", 14.0, pen(s, 0.8)) } else { v.image_styled("i", ui.Size { w: 18.0, h: 18.0 }, p.image, v.style(ui.Style { opacity: if quiet { 0.6 } else { 1.0 } })) }
         }
-        v.col("t", ui.Box { w: .Fixed(w - 49.0), gap: 1.0 }) { mut v =>
-            v.row("n", ui.Box { w: .Fixed(w - 49.0), align: .Center }) { mut v =>
-                v.row("name", ui.Box { w: .Fixed(w - 100.0) }) { mut v => line(mut v, "t", p.name, 13.0, ui.FACE_MEDIUM, pen(s, if quiet { 0.65 } else { 0.96 })) }
-                v.space()
-                line(mut v, "p", if p.muted { "Muted" } else { percent(p.volume) }, 11.5, ui.FACE_MEDIUM, pen(s, 0.5))
-            }
-            thin(mut v, s, "vol", p.volume, w - 49.0, if quiet { pen(s, 0.35) } else { accent(s) }) { to => .AppVolume { id, to } }
-        }
+        v.row("name", ui.Box { w: .Fixed(88.0) }) { mut v => line(mut v, "t", p.name, 12.5, ui.FACE_MEDIUM, pen(s, if quiet { 0.6 } else { 0.95 })) }
+        thin(mut v, s, "vol", p.volume, SUB_W - 15.0 - 28.0 - 88.0 - 34.0 - 18.0, if quiet { tone(s, 110u8) } else { accent(s) }) { to => .AppVolume { id, to } }
+        v.row("p", ui.Box { w: .Fixed(34.0), justify: .End }) { mut v => line(mut v, "p", if p.muted { "Off" } else { percent(p.volume) }, 11.5, ui.FACE_MEDIUM, pen(s, if quiet { 0.4 } else { 0.8 })) }
     }
 }
 
 fn sound_panel(mut v: ui.View<Msg>, s: State, a: f32) {
     sub_box(mut v, "volume", a) { mut v =>
-        sub_head(mut v, s, "Sound", { mut _v => })
+        sub_head(mut v, s, "Sound", "") { mut v => mini(mut v, s, "more", "gear", "Sound settings", .Act { what: 1u32 }) }
         output(mut v, s)
         if s.outs.len() > 0 { outs(mut v, s) }
         if s.players.len() > 0 {
-            card(mut v, s, "apps", 1.0, .Fixed(SUB_W), 38.0 + s.players.len().to_f32() * APP_ROW, 0.0, card_color(s)) { mut v =>
-                v.col("in", ui.Box { w: .Fixed(SUB_W), pad: ui.Insets { left: 12.0, right: 12.0, top: 0.0, bottom: 0.0 } }) { mut v =>
-                    v.row("h", ui.Box { h: .Fixed(32.0), align: .Center }) { mut v => line(mut v, "t", "Apps", 12.0, ui.FACE_SEMIBOLD, pen(s, 0.5)) }
-                    for i in 0..s.players.len() { app_row(mut v, s, i) }
-                }
-            }
-        }
-        v.row("foot", ui.Box { w: .Fixed(SUB_W), h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-            v.space()
-            words_button(mut v, s, "more", "Sound settings", false, .Act { what: 1u32 })
+            heading(mut v, s, "apps", "Apps", SUB_W)
+            for i in 0..s.players.len() { app_row(mut v, s, i) }
         }
     }
 }
