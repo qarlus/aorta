@@ -140,6 +140,21 @@ bool bar_switch_ready(void);
 bool bar_switching(void);
 void bar_switch_key(uint32_t what, wchar_t c);
 bool bar_has_button(HWND h);                      // Whether a window belongs in the bar, and so in Alt+Tab
+// What the windows we paint by hand share (draw_win.c)
+typedef struct BarSheet { HDC dc; HBITMAP bitmap; HGDIOBJ old; uint32_t *px; int w, h; } BarSheet;
+typedef struct BarInk { uint32_t ground, on, over, strong, plain, faint, rim; } BarInk; // 0xRRGGBB
+bool bar_sheet(BarSheet *s, int w, int h);        // Of that size; what was on it stays if it has it already.
+void bar_sheet_off(BarSheet *s);
+void bar_sheet_to(const BarSheet *s, HDC to);
+void bar_sheet_paint(const BarSheet *s, HWND h);  // In answer to WM_PAINT
+BarInk bar_ink(void);
+void bar_box(BarSheet *s, RECT r, int radius, uint32_t c);
+void bar_draw_icon(BarSheet *s, const uint8_t *from, uint32_t side, int x, int y, int to);
+HFONT bar_font(int high, int weight, bool signs);
+void bar_words(BarSheet *s, HFONT f, const wchar_t *t, RECT r, uint32_t c, UINT how);
+void bar_edge(HWND h, bool fresh);
+void bar_title(const char *title, const char *app, wchar_t *out, int cap);
+bool bar_picture(HWND me, HWND of, HANDLE *pic, RECT r);
 uint8_t *bar_window_icon(HWND h, uint32_t *side, char name[96]); // The icon of its app, to be freed, and the name
 uint8_t *bar_window_big_icon(HWND h, uint32_t want, uint32_t *side); // From a thread with COM
 void aorta_switch_size(float wide, float high, float *size, size_t two);

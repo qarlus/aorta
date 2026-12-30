@@ -133,7 +133,7 @@ fn read_menu(mut s: State) needs { Apps } {
             let buf: [u8; 512] = [0u8; 512]
             for i in 0..std.num.min<u64>(t.info.windows.to_u64(), 10) {
                 let n = Apps.title(s.menu_id, i, mut buf)
-                s.menu.push(std.text.from_utf8_lossy(buf[0..n]))
+                s.menu.push(switch_title(std.text.from_utf8_lossy(buf[0..n]), t.name))
             }
         }
     }

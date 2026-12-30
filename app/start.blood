@@ -206,14 +206,14 @@ fn pick_menu(mut v: ui.View<Msg>, s: State, e: Entry) {
     let admin = app && !e.id.contains("!")
     let place = app && (e.program.contains(":\\") || e.id.contains(":\\"))
     let more = if app { 1.0 + (if admin { 1.0 } else { 0.0 }) + (if place { 1.0 } else { 0.0 }) + (if s.pick_can { 1.0 } else { 0.0 }) } else if file { 2.0 } else { 0.0 }
-    let high = 12.0 + 26.0 + ITEM * (1.0 + more + (if file { 0.0 } else if pinned { 2.0 } else { 1.0 })) + (if s.pick_can { 9.0 } else { 0.0 })
+    let high = 2.0 * BRIM + LINE * (1.0 + 1.0 + more + (if file { 0.0 } else if pinned { 2.0 } else { 1.0 })) + (if s.pick_can { HAIR } else { 0.0 })
     let x = std.num.clamp<f32>(s.pick_x, 8.0, START_W - MENU_W - 8.0)
     let y = std.num.clamp<f32>(s.pick_y, 8.0, start_height() - high - 8.0)
     v.col("pick", ui.Box { w: .Fixed(START_W), h: .Fixed(start_height()), pad: ui.Insets { left: x, right: 0.0, top: y, bottom: 0.0 } }) { mut v =>
         v.on_click(.PickOff)
-        let look = v.style(ui.Style { opacity: std.num.max<f32>(ui.clamp01(q * 1.6), 0.02), radius: 17.0, corners: .Squircle, bg: .Some(tone(s, 36u8)), color: .Some(pen(s, 1.0)), border_w: 1.0, border: .Some(tone(s, 62u8)), pad: ui.Insets.all(6.0) })
+        let look = v.style(ui.Style { opacity: std.num.max<f32>(ui.clamp01(q * 1.6), 0.02), radius: 17.0, corners: .Squircle, bg: .Some(tone(s, 30u8)), color: .Some(pen(s, 1.0)), border_w: 1.0, border: .Some(tone(s, 56u8)), pad: ui.Insets.all(BRIM) })
         v.col("menu", ui.Box { w: .Fixed(MENU_W), h: .Hug, style: look }) { mut v =>
-            v.row("name", ui.Box { w: .Fixed(MENU_W - 12.0), h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => v.row("t", ui.Box { w: .Fixed(MENU_W - 36.0) }) { mut v => line(mut v, "l", e.name, 12.0, ui.FACE_SEMIBOLD, pen(s, 0.5)) } }
+            menu_name(mut v, s, e.name)
             menu_item(mut v, s, "open", "arrow.up.right.square", "Open", .PickDo { what: DO_OPEN })
             if admin { menu_item(mut v, s, "admin", "bolt", "Run as administrator", .PickDo { what: DO_ADMIN }) }
             if !file { menu_item(mut v, s, "pin", if pinned { "pin.fill" } else { "pin" }, if pinned { "Unpin from Start" } else { "Pin to Start" }, .PickDo { what: DO_SHELF }) }
@@ -222,15 +222,15 @@ fn pick_menu(mut v: ui.View<Msg>, s: State, e: Entry) {
             if place || file { menu_item(mut v, s, "where", "folder", if file { "Show in its folder" } else { "Open file location" }, .PickDo { what: DO_WHERE }) }
             if file { menu_item(mut v, s, "copy", "doc.on.doc", "Copy its path", .PickDo { what: DO_PATH }) }
             if s.pick_can {
-                rule(mut v, s, "r")
+                hair(mut v, s, "r", MENU_IN)
                 // The second press does it; until then it says what goes.
                 if s.sure.len() > 0 {
-                    let hot = v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(red()), hover_opacity: .Some(0.9), pressed_opacity: .Some(0.75) })
-                    v.row("sure", ui.Box { w: .Fixed(MENU_W - 12.0), h: .Fixed(ITEM), gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: hot }) { mut v =>
+                    let hot = v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(red()), hover_opacity: .Some(0.9), pressed_opacity: .Some(0.75) })
+                    v.row("sure", ui.Box { w: .Fixed(MENU_IN), h: .Fixed(LINE), gap: 9.0, align: .Center, pad: ui.Insets.xy(INSET, 0.0), style: hot }) { mut v =>
                         v.on_click(.PickDo { what: DO_REMOVE })
                         v.describe_click_label(s.sure)
-                        sign(mut v, "i", "trash", 14.0, pen(s, 0.95))
-                        v.row("t", ui.Box { w: .Fixed(MENU_W - 70.0) }) { mut v => line(mut v, "l", s.sure, 13.0, ui.FACE_MEDIUM, pen(s, 1.0)) }
+                        v.row("i", ui.Box { w: .Fixed(16.0), align: .Center, justify: .Center }) { mut v => sign(mut v, "s", "trash", 13.0, snow(0.95)) }
+                        v.row("t", ui.Box { w: .Fixed(MENU_IN - 2.0 * INSET - 25.0) }) { mut v => line(mut v, "l", s.sure, 12.5, ui.FACE_MEDIUM, snow(1.0)) }
                     }
                 } else { menu_item(mut v, s, "remove", "trash", "Uninstall", .PickDo { what: DO_REMOVE }) }
             }
@@ -363,21 +363,29 @@ fn tasks(mut v: ui.View<Msg>, s: State, w: f32) {
 
 // ---- Menus ----
 
-const MENU_W: f32 = 270.0
-const ITEM: f32 = 34.0
+const MENU_W: f32 = 256.0
+const MENU_IN: f32 = MENU_W - 2.0 * BRIM
 
+/// A line of a menu. The one in Start lies on a panel and is lighter than that, so what is pointed at has to be lighter still.
+fn menu_look(mut v: ui.View<Msg>, s: State) -> ui.StyleId {
+    let over = if s.open == .Start { 50u8 } else { 34u8 }
+    v.style(ui.Style { radius: 12.0, corners: .Squircle, hover_bg: .Some(tone(s, over)), pressed_bg: .Some(tone(s, over + 14u8)) })
+}
+/// Its sign and its words, `room` for what follows them.
+fn menu_words(mut v: ui.View<Msg>, s: State, icon: str, text: str, room: f32, ink: f32) {
+    v.row("i", ui.Box { w: .Fixed(16.0), align: .Center, justify: .Center }) { mut v => sign(mut v, "s", icon, 13.0, pen(s, 0.65 * ink)) }
+    v.row("t", ui.Box { w: .Fixed(MENU_IN - 2.0 * INSET - 25.0 - room) }) { mut v => line(mut v, "l", text, 12.5, ui.FACE_MEDIUM, pen(s, ink)) }
+}
 fn menu_item(mut v: ui.View<Msg>, s: State, key: str, icon: str, text: str, move msg: Msg) {
-    let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(pen(s, 0.11)), pressed_bg: .Some(pen(s, 0.18)) })
-    v.row(key, ui.Box { w: .Fixed(MENU_W - 12.0), h: .Fixed(ITEM), gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
+    v.row(key, ui.Box { w: .Fixed(MENU_IN), h: .Fixed(LINE), gap: 9.0, align: .Center, pad: ui.Insets.xy(INSET, 0.0), style: menu_look(mut v, s) }) { mut v =>
         v.on_click(msg.clone())
         v.describe_click_label(text)
-        sign(mut v, "i", icon, 14.0, pen(s, 0.8))
-        v.row("t", ui.Box { w: .Fixed(MENU_W - 70.0) }) { mut v => line(mut v, "l", text, 13.0, ui.FACE_MEDIUM, pen(s, 0.95)) }
+        menu_words(mut v, s, icon, text, 0.0, 0.95)
     }
 }
-
-fn rule(mut v: ui.View<Msg>, s: State, key: str) {
-    v.col(key, ui.Box { w: .Fixed(MENU_W - 12.0), h: .Fixed(9.0), justify: .Center }) { mut v => v.rect("l", ui.Box { w: .Fixed(MENU_W - 12.0), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(pen(s, 0.1)) }) }) }
+/// Whose menu it is.
+fn menu_name(mut v: ui.View<Msg>, s: State, name: str) {
+    v.row("name", ui.Box { w: .Fixed(MENU_IN), h: .Fixed(LINE), align: .Center, pad: ui.Insets.xy(INSET, 0.0) }) { mut v => v.row("t", ui.Box { w: .Fixed(MENU_IN - 2.0 * INSET) }) { mut v => line(mut v, "l", name, 12.5, ui.FACE_SEMIBOLD, pen(s, 1.0)) } }
 }
 
 /// The menu below (or above) an app button: its windows, then what can be done with the app.
@@ -394,23 +402,23 @@ fn menu(mut v: ui.View<Msg>, s: State) {
     let y = away(s) + pill_high(s) - slip
     let place = ui.Insets { left: x, right: 0.0, top: if s.bottom { 0.0 } else { y }, bottom: if s.bottom { y } else { 0.0 } }
     v.col("place", ui.Box { w: .Fixed(s.wide), h: .Fill, justify: if s.bottom { .End } else { .Start }, pad: place }) { mut v =>
-        let look = v.style(ui.Style { opacity: a, radius: 17.0, corners: .Squircle, bg: .Some(base(s)), color: .Some(pen(s, 1.0)), border_w: 1.0, border: .Some(rim(s)), pad: ui.Insets.all(6.0) })
+        let look = v.style(ui.Style { opacity: a, radius: 17.0, corners: .Squircle, bg: .Some(base(s)), color: .Some(pen(s, 1.0)), border_w: 1.0, border: .Some(rim(s)), pad: ui.Insets.all(BRIM) })
         v.col("menu", ui.Box { w: .Fixed(MENU_W), h: .Hug, style: look }) { mut v =>
             if s.menu_id == 0u32 {
                 menu_item(mut v, s, "task", "waveform.path.ecg", "Task manager", .ManOpen)
                 menu_item(mut v, s, "own", "gear", "Aorta settings", .HomeTab { to: 2 })
             } else {
                 let id = s.menu_id
-                v.row("name", ui.Box { w: .Fixed(MENU_W - 12.0), h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => v.row("t", ui.Box { w: .Fixed(MENU_W - 36.0) }) { mut v => line(mut v, "l", s.tasks[at].name, 12.0, ui.FACE_SEMIBOLD, pen(s, 0.5)) } }
+                menu_name(mut v, s, s.tasks[at].name)
                 for i in 0..s.menu.len() {
-                    let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(pen(s, 0.11)), pressed_bg: .Some(pen(s, 0.18)) })
-                    v.row_at("w", i, ui.Box { w: .Fixed(MENU_W - 12.0), h: .Fixed(ITEM), gap: 4.0, align: .Center, pad: ui.Insets { left: 10.0, right: 5.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
+                    v.row_at("w", i, ui.Box { w: .Fixed(MENU_IN), h: .Fixed(LINE), gap: 9.0, align: .Center, pad: ui.Insets { left: INSET, right: 0.0, top: 0.0, bottom: 0.0 }, style: menu_look(mut v, s) }) { mut v =>
                         v.on_click(.Task { id, what: 4u32, ix: i })
-                        v.row("t", ui.Box { w: .Fixed(MENU_W - 58.0) }) { mut v => line(mut v, "l", s.menu[i], 13.0, 0u8, pen(s, 0.95)) }
-                        glyph(mut v, s, "x", "xmark", "Close this window", 24.0, 10.0, 0.7, .Task { id, what: 5u32, ix: i })
+                        v.describe_click_label(s.menu[i])
+                        menu_words(mut v, s, "macwindow", s.menu[i], 30.0, 0.95)
+                        glyph(mut v, s, "x", "xmark", "Close this window", 24.0, 10.0, 0.5, .Task { id, what: 5u32, ix: i })
                     }
                 }
-                if s.menu.len() > 0 { rule(mut v, s, "r") }
+                if s.menu.len() > 0 { hair(mut v, s, "r", MENU_IN) }
                 menu_item(mut v, s, "new", "plus", if s.menu.len() > 0 { "Open another" } else { "Open" }, .Task { id, what: 1u32, ix: 0 })
                 menu_item(mut v, s, "pin", if s.tasks[at].info.pinned != 0u32 { "pin.fill" } else { "pin" }, if s.tasks[at].info.pinned != 0u32 { "Unpin" } else { "Pin to the bar" }, .Task { id, what: 2u32, ix: 0 })
                 if s.menu.len() > 1 { menu_item(mut v, s, "all", "xmark", "Close all ${s.menu.len()} windows", .Task { id, what: 3u32, ix: 0 }) }

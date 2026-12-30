@@ -1,11 +1,12 @@
-// The windows of an app, live, while the pointer rests on its button. Windows itself paints the pictures; the window that
-// holds them exists only while they show.
+// The windows of an app, live, while the pointer rests on its button: side by side, each with its title above a picture that
+// goes out to the edges. Windows itself paints the pictures; the sheet below them exists only while they show.
 #include "bar_win.h"
 #include <windowsx.h>
 #include <dwmapi.h>
+#include <objbase.h>
 
-enum { WM_PEEK = WM_APP + 1, T_SHOW = 1, T_HIDE, T_FRESH, WAIT = 380, LINGERS = 220, MOST = 10, HEAD = 30, PAD = 8, CELL_W = 236, CELL_H = 140, CLOSE = 24 };
-typedef struct { HWND win; HTHUMBNAIL pic; RECT cell; wchar_t title[120]; } Cell;
+enum { WM_PEEK = WM_APP + 1, T_SHOW = 1, T_HIDE, T_FRESH, WAIT = 380, LINGERS = 220, MOST = 10, HEAD = 34, CELL_W = 240, PIC_H = 135, AWAY = 8, CLOSE = 24, BIG = 48 };
+typedef struct { HWND win; HTHUMBNAIL pic; RECT cell; wchar_t title[120]; uint8_t *big; uint32_t big_side; } Cell; // big: its icon, if there is no picture
 
 static HWND g_me;
 static volatile LONG g_x;                         // Middle of the button, in pixels of the screen
@@ -17,12 +18,13 @@ static int g_hot = -1;
 static bool g_on_x;
 static float g_scale = 1;
 static HFONT g_font, g_signs;
+static BarSheet g_on;
 
 bool bar_peeking(void) { return g_shown != 0; }
 static int px(int pt) { return (int)((float)pt * g_scale + 0.5f); }
 
 static void clear(void) {
-    for (uint32_t i = 0; i < g_n; i++) if (g_cells[i].pic) (void)DwmUnregisterThumbnail(g_cells[i].pic);
+    for (uint32_t i = 0; i < g_n; i++) { if (g_cells[i].pic) (void)DwmUnregisterThumbnail(g_cells[i].pic); free(g_cells[i].big); }
     memset(g_cells, 0, sizeof g_cells);
     g_n = 0;
     g_hot = -1;
@@ -31,9 +33,11 @@ static void hide(void) {
     (void)KillTimer(g_me, T_SHOW); (void)KillTimer(g_me, T_HIDE); (void)KillTimer(g_me, T_FRESH);
     (void)ShowWindow(g_me, SW_HIDE);
     clear();
+    bar_sheet_off(&g_on);
     g_app = 0;
     (void)InterlockedExchange(&g_shown, 0);
 }
+static RECT cross_of(RECT r) { int gap = (px(HEAD) - px(CLOSE)) / 2; return (RECT){ r.right - gap - px(CLOSE), r.top + gap, r.right - gap, r.top + gap + px(CLOSE) }; }
 static bool changed(void) {
     uint32_t n = 0;
     (void)bar_task_window(g_app, 0, &n);
@@ -45,52 +49,66 @@ static bool changed(void) {
     }
     return false;
 }
+static void draw(void) {
+    BarInk c = bar_ink();
+    bar_box(&g_on, (RECT){ 0, 0, g_on.w, g_on.h }, 0, c.ground);
+    for (uint32_t i = 0; i < g_n; i++) {
+        const Cell *o = &g_cells[i];
+        RECT r = o->cell;
+        bool hot = (int)i == g_hot;
+        int side = px(BIG), top = r.top + px(HEAD);
+        if (hot) bar_box(&g_on, r, 0, c.on);
+        else if (i + 1 < g_n) bar_box(&g_on, (RECT){ r.right, r.top, r.right + 1, r.bottom }, 0, c.on);
+        bar_words(&g_on, g_font, o->title, (RECT){ r.left + px(12), r.top, r.right - px(hot ? CLOSE + 11 : 12), top }, hot ? c.strong : c.plain, DT_END_ELLIPSIS);
+        if (o->big) bar_draw_icon(&g_on, o->big, o->big_side, (r.left + r.right - side) / 2, (top + r.bottom - side) / 2, side);
+        if (hot) {
+            RECT x = cross_of(r);
+            if (g_on_x) bar_box(&g_on, x, px(8), c.over);
+            bar_words(&g_on, g_signs, L"\xE8BB", x, g_on_x ? c.strong : c.faint, DT_CENTER);
+        }
+    }
+    (void)InvalidateRect(g_me, NULL, FALSE);
+}
 static void show(uint32_t app) {
     bool fresh = !g_shown;
-    uint32_t n = 0;
+    uint32_t n = 0, side = 0;
+    char name[96] = "";
     MONITORINFO m = { .cbSize = sizeof m };
-    POINT at = { g_x, 0 };
-    if (fresh) at.y = 0;
     clear();
     g_app = app;
-    (void)bar_task_window(app, 0, &n);
+    HWND first = bar_task_window(app, 0, &n);
     if (n > MOST) n = MOST;
     if (!n || !GetMonitorInfoW(MonitorFromPoint((POINT){ 0, 0 }, MONITOR_DEFAULTTOPRIMARY), &m)) { hide(); return; }
+    free(bar_window_icon(first, &side, name));    // Only for the name: they are all of one app.
     UINT dpi = GetDpiForSystem();
     g_scale = dpi ? (float)dpi / 96.0f : 1.0f;
-    int screen = m.rcMonitor.right - m.rcMonitor.left, gap = px(PAD), cw = px(CELL_W);
-    if ((int)n * (cw + gap) + gap > screen - 2 * gap) cw = (screen - 3 * gap) / (int)n - gap;
-    int ch = cw * CELL_H / CELL_W, w = (int)n * (cw + gap) + gap, h = px(HEAD) + ch + 2 * gap;
-    int x = at.x - w / 2, y = bar_bottom() ? m.rcMonitor.bottom - px(bar_room() + 2) - h - bar_lift() : m.rcMonitor.top + px(bar_room() + 2);
-    if (x < m.rcMonitor.left + gap) x = m.rcMonitor.left + gap;
-    if (x + w > m.rcMonitor.right - gap) x = m.rcMonitor.right - gap - w;
-    if (!g_font) {
-        g_font = CreateFontW(-px(13), 0, 0, 0, 500, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI Variable Text");
-        g_signs = CreateFontW(-px(10), 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe Fluent Icons");
-    }
+    int room = m.rcMonitor.right - m.rcMonitor.left - 2 * px(AWAY), cw = px(CELL_W);
+    if ((int)n * (cw + 1) > room) cw = room / (int)n - 1;
+    int h = px(HEAD) + cw * PIC_H / CELL_W;
+    if (!g_font) { g_font = bar_font(px(13), 500, false); g_signs = bar_font(px(10), 400, true); }
     for (uint32_t i = 0; i < n; i++) {
         Cell *c = &g_cells[g_n];
-        SIZE s = { 0 };
+        wchar_t whole[160];
+        char title[480] = "";
         c->win = bar_task_window(app, i, NULL);
         if (!c->win) continue;
-        int left = gap + (int)g_n * (cw + gap);
-        c->cell = (RECT){ left, gap, left + cw, h - gap };
-        if (InternalGetWindowText(c->win, c->title, 120) == 0) c->title[0] = 0;
+        int left = (int)g_n * (cw + 1);           // A thin line between two
+        c->cell = (RECT){ left, 0, left + cw, h };
+        if (InternalGetWindowText(c->win, whole, ARRAYSIZE(whole)) > 0) bar_utf8(whole, title, sizeof title);
+        bar_title(title, name, c->title, ARRAYSIZE(c->title));
         g_n++;
-        if (FAILED(DwmRegisterThumbnail(g_me, c->win, &c->pic))) { c->pic = NULL; continue; }
-        if (FAILED(DwmQueryThumbnailSourceSize(c->pic, &s)) || s.cx <= 0 || s.cy <= 0) continue;
-        int iw = cw - 2 * px(4), ih = ch - px(4);
-        float k = (float)iw / (float)s.cx, k2 = (float)ih / (float)s.cy;
-        if (k2 < k) k = k2;
-        if (k > 1) k = 1;                         // A small window isn't blown up.
-        int tw = (int)((float)s.cx * k), th = (int)((float)s.cy * k), tx = left + (cw - tw) / 2, ty = gap + px(HEAD) + (ih - th) / 2;
-        DWM_THUMBNAIL_PROPERTIES p = { .dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY, .rcDestination = { tx, ty, tx + tw, ty + th }, .fVisible = TRUE, .opacity = 255 };
-        (void)DwmUpdateThumbnailProperties(c->pic, &p);
+        if (!bar_picture(g_me, c->win, &c->pic, (RECT){ left, px(HEAD), left + cw, h })) continue;
+        c->big = bar_window_big_icon(c->win, (uint32_t)px(BIG), &c->big_side);
+        if (!c->big) c->big = bar_window_icon(c->win, &c->big_side, name);
     }
-    if (!g_n) { hide(); return; }
+    int w = (int)g_n * (cw + 1) - 1;
+    if (!g_n || !bar_sheet(&g_on, w, h)) { hide(); return; }
+    int x = g_x - w / 2, y = bar_bottom() ? m.rcMonitor.bottom - px(bar_room() + 2) - h - bar_lift() : m.rcMonitor.top + px(bar_room() + 2);
+    if (x > m.rcMonitor.right - px(AWAY) - w) x = m.rcMonitor.right - px(AWAY) - w;
+    if (x < m.rcMonitor.left + px(AWAY)) x = m.rcMonitor.left + px(AWAY);
+    draw();
     int slip = fresh ? px(8) * (bar_bottom() ? 1 : -1) : 0;
-    DWORD rim = bar_is_light() ? RGB(206, 206, 212) : RGB(44, 44, 48); // DWMWA_BORDER_COLOR
-    (void)DwmSetWindowAttribute(g_me, 34, &rim, sizeof rim);
+    bar_edge(g_me, false);
     (void)SetWindowPos(g_me, HWND_TOPMOST, x, y + slip, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     (void)InvalidateRect(g_me, NULL, FALSE);
     (void)UpdateWindow(g_me);
@@ -104,51 +122,13 @@ static void show(uint32_t app) {
 }
 static int cell_at(int x, int y, bool *on_x) {
     POINT p = { x, y };
+    *on_x = false;
     for (uint32_t i = 0; i < g_n; i++) if (PtInRect(&g_cells[i].cell, p)) {
-        *on_x = x >= g_cells[i].cell.right - px(CLOSE + 4) && y < g_cells[i].cell.top + px(HEAD);
+        RECT x_at = cross_of(g_cells[i].cell);
+        *on_x = PtInRect(&x_at, p) != 0;
         return (int)i;
     }
-    *on_x = false;
     return -1;
-}
-static void round_box(HDC d, RECT r, int radius, COLORREF c) {
-    HGDIOBJ b = SelectObject(d, GetStockObject(DC_BRUSH)), p = SelectObject(d, GetStockObject(NULL_PEN));
-    (void)SetDCBrushColor(d, c);
-    (void)RoundRect(d, r.left, r.top, r.right + 1, r.bottom + 1, radius, radius);
-    (void)SelectObject(d, b); (void)SelectObject(d, p);
-}
-static void paint(void) {
-    PAINTSTRUCT ps;
-    RECT all;
-    HDC to = BeginPaint(g_me, &ps);
-    (void)GetClientRect(g_me, &all);
-    HDC d = CreateCompatibleDC(to);
-    HBITMAP b = CreateCompatibleBitmap(to, all.right, all.bottom);
-    HGDIOBJ old = SelectObject(d, b);
-    bool light = bar_is_light();
-    (void)SetDCBrushColor(d, light ? RGB(246, 246, 249) : RGB(20, 20, 23));
-    (void)FillRect(d, &all, GetStockObject(DC_BRUSH));
-    (void)SetBkMode(d, TRANSPARENT);
-    for (uint32_t i = 0; i < g_n; i++) {
-        RECT r = g_cells[i].cell, t;
-        bool hot = (int)i == g_hot;
-        if (hot) round_box(d, r, px(14), light ? RGB(226, 226, 232) : RGB(46, 46, 51));
-        t = (RECT){ r.left + px(9), r.top, r.right - px(hot ? CLOSE + 8 : 9), r.top + px(HEAD) };
-        (void)SelectObject(d, g_font);
-        (void)SetTextColor(d, light ? RGB(26, 26, 31) : RGB(240, 240, 242));
-        (void)DrawTextW(d, g_cells[i].title, -1, &t, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
-        if (hot) {
-            RECT x = { r.right - px(CLOSE + 4), r.top + px(3), r.right - px(4), r.top + px(3 + CLOSE) };
-            if (g_on_x) { round_box(d, x, px(12), RGB(214, 62, 58)); (void)SetTextColor(d, RGB(255, 255, 255)); }
-            (void)SelectObject(d, g_signs);
-            (void)DrawTextW(d, L"\xE8BB", 1, &x, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
-        }
-    }
-    (void)BitBlt(to, 0, 0, all.right, all.bottom, d, 0, 0, SRCCOPY);
-    (void)SelectObject(d, old);
-    (void)DeleteObject(b);
-    (void)DeleteDC(d);
-    (void)EndPaint(g_me, &ps);
 }
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     bool on_x;
@@ -173,10 +153,10 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         (void)KillTimer(h, T_HIDE);
         (void)KillTimer(h, T_SHOW);
         at = cell_at(GET_X_LPARAM(l), GET_Y_LPARAM(l), &on_x);
-        if (at != g_hot || on_x != g_on_x) { g_hot = at; g_on_x = on_x; (void)InvalidateRect(h, NULL, FALSE); }
+        if (at != g_hot || on_x != g_on_x) { g_hot = at; g_on_x = on_x; draw(); }
         (void)TrackMouseEvent(&(TRACKMOUSEEVENT){ .cbSize = sizeof(TRACKMOUSEEVENT), .dwFlags = TME_LEAVE, .hwndTrack = h });
         return 0;
-    case WM_MOUSELEAVE: g_hot = -1; (void)InvalidateRect(h, NULL, FALSE); (void)SetTimer(h, T_HIDE, LINGERS, NULL); return 0;
+    case WM_MOUSELEAVE: g_hot = -1; draw(); (void)SetTimer(h, T_HIDE, LINGERS, NULL); return 0;
     case WM_LBUTTONUP: case WM_MBUTTONUP:
         at = cell_at(GET_X_LPARAM(l), GET_Y_LPARAM(l), &on_x);
         if (at < 0) return 0;
@@ -185,7 +165,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
     case WM_ERASEBKGND: return 1;
-    case WM_PAINT: paint(); return 0;
+    case WM_PAINT: bar_sheet_paint(&g_on, h); return 0;
     case WM_DPICHANGED: case WM_DISPLAYCHANGE:
         if (g_font) { (void)DeleteObject(g_font); (void)DeleteObject(g_signs); g_font = g_signs = NULL; }
         hide();
@@ -195,12 +175,10 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 }
 static DWORD WINAPI run(void *up) {
     WNDCLASSW wc = { .lpfnWndProc = proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"AortaPeek", .hCursor = LoadCursorW(NULL, IDC_ARROW) };
+    (void)CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     (void)RegisterClassW(&wc);
     g_me = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, L"AortaPeek", L"Windows", WS_POPUP, 0, 0, 10, 10, NULL, NULL, wc.hInstance, NULL);
-    if (g_me) {
-        DWORD rounded = 2;                        // DWMWA_WINDOW_CORNER_PREFERENCE
-        (void)DwmSetWindowAttribute(g_me, 33, &rounded, sizeof rounded);
-    }
+    if (g_me) bar_edge(g_me, true);
     (void)SetEvent((HANDLE)up);
     MSG m;
     while (g_me && GetMessageW(&m, NULL, 0, 0) > 0) (void)DispatchMessageW(&m);
