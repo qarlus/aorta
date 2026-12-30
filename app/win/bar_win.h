@@ -74,6 +74,11 @@ void aorta_toast(const uint8_t *xml, size_t len, BarToast *out);
 // Same layout as `aorta.NoteInfo`: a notification. minutes: how long ago it came. flags: T_CALL and so on.
 typedef struct BarNote { uint32_t id, side, minutes, flags, count; char app[64], title[128], body[256], hint[64], labels[3][40]; } BarNote;
 void bar_notes_start(void);
+bool bar_notes_there(void);                       // Windows lets us read them
+void bar_hush(bool want);                         // Windows' own pop-ups, see hush_win.c
+void bar_hush_back(void);
+bool bar_hush_noted(void);
+bool bar_hushed(void);
 void bar_voice_start(void);
 void bar_voice_prefs(void);
 void bar_voice_app(const wchar_t *path, wchar_t out[80]); // The id of the Discord at `path`, or nothing
@@ -97,7 +102,7 @@ void bar_starts_look(void);
 uint32_t bar_bottom(void);
 
 // The settings, see settings.blood. Same order as the P_ constants in settings.blood.
-enum { P_BOTTOM, P_REPLACE, P_ROOM, P_HIDE, P_WIN, P_KEYS, P_MIDDLE, P_MUSIC, P_TRAY, P_CONTROLS, P_BELL, P_ICONS, P_H12, P_SECONDS, P_DATE, P_SUNDAY, P_ACCENT, P_SHADE, P_FOCUS, P_CLIPS, P_PEEK, P_CENTER, P_FAR, P_HOME, P_SIZE, P_NEWS, P_DRIVES, P_UPDATES, P_AI, P_CODEX, P_CLAUDE, P_AGY, P_VIBE, P_GROK, P_GO, P_T3, P_AI_EACH, P_WEATHER, P_UNITS, P_RECENT, P_VOICE, P_ALWAYS, P_TALK, P_SWITCH, P_TASKS, P_SHOT, P_F11, P_THEME, P_N };
+enum { P_BOTTOM, P_REPLACE, P_ROOM, P_HIDE, P_WIN, P_KEYS, P_MIDDLE, P_MUSIC, P_TRAY, P_CONTROLS, P_BELL, P_ICONS, P_H12, P_SECONDS, P_DATE, P_SUNDAY, P_ACCENT, P_SHADE, P_FOCUS, P_CLIPS, P_PEEK, P_CENTER, P_FAR, P_HOME, P_SIZE, P_NEWS, P_DRIVES, P_UPDATES, P_AI, P_CODEX, P_CLAUDE, P_AGY, P_VIBE, P_GROK, P_GO, P_T3, P_AI_EACH, P_WEATHER, P_UNITS, P_RECENT, P_VOICE, P_ALWAYS, P_TALK, P_SWITCH, P_TASKS, P_SHOT, P_F11, P_THEME, P_POPUPS, P_N };
 uint32_t bar_pref(uint32_t i);
 int bar_room(void);                               // Points from the edge that belong to the bar.
 void bar_desk_prefs(void);                        // Settings have changed: put the bar and the taskbar where they say.
@@ -109,6 +114,7 @@ void bar_keys(bool on);
 // The colours, see look_win.c, 0xRRGGBB.
 bool bar_is_light(void);
 uint32_t bar_accent(void);
+uint32_t bar_base(void);                          // What the panels are made of
 
 // Screenshots, see shots_win.c: which, for `bar_shot`, and what to do with one, for `bar_shot_do`. Same numbers as in shots.blood.
 enum { SHOT_SCREEN = 1, SHOT_AREA, SHOT_WINDOW, SHOT_SOON };

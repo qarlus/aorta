@@ -1,7 +1,7 @@
 namespace aorta
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.12.2"
+const VERSION: str = "0.12.3"
 const WIDE: f32 = 2900.0
 /// Rows that fit in Start.
 const ROWS: u64 = 10
@@ -25,6 +25,7 @@ fn follow(mut s: State, host: u64) needs { Dimmer, Sys, Apps, Net, Far, Files, A
     if s.open != s.was_open {
         if s.open != .None {
             s.tall = true
+            s.tidy_at = 0
             s.hover = 0u32
             Apps.peek(0u32, 0.0, 1u32)
         }
@@ -151,10 +152,22 @@ fn slim(mut r: ui.app.Runner<Win, Msg>, wide: f32) -> bool {
     let slot = r.take_slot(at)
     if move slot is .Some(w) {
         defer r.restore_slot(at, move w)
-        if w.session.has_work() { return false }
+        if !(w.session.wakeup() is .Idle) || w.session.has_work() { return false }
         let now = w.session.now_ns()
+        let scale = w.session.scene.eph.pixel_scale
+        let pref = w.session.scene.motion.pref
         w.session = ui.Session.open_in<Msg>(w.session.window, 128u64, wide, SHORT)
         w.session.sync_clock(now)
+        w.session.scene.eph.pixel_scale = scale
+        w.session.set_motion(pref)
+        w.sh.core.fb.clear()
+        w.sh.core.fb = ui.engine.FrameBuffers.empty()
+        w.sh.a11y_nodes = []
+        w.sh.a11y_removed = []
+        w.sh.a11y_bytes = []
+        w.sh.overlay_hits = []
+        w.sh.overlay_hits_blocking = 0u64
+        w.sh.overlay_hits_dirty = true
         return true
     }
     false

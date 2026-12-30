@@ -60,12 +60,14 @@ const P_SHOT: u32 = 45
 const P_F11: u32 = 46
 /// Dark, light, or as Windows is.
 const P_THEME: u32 = 47
-const PREFS: u64 = 48
+/// Windows' own pop-ups stay away while Home tells.
+const P_POPUPS: u32 = 48
+const PREFS: u64 = 49
 
 /// A setting: its name in the file, what it is at first, and the most it can be.
 struct Pref { name: str, first: u32, most: u32 }
 /// In the order of the constants above.
-const PREF: [Pref; 48] = [
+const PREF: [Pref; 49] = [
     Pref { name: "bar_at_bottom", first: 0u32, most: 1u32 },
     Pref { name: "hide_windows_taskbar", first: 1u32, most: 1u32 },
     Pref { name: "keep_windows_clear", first: 1u32, most: 1u32 },
@@ -114,11 +116,12 @@ const PREF: [Pref; 48] = [
     Pref { name: "print_screen", first: 1u32, most: 2u32 },
     Pref { name: "ctrl_f11", first: 1u32, most: 1u32 },
     Pref { name: "theme", first: 0u32, most: 2u32 },
+    Pref { name: "hide_windows_pop_ups", first: 1u32, most: 1u32 },
 ]
 
 /// The settings in `text`: a line each, `name = number`. What isn't there, or makes no sense, is as it was at first.
-fn prefs_in(text: str) -> [u32; 48] {
-    let out: [u32; 48] = [0u32; 48]
+fn prefs_in(text: str) -> [u32; 49] {
+    let out: [u32; 49] = [0u32; 49]
     for i in 0..PREFS { out[i] = PREF[i].first }
     for l in text.lines() {
         let at = l.find("=") catch { _ => continue }

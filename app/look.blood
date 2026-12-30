@@ -27,7 +27,7 @@ pub extern service Looks {
     /// Not 0: look at the wallpaper, and tell when there is another.
     fn want(on: u32) = "bar_hue_want"
     /// What the parts drawn in C use, 0xRRGGBB.
-    fn tell(light: u32, accent: u32) = "bar_hue_tell"
+    fn tell(light: u32, accent: u32, base: u32) = "bar_hue_tell"
 }
 
 /// Dark, light, or what Windows has for its own taskbar.
@@ -41,7 +41,7 @@ fn sync_hue(mut s: State) -> bool needs { Looks } {
     let other = rev != s.hue_rev
     if other { Looks.read(mut s.hue); s.hue_rev = rev }
     let now = [flag(is_light(s)), as_rgb(accent(s)), as_rgb(base(s))]
-    if now != s.hue_told { s.hue_told = now; Looks.tell(now[0], now[1]); return true }
+    if now != s.hue_told { s.hue_told = now; Looks.tell(now[0], now[1], now[2]); return true }
     other
 }
 

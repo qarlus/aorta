@@ -9,7 +9,7 @@
 #include <objbase.h>
 #include <stdio.h>
 
-enum { WM_KEY_ = WM_APP + 1, T_SHOW = 1, T_ALT, T_FRESH, MOST = 64, RECENT = 64, TYPED = 40, EDGE = 12, LIST = 400, ROW = 52, FIND = 40, UNDER_FIND = 8, CLOSE = 24, ICON = 28, BIG = 96, SOLID = 238, MOVED = -100000, QUICK_MS = 90 };
+enum { WM_KEY_ = WM_APP + 1, T_SHOW = 1, T_ALT, T_FRESH, MOST = 64, RECENT = 64, TYPED = 40, EDGE = 12, LIST = 400, ROW = 46, FIND = 36, UNDER_FIND = 8, CLOSE = 24, ICON = 24, BIG = 96, MOVED = -100000, QUICK_MS = 90 };
 typedef struct Win { HWND h; HTHUMBNAIL pic; wchar_t title[160], name[96]; char title8[480], app[96]; uint8_t *icon, *big; uint32_t side, big_side; bool tucked; } Win;
 
 static HWND g_me;
@@ -144,39 +144,40 @@ static RECT row_at(uint32_t i) {                  // Of those that are meant; on
 static RECT cross_of(RECT r) { int y = (r.top + r.bottom - px(CLOSE)) / 2; return (RECT){ r.right - px(CLOSE + 7), y, r.right - px(7), y + px(CLOSE) }; }
 static void draw(void) {
     bool light = bar_is_light();
-    uint32_t ground = light ? 0xF6F6F9 : 0x141417, field = light ? 0xE6E6EB : 0x222226, well_c = light ? 0xE0E0E6 : 0x0C0C0E, on = light ? 0xD6D6DE : 0x35353B;
+    // As in look.blood: `base`, `tone` of 30 and of 34, and `pen`.
+    uint32_t ground = bar_base(), field = light ? 0xEAEAEE : 0x1E1E22, on = light ? 0xE8E8EC : 0x222226, over = light ? 0xDADADE : 0x3E3E42;
     uint32_t strong = light ? 0x16161B : 0xF8F8FA, plain = light ? 0x2C2C33 : 0xDCDCE0, faint = light ? 0x63636C : 0x9A9AA2, less = light ? 0x6E6E78 : 0x7E7E86;
     RECT f = { px(EDGE), px(EDGE), px(EDGE + LIST), px(EDGE + FIND) }, w = well();
     if (!g_dc) return;
     for (int i = 0; i < g_w * g_h; i++) g_px[i] = ground;
     (void)SetBkMode(g_dc, TRANSPARENT);
-    box(f, px(10), field);
+    box(f, px(13), field);
     words(g_signs, L"\xE721", (RECT){ f.left + px(13), f.top, f.left + px(34), f.bottom }, faint, 0);
     words(g_font, g_typed[0] ? g_typed : L"Type to find a window", (RECT){ f.left + px(41), f.top, f.right - px(12), f.bottom }, g_typed[0] ? strong : light ? faint : 0x8A8A92, DT_END_ELLIPSIS);
-    if (!g_seen) box(w, 0, well_c);
+    if (!g_seen) box((RECT){ w.left, w.top, w.left + px(1), w.bottom }, 0, on);
     if (g_there == 0) words(g_font, L"No open window is called that", (RECT){ f.left, f.bottom, f.right, f.bottom + px(60) }, faint, DT_CENTER);
     uint32_t rows = room();
     for (uint32_t i = g_first; i < g_there && i < g_first + rows; i++) {
         const Win *o = &g_all[g_at[i]];
         RECT r = row_at(i);
         bool picked = i == g_picked, hot = (int)i == g_hot;
-        if (picked) box(r, px(9), on);
+        if (picked) box(r, px(12), on);
         icon(o->icon, o->side, r.left + px(10), (r.top + r.bottom - px(ICON)) / 2, px(ICON));
-        RECT t = { r.left + px(50), r.top + px(6), r.right - px(hot ? CLOSE + 12 : 12), r.top + px(27) };
+        RECT t = { r.left + px(45), r.top + px(4), r.right - px(hot ? CLOSE + 12 : 12), r.top + px(23) };
         bool two = o->name[0] && wcscmp(o->name, o->title) != 0;
         if (!two) { t.top = r.top; t.bottom = r.bottom; }
         words(g_font, o->title, t, picked ? strong : o->tucked ? faint : plain, DT_END_ELLIPSIS);
-        if (two) words(g_less, o->name, (RECT){ t.left, r.top + px(26), t.right, r.top + px(44) }, picked ? light ? 0x4A4A53 : 0xA8A8B0 : less, DT_END_ELLIPSIS);
+        if (two) words(g_less, o->name, (RECT){ t.left, r.top + px(22), t.right, r.top + px(39) }, picked ? light ? 0x4A4A53 : 0xA8A8B0 : less, DT_END_ELLIPSIS);
         if (hot) {
             RECT x = cross_of(r);
-            if (g_on_x) box(x, px(7), 0xD63E3A);
-            words(g_signs, L"\xE8BB", x, g_on_x ? 0xFFFFFF : strong, DT_CENTER);
+            if (g_on_x) box(x, px(8), over);
+            words(g_signs, L"\xE8BB", x, g_on_x ? strong : faint, DT_CENTER);
         }
     }
     if (g_there > rows) {                         // How far down the list is
         int from = px(EDGE + FIND + UNDER_FIND), all = px((float)rows * ROW - 2), x = px(EDGE + LIST + 4);
         int y = from + (int)((int64_t)all * g_first / g_there), h = (int)((int64_t)all * rows / g_there);
-        box((RECT){ x, y, x + px(3), y + h }, px(3) / 2, light ? 0xB4B4BE : 0x55555D);
+        box((RECT){ x, y, x + px(3), y + h }, px(3) / 2, light ? 0xDDDDE1 : 0x38383C);
     }
     // What shows where Windows has no picture, as of one that was small before we started.
     if (g_there && !g_seen) {
@@ -184,11 +185,7 @@ static void draw(void) {
         int side = px(BIG);
         icon(o->big ? o->big : o->icon, o->big ? o->big_side : o->side, (w.left + w.right - side) / 2, (w.top + w.bottom - side) / 2, side);
     }
-    // A little of what is behind shines through. Windows wants the colours multiplied by it already.
-    for (int i = 0; i < g_w * g_h; i++) {
-        uint32_t p = g_px[i];
-        g_px[i] = (uint32_t)SOLID << 24 | ((p >> 16 & 255) * SOLID / 255) << 16 | ((p >> 8 & 255) * SOLID / 255) << 8 | (p & 255) * SOLID / 255;
-    }
+    for (int i = 0; i < g_w * g_h; i++) g_px[i] |= 0xFF000000u;
 }
 
 // ---- On screen ----
@@ -228,7 +225,7 @@ static void picture(void) {
 static void repaint(void) { picture(); draw(); (void)InvalidateRect(g_me, NULL, FALSE); (void)UpdateWindow(g_me); }
 static void fonts(void) {
     if (g_font) return;
-    g_font = CreateFontW(-px(14), 0, 0, 0, 500, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI Variable Text");
+    g_font = CreateFontW(-px(13), 0, 0, 0, 500, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI Variable Text");
     g_less = CreateFontW(-px(12), 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI Variable Text");
     g_signs = CreateFontW(-px(12), 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe Fluent Icons");
 }
@@ -239,7 +236,7 @@ static void place(void) {
     picture();
     draw();
     int x = (g_screen.left + g_screen.right - w) / 2, y = (g_screen.top + g_screen.bottom - h) / 2;
-    DWORD rim = bar_is_light() ? RGB(206, 206, 212) : RGB(52, 52, 58); // DWMWA_BORDER_COLOR
+    DWORD rim = bar_is_light() ? RGB(212, 212, 216) : RGB(44, 44, 48); // DWMWA_BORDER_COLOR
     (void)DwmSetWindowAttribute(g_me, 34, &rim, sizeof rim);
     (void)SetWindowPos(g_me, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     (void)InvalidateRect(g_me, NULL, FALSE);

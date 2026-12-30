@@ -253,7 +253,7 @@ pub struct State {
     home_tab: u64 = 0
     /// What `Desk.quiet` says, while the notifications are on screen.
     quiet: u32 = 0
-    set: [u32; 48] = [0u32; 48]
+    set: [u32; 49] = [0u32; 49]
     /// How Windows and the wallpaper look, and what the C side was told of it.
     hue: Hue = Hue {}
     hue_rev: u32 = 0

@@ -112,14 +112,18 @@ static uint64_t stamp(void) {
         wchar_t path[MAX_PATH];
         FILETIME t = { 0 };
         FILE_STANDARD_INFO of = { 0 };
-        if (file[i] && (fresh || !GetFileInformationByHandleEx(file[i], FileStandardInfo, &of, sizeof of) || of.DeletePending)) { (void)CloseHandle(file[i]); file[i] = NULL; }
+        bool have = false;
+        if (file[i]) {
+            if (fresh || !GetFileInformationByHandleEx(file[i], FileStandardInfo, &of, sizeof of) || of.DeletePending) { (void)CloseHandle(file[i]); file[i] = NULL; }
+            else have = true;
+        }
         if (!file[i] && place(k[i], path)) {
             file[i] = CreateFileW(path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
             if (file[i] == INVALID_HANDLE_VALUE) file[i] = NULL;
         }
         if (file[i]) {
             (void)GetFileTime(file[i], NULL, NULL, &t);
-            (void)GetFileInformationByHandleEx(file[i], FileStandardInfo, &of, sizeof of);
+            if (!have) (void)GetFileInformationByHandleEx(file[i], FileStandardInfo, &of, sizeof of);
         }
         x = (x ^ t.dwLowDateTime) * 1099511628211uLL;
         x = (x ^ t.dwHighDateTime ^ (uint64_t)of.EndOfFile.QuadPart << 16) * 1099511628211uLL;
@@ -429,6 +433,9 @@ static bool refresh(const uint32_t *ids, uint32_t count) {
     return missing == 0;
 }
 
+static volatile LONG g_there;
+bool bar_notes_there(void) { return g_there != 0; }
+
 static DWORD WINAPI run(void *arg) {
     static uint32_t ids[MAX_GONE];
     (void)arg;
@@ -454,6 +461,7 @@ static DWORD WINAPI run(void *arg) {
                 // One that isn't written down yet is there the next time. If it never is, that is that.
                 late = (fake ? look_there(ids, &count) : look(l, ids, &count)) && refresh(ids, count) ? 0 : late < 5 ? late + 1 : 0;
                 told = is;
+                if (!late && !InterlockedExchange(&g_there, 1)) bar_desk_prefs();
             }
         }
         (void)MsgWaitForMultipleObjects(0, NULL, FALSE, LOOK_MS, QS_ALLINPUT);
@@ -576,7 +584,7 @@ uint32_t bar_note_sent(void) {
     return (uint32_t)(s == SENT || s == SENT_FAILED ? InterlockedCompareExchange(&g_sent, SENT_NOT, s) : s);
 }
 
-// 0: a new one may be shown. 1: do not disturb is on. 2: Windows' notifications are switched off, so there never is one.
+// 0: a new one may be shown. 1: the user has turned on do not disturb. 2: Windows' notifications are switched off, so there never is one.
 // Windows has no official way to ask; this is the note its own parts leave for each other.
 uint32_t bar_quiet(void) {
     typedef LONG (NTAPI *Query)(const uint64_t *, const void *, const void *, ULONG *, void *, ULONG *);
@@ -589,5 +597,5 @@ uint32_t bar_quiet(void) {
     wchar_t test[4];
     if (pretend()) return GetEnvironmentVariableW(L"AORTA_NOTES", test, 4) == 3 && wcscmp(test, L"off") == 0 ? 2 : 0;
     if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications", L"ToastEnabled", RRF_RT_REG_DWORD, NULL, &on, &len) == ERROR_SUCCESS && on == 0) return 2;
-    return q_state && q_state(&k_profile, NULL, NULL, &turn, &v, &n) >= 0 && n == sizeof v && v != 0;
+    return !bar_hushed() && q_state && q_state(&k_profile, NULL, NULL, &turn, &v, &n) >= 0 && n == sizeof v && v != 0;
 }

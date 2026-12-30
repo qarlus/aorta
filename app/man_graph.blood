@@ -38,11 +38,11 @@ fn most_of(points: Vec<f32>) -> f32 { let most: f32 = 0.0; for p in points { mos
 
 /// The last minute, newest at the right. `under`: a second row of points, drawn as a paler line.
 fn plot(mut v: ui.View<Msg>, s: State, key: str, w: f32, h: f32, points: Vec<f32>, under: Vec<f32>, top: f32, color: ui.Color, small_one: bool) {
-    let look = v.style(ui.Style { radius: if small_one { 5.0 } else { 9.0 }, bg: .Some(on_paper(s, color, 0.05)), border_w: 1.0, border: .Some(on_paper(s, color, if small_one { 0.35 } else { 0.45 })), clip_children: true })
+    let look = v.style(ui.Style { radius: if small_one { 5.0 } else { 9.0 }, bg: .Some(on_paper(s, color, 0.06)), clip_children: true })
     v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h), style: look }) { mut v =>
         v.canvas("g", ui.Size { w, h }) { mut c, _t =>
             if !small_one {
-                let grid = ui.canvas.StrokeStyle { width: 1.0, ink: on_paper(s, color, 0.13) }
+                let grid = ui.canvas.StrokeStyle { width: 1.0, ink: on_paper(s, color, 0.11) }
                 for i in 1..4u64 { let y = std.f32.round(h * i.to_f32() / 4.0) + 0.5; c.line(ui.canvas.Pt.new(0.0, y), ui.canvas.Pt.new(w, y), grid) }
                 for i in 1..6u64 { let x = std.f32.round(w * i.to_f32() / 6.0) + 0.5; c.line(ui.canvas.Pt.new(x, 0.0), ui.canvas.Pt.new(x, h), grid) }
             }
@@ -81,7 +81,7 @@ fn man_perf(mut v: ui.View<Msg>, m: Man, w: f32, h: f32) {
             for i in 0..all.len() {
                 let t = all[i]
                 let on = i == at
-                v.row_ix(i, ui.Box { w: .Fixed(THING_W), h: .Fixed(high), gap: 10.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(if on { tone(m.s, 48u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(m.s, if on { 48u8 } else { 32u8 })) }) }) { mut v =>
+                v.row_ix(i, ui.Box { w: .Fixed(THING_W), h: .Fixed(high), gap: 10.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(if on { tone(m.s, 34u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(m.s, 34u8)), pressed_bg: .Some(tone(m.s, 48u8)) }) }) { mut v =>
                     v.on_click(mm(.Look { id: t.id }))
                     v.describe_click_label(thing_name(m, t))
                     let points = past_of(m, t.id, 0)
@@ -89,7 +89,7 @@ fn man_perf(mut v: ui.View<Msg>, m: Man, w: f32, h: f32) {
                     let top: f32 = if t.kind == 3u32 { ceiling(std.num.max<f32>(most_of(points), most_of(up)), 100000.0) } else { 100.0 }
                     plot(mut v, m.s, "p", 56.0, std.num.min<f32>(38.0, high - 10.0), points, up, top, ink_of(m, t.kind), true)
                     v.col("t", ui.Box { w: .Fixed(THING_W - 84.0), gap: 1.0 }) { mut v =>
-                        line(mut v, "n", thing_name(m, t), 13.0, ui.FACE_MEDIUM, pen(m.s, 0.95))
+                        line(mut v, "n", thing_name(m, t), 12.5, ui.FACE_MEDIUM, pen(m.s, 0.95))
                         line(mut v, "v", thing_now(m, t), 11.0, 0u8, pen(m.s, 0.6))
                     }
                 }
@@ -109,7 +109,7 @@ fn facts_of(mut v: ui.View<Msg>, s: State, key: str, w: f32, per: u64, facts: Ve
                 for i in r * per..std.num.min<u64>(r * per + per, facts.len()) {
                     v.col_ix(i, ui.Box { w: .Fixed(each - 6.0), gap: 0.0 }) { mut v =>
                         line(mut v, "n", facts[i].0, 11.5, 0u8, pen(s, 0.55))
-                        line(mut v, "v", facts[i].1, 17.0, ui.FACE_MEDIUM, pen(s, 0.97))
+                        line(mut v, "v", facts[i].1, 15.0, ui.FACE_MEDIUM, pen(s, 0.97))
                     }
                     v.spacer("s${i}", .Fixed(6.0), .Fixed(1.0))
                 }
@@ -141,7 +141,7 @@ fn thing_page(mut v: ui.View<Msg>, m: Man, t: Thing, w: f32, h: f32) {
     let p = m.perf
     let what = if t.kind == 0u32 { name_of(p.name) } else if t.kind == 1u32 { "${gigs(p.mem_all)} GB" } else if t.kind == 2u32 { name_of(m.disks[t.ix].name) } else if t.kind == 3u32 { name_of(m.nets[t.ix].what) } else { name_of(m.gpus[t.ix].name) }
     v.row("title", ui.Box { w: .Fixed(w), h: .Fixed(30.0), align: .Center, gap: 12.0 }) { mut v =>
-        line(mut v, "n", thing_name(m, t), 18.0, ui.FACE_SEMIBOLD, pen(m.s, 1.0))
+        line(mut v, "n", thing_name(m, t), 14.0, ui.FACE_SEMIBOLD, pen(m.s, 1.0))
         v.space()
         v.row("w", ui.Box { w: .Fixed(w * 0.62), justify: .End }) { mut v => line(mut v, "t", what, 12.5, 0u8, pen(m.s, 0.65)) }
     }
@@ -159,7 +159,7 @@ fn cpu_page(mut v: ui.View<Msg>, m: Man, w: f32, h: f32) {
     v.row("cap", ui.Box { w: .Fixed(w), h: .Fixed(24.0), align: .Center }) { mut v =>
         line(mut v, "l", "% in use, ${minute}", 11.5, 0u8, pen(m.s, 0.5))
         v.space()
-        man_button(mut v, m.s, "each", "", if m.per_core { "Show the whole" } else { "Show each processor" }, tone(m.s, 40u8), true, .PerCore)
+        man_quiet(mut v, m.s, "each", "", if m.per_core { "Show the whole" } else { "Show each processor" }, pen(m.s, 0.7), true, .PerCore)
     }
     let n = std.num.min<u64>(p.logical.to_u64(), 128)
     if m.per_core && n > 0 {
@@ -187,7 +187,7 @@ fn mem_page(mut v: ui.View<Msg>, m: Man, w: f32, h: f32) {
     caption(mut v, m.s, "cap", w, "Memory in use, ${minute}", "${gigs(p.mem_all)} GB")
     plot(mut v, m.s, "all", w, graph_h - 40.0, past_of(m, 2, 0), [], 100.0, ink, false)
     // In use, kept for later, and free.
-    v.row("parts", ui.Box { w: .Fixed(w), h: .Fixed(24.0), style: v.style(ui.Style { radius: 7.0, bg: .Some(on_paper(m.s, ink, 0.06)), border_w: 1.0, border: .Some(on_paper(m.s, ink, 0.45)), clip_children: true }) }) { mut v =>
+    v.row("parts", ui.Box { w: .Fixed(w), h: .Fixed(24.0), style: v.style(ui.Style { radius: 7.0, bg: .Some(on_paper(m.s, ink, 0.08)), clip_children: true }) }) { mut v =>
         let whole = std.num.max<f64>(p.mem_all.to_f64(), 1.0)
         let used = (p.mem_use.to_f64() / whole).to_f32() * w
         let kept = std.num.min<f32>((p.cached.to_f64() / whole).to_f32() * w, w - used)

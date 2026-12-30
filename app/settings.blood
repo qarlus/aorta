@@ -211,7 +211,10 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
         }
         flip(mut v, s, "bell", "Notifications in Home", "A tab of its own, and a bell in the pill while some wait", P_BELL)
         flip(mut v, s, "news", "Home tells what happens", "New messages, agents that need you, a timer that is over", P_NEWS)
-        if has(s, P_NEWS) { flip(mut v, s, "always", "During do not disturb too", "Then Windows' own pop-ups stay away, and Home still tells", P_ALWAYS) }
+        if has(s, P_NEWS) {
+            if has(s, P_BELL) && has(s, P_HOME) { flip(mut v, s, "popups", "No pop-ups from Windows", "Through its do not disturb. Calls and reminders still show", P_POPUPS) }
+            flip(mut v, s, "always", "During do not disturb too", "When you have turned that on in Windows yourself", P_ALWAYS)
+        }
     } else if s.page == PAGE_TALK { talk_page(mut v, s) } else {
         v.row("name", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), gap: 4.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
             about(mut v, s, "Aorta ${VERSION}", update_words(s), 270.0)

@@ -195,7 +195,7 @@ static void guard(DWORD pid, bool twice) {
     }
     settled_in();
     // The next copy may be there already. It looks after the taskbar itself.
-    if (!running()) restore();
+    if (!running()) { restore(); bar_hush_back(); }
     Sleep(2000);
     settle();
     // Back after a crash, also right after it has started, but not in circles, and not when somebody ended it on purpose.
@@ -204,10 +204,12 @@ static void guard(DWORD pid, bool twice) {
         if (lasted || !twice) { again(lasted ? L"" : L"--again"); return; }
     }
     // Explorer may be down itself, or just starting.
-    for (int i = 0; i < 600 && noted() >= 0 && !running(); i++) {
+    for (int i = 0; i < 600 && (noted() >= 0 || bar_hush_noted()) && !running(); i++) {
+        bool had = noted() >= 0;
         Sleep(1000);
         restore();
-        if (noted() < 0) { Sleep(2000); settle(); }
+        bar_hush_back();
+        if (had && noted() < 0) { Sleep(2000); settle(); }
     }
 }
 // Called first of all. Not 0: this copy isn't the bar, and what it was for is done.
@@ -496,6 +498,10 @@ static void follow(void) {
     if (!bar_pref(P_ROOM)) go_back();
     take_room(bar_pref(P_ROOM) != 0 && bar_pref(P_HIDE) == 0);
     if (bar_pref(P_HIDE)) (void)SetTimer(g_edge, T_LOOK, g_gone ? LOOK_MS : OUT_MS, NULL); else look();
+    // Only once Home can tell instead.
+    bool asked = bar_pref(P_POPUPS) && bar_pref(P_NEWS) && bar_pref(P_BELL) && bar_pref(P_HOME), can = bar_notes_there();
+    if (asked && can) start_guard();
+    if (!asked || can) bar_hush(asked);
     float loud;
     bar_switch_prefs(!other && bar_pref(P_SWITCH));
     bar_keys(!other && (bar_pref(P_SWITCH) || bar_pref(P_TASKS) || bar_pref(P_SHOT) || bar_pref(P_WIN) || bar_pref(P_KEYS) || bar_dial_volume(&loud)));
@@ -508,7 +514,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     if (m == WM_PREFS) { follow(); return 0; }
     // A newer copy goes on from here: then the taskbar stays as it is.
-    if (m == WM_LEAVE) { go_back(); bar_keys(false); if (g_on && !bar_update_leaving()) replace(false); take_room(false); return 0; }
+    if (m == WM_LEAVE) { go_back(); bar_keys(false); if (g_on && !bar_update_leaving()) replace(false); take_room(false); if (!bar_update_leaving()) bar_hush_back(); return 0; }
     if (m == WM_COME) { slide(false, true); return 0; }
     if (m == WM_TIMER && w == T_LOOK) { look(); return 0; }
     if (m == WM_EDGE && w == ABN_POSCHANGED) { set_room(); return 0; }

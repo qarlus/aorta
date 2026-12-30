@@ -21,20 +21,20 @@ fn man_far(mut v: ui.View<Msg>, m: Man, w: f32, h: f32) {
 }
 fn far_row(mut v: ui.View<Msg>, m: Man, a: Away, under: str, lit: bool, ill: bool) {
     let on = m.s.who == a.info.id
-    v.row_ix(a.info.id.to_u64(), ui.Box { w: .Fixed(THING_W), h: .Fixed(52.0), gap: 11.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(if on { tone(m.s, 48u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(m.s, if on { 48u8 } else { 32u8 })) }) }) { mut v =>
+    v.row_ix(a.info.id.to_u64(), ui.Box { w: .Fixed(THING_W), h: .Fixed(52.0), gap: 11.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(if on { tone(m.s, 34u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(m.s, 34u8)), pressed_bg: .Some(tone(m.s, 48u8)) }) }) { mut v =>
         v.on_click(mm(.Server { id: a.info.id }))
         v.describe_click_label(a.name)
         rack(mut v, 17.0, if lit { accent(m.s) } else { pen(m.s, 0.4) })
         v.col("t", ui.Box { w: .Fixed(THING_W - 56.0), gap: 1.0 }) { mut v =>
-            line(mut v, "n", a.name, 13.0, ui.FACE_MEDIUM, pen(m.s, if lit { 0.95 } else { 0.7 }))
+            line(mut v, "n", a.name, 12.5, ui.FACE_MEDIUM, pen(m.s, if lit { 0.95 } else { 0.7 }))
             line(mut v, "u", under, 11.0, 0u8, if ill { orange(m.s) } else { pen(m.s, 0.55) })
         }
     }
 }
 /// A button for something Aorta does with servers.
 fn far_button(mut v: ui.View<Msg>, s: State, key: str, icon: str, text: str, what: u32, id: u32) {
-    let look = v.style(ui.Style { radius: 10.0, corners: .Squircle, bg: .Some(tone(s, 46u8)), hover_opacity: .Some(0.88), pressed_opacity: .Some(0.7) })
-    v.row(key, ui.Box { w: .Hug, h: .Fixed(34.0), gap: 7.0, align: .Center, pad: ui.Insets.xy(13.0, 0.0), style: look }) { mut v =>
+    let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(tone(s, 34u8)), pressed_bg: .Some(tone(s, 48u8)) })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(30.0), gap: 7.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
         v.on_click(.Far { what, id })
         v.describe_click_label(text)
         sign(mut v, "i", icon, 13.0, pen(s, 0.9))
@@ -43,7 +43,7 @@ fn far_button(mut v: ui.View<Msg>, s: State, key: str, icon: str, text: str, wha
 }
 fn far_title(mut v: ui.View<Msg>, s: State, a: Away, w: f32, under: str, body: |mut ui.View<Msg>| -> ()) {
     v.row("title", ui.Box { w: .Fixed(w), h: .Fixed(34.0), align: .Center, gap: 10.0 }) { mut v =>
-        line(mut v, "n", a.name, 18.0, ui.FACE_SEMIBOLD, pen(s, 1.0))
+        line(mut v, "n", a.name, 14.0, ui.FACE_SEMIBOLD, pen(s, 1.0))
         line(mut v, "u", under, 12.5, 0u8, pen(s, 0.55))
         v.space()
         body(mut v)
@@ -54,8 +54,8 @@ fn far_full(mut v: ui.View<Msg>, m: Man, key: str, w: f32, name: str, part: u64,
     let level = filled(part, all)
     v.col(key, ui.Box { w: .Fixed(w), gap: 6.0 }) { mut v =>
         caption(mut v, m.s, "c", w, name, if all > 0 { "${kb_text(part)} of ${kb_text(all)}, ${percent(level)}" } else { "" })
-        v.row("bar", ui.Box { w: .Fixed(w), h: .Fixed(12.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(tone(m.s, 44u8)), clip_children: true }) }) { mut v =>
-            v.rect("on", ui.Box { w: .Fixed(w * level), h: .Fixed(12.0), style: v.style(ui.Style { bg: .Some(gauge(m.s, level)) }) })
+        v.row("bar", ui.Box { w: .Fixed(w), h: .Fixed(6.0), style: v.style(ui.Style { radius: 3.0, bg: .Some(tone(m.s, 44u8)), clip_children: true }) }) { mut v =>
+            v.rect("on", ui.Box { w: .Fixed(w * level), h: .Fixed(6.0), style: v.style(ui.Style { bg: .Some(gauge(m.s, level)) }) })
         }
     }
 }
