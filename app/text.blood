@@ -69,3 +69,13 @@ test "a name to greet somebody by" {
     assert first_name("McKay Jones") == "McKay" && first_name("Zoë") == "Zoë" && first_name("Élise X") == "Élise"
     assert first_name("") == "" && first_name("1234 -") == ""
 }
+
+/// A page has only one name for it all: "Some film | Where it plays".
+fn title_parts(t: str) -> (str, str) {
+    let at = t.find(" | ") catch { _ => return (t.clone(), "") }
+    (t[0..at].trim().clone(), t[at + 3..t.len()].trim().clone())
+}
+test "what plays, and where" {
+    assert title_parts("Criminal Minds | Disney+") == ("Criminal Minds", "Disney+")
+    assert title_parts("Plain") == ("Plain", "")
+}

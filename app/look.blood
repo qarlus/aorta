@@ -94,19 +94,6 @@ fn as_rgb(c: ui.Color) -> u32 {
     ui.linear_to_srgb_u8(c.r).to_u32() << 16u32 | ui.linear_to_srgb_u8(c.g).to_u32() << 8u32 | ui.linear_to_srgb_u8(c.b).to_u32()
 }
 
-/// The cover's colour at brightness `k`, however dark or light the cover itself is. A grey cover gives a
-/// darker shade: grey at the same strength looks washed out next to the other cards.
-fn tint(s: State, rgb: u32, k: f32) -> ui.Color {
-    if is_light(s) { let (h, much) = hue_of(rgb); return solid(of_hue(h, 0.2 * std.num.min<f32>(much * 1.6, 1.0), 0.95)) }
-    let r = channel(rgb, 16u32)
-    let g = channel(rgb, 8u32)
-    let b = channel(rgb, 0u32)
-    let most = std.num.max<f32>(std.num.max<f32>(r, g), std.num.max<f32>(b, 1.0))
-    let least = std.num.min<f32>(std.num.min<f32>(r, g), b)
-    let to = 255.0 * k * (0.42 + 0.58 * ui.clamp01(2.0 * (most - least) / most)) / most
-    ui.Color.srgb((r * to).to_u8(), (g * to).to_u8(), (b * to).to_u8(), 1.0)
-}
-
 /// A sign from Windows' own icon font.
 fn sign(mut v: ui.View<Msg>, key: str, name: str, pt: f32, color: ui.Color) {
     let st = v.style(ui.Style { color: .Some(color) })

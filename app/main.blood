@@ -1,7 +1,7 @@
 namespace aorta
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.12.0"
+const VERSION: str = "0.12.1"
 const WIDE: f32 = 2900.0
 /// Rows that fit in Start.
 const ROWS: u64 = 10
@@ -28,7 +28,6 @@ fn follow(mut s: State, host: u64) needs { Dimmer, Sys, Apps, Net, Far, Files, A
             s.hover = 0u32
             Apps.peek(0u32, 0.0, 1u32)
         }
-        if turned(s, .Music) { Sys.want_big(flag(s.open == .Music)) }
         if turned(s, .Start) {
             Apps.open(flag(s.open == .Start))
             Files.ask([], [])

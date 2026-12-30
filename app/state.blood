@@ -156,7 +156,6 @@ pub struct State {
     cover: ui.ImageId = ui.ImageId.none()
     /// GitHub's mark, once the settings have been open.
     mark: ui.ImageId = ui.ImageId.none()
-    big: ui.ImageId = ui.ImageId.none()
     tray: Vec<Shown> = []
     players: Vec<Player> = []
     /// What else it could come out of.

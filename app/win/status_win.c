@@ -19,15 +19,14 @@ typedef M(Manager) Media;
 typedef M() Session;
 typedef __x_ABI_CWindows_CStorage_CStreams_CIRandomAccessStreamReference StreamRef;
 
-enum { VOLUME = 1, DEVICE = 2, NET = 4, SESSION = 8, SONG = 16, PLAY = 32, SET_VOLUME = 64, SET_MUTE = 128, PREV = 256, TOGGLE = 512, NEXT = 1024, TIME = 2048, SEEK = 4096, BIG = 8192, APPS = 16384, APP_SET = 32768, OUTS = 65536, OUT_SET = 131072 };
-enum { COVER = 56, BIG_COVER = 304, MAX_APPS = 6, APPS_REFRESH_MS = 1000, WIFI_REFRESH_MS = 15000, WINRT_TIMEOUT_MS = 3000 };
+enum { VOLUME = 1, DEVICE = 2, NET = 4, SESSION = 8, SONG = 16, PLAY = 32, SET_VOLUME = 64, SET_MUTE = 128, PREV = 256, TOGGLE = 512, NEXT = 1024, TIME = 2048, SEEK = 4096, APPS = 16384, APP_SET = 32768, OUTS = 65536, OUT_SET = 131072 };
+enum { COVER = 80, MAX_APPS = 6, APPS_REFRESH_MS = 1000, WIFI_REFRESH_MS = 15000, WINRT_TIMEOUT_MS = 3000 };
 
 void bar_drop(void *p) { if (p) (void)IUnknown_Release((IUnknown *)p); }
 static SRWLOCK g_mu = SRWLOCK_INIT;
 static BarStatus g_now;
 static char g_text[4][256];                       // network, title, artist, what plays the sound
 static uint8_t *g_cover;
-static uint8_t *g_big;
 static BarApp g_apps[MAX_APPS];
 static uint32_t g_app_n;
 enum { FACES = 16 };
@@ -35,7 +34,7 @@ typedef struct { uint32_t id, side; uint8_t *px; } Face;
 static Face g_faces[FACES];                       // Icons of programs with sound
 static double g_pos, g_len;                       // Seconds, `g_pos` as of `g_pos_at`
 static ULONGLONG g_pos_at;
-static volatile LONG g_todo, g_rev, g_want_volume, g_want_mute, g_want_big, g_want_apps, g_want_seek, g_app_volume;
+static volatile LONG g_todo, g_rev, g_want_volume, g_want_mute, g_want_apps, g_want_seek, g_app_volume;
 static volatile LONG g_app_id, g_out_id;
 static HANDLE g_wake;
 static DWORD g_ui_thread;
@@ -368,7 +367,7 @@ static void read_net(N(INetworkInformationStatics) *net, BarStatus *s, char name
 
 // ---- Media ----
 
-// The middle square of the picture, `size` pixels wide, as straight RGBA.
+// A cover `size` pixels wide, as straight RGBA. Nothing for a picture that isn't square: covers are.
 static uint8_t *decode(IStream *file, UINT size) {
     IWICImagingFactory *f = NULL;
     IWICBitmapDecoder *d = NULL;
@@ -381,7 +380,7 @@ static uint8_t *decode(IStream *file, UINT size) {
     if (SUCCEEDED(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory, (void **)&f))
         && SUCCEEDED(IWICImagingFactory_CreateDecoderFromStream(f, file, NULL, WICDecodeMetadataCacheOnDemand, &d))
         && SUCCEEDED(IWICBitmapDecoder_GetFrame(d, 0, &frame))
-        && SUCCEEDED(IWICBitmapFrameDecode_GetSize(frame, &w, &h)) && w > 0 && h > 0 && w <= 8192 && h <= 8192
+        && SUCCEEDED(IWICBitmapFrameDecode_GetSize(frame, &w, &h)) && w > 0 && h > 0 && w <= 8192 && h <= 8192 && abs((int)w - (int)h) * 20 <= (int)w
         && SUCCEEDED(IWICImagingFactory_CreateBitmapClipper(f, &cut))
         && SUCCEEDED(IWICImagingFactory_CreateBitmapScaler(f, &fit))
         && SUCCEEDED(IWICImagingFactory_CreateFormatConverter(f, &rgba))) {
@@ -395,6 +394,7 @@ static uint8_t *decode(IStream *file, UINT size) {
             free(px);
             px = NULL;
         }
+        if (px && px[3] < 250) { free(px); px = NULL; }   // A corner to see through: a program's sign.
     }
     bar_drop(rgba); bar_drop(fit); bar_drop(cut); bar_drop(frame); bar_drop(d); bar_drop(f);
     return px;
@@ -402,7 +402,7 @@ static uint8_t *decode(IStream *file, UINT size) {
 
 typedef HRESULT (WINAPI *StreamOver)(IUnknown *, REFIID, void **);
 
-static uint8_t *read_cover(StreamRef *ref, UINT size) {
+static uint8_t *read_cover(StreamRef *ref) {
     __FIAsyncOperation_1_Windows__CStorage__CStreams__CIRandomAccessStreamWithContentType *op = NULL;
     __x_ABI_CWindows_CStorage_CStreams_CIRandomAccessStreamWithContentType *s = NULL;
     IStream *file = NULL;
@@ -410,7 +410,7 @@ static uint8_t *read_cover(StreamRef *ref, UINT size) {
     HMODULE m = LoadLibraryExW(L"shcore.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
     StreamOver over = m ? (StreamOver)(void *)GetProcAddress(m, "CreateStreamOverRandomAccessStream") : NULL;
     if (over && SUCCEEDED(ref->lpVtbl->OpenReadAsync(ref, &op)) && finished(op) && SUCCEEDED(op->lpVtbl->GetResults(op, &s)) && s
-        && SUCCEEDED(over((IUnknown *)s, &IID_IStream, (void **)&file))) px = decode(file, size);
+        && SUCCEEDED(over((IUnknown *)s, &IID_IStream, (void **)&file))) px = decode(file, COVER);
     bar_drop(file); bar_drop(s); bar_drop(op);
     return px;
 }
@@ -426,38 +426,17 @@ static bool read_song(Session *s, Song *out) {
         if (SUCCEEDED(p->lpVtbl->get_Title(p, &h))) take_text(h, out->title);
         h = NULL;
         if (SUCCEEDED(p->lpVtbl->get_Artist(p, &h))) take_text(h, out->artist);
+        // Only what belongs to an album has a cover. With anything else comes a still of the video, or the browser's own sign.
+        char album[256] = { 0 };
+        h = NULL;
+        if (SUCCEEDED(p->lpVtbl->get_AlbumTitle(p, &h))) take_text(h, album);
         StreamRef *ref = NULL;
-        if (SUCCEEDED(p->lpVtbl->get_Thumbnail(p, &ref)) && ref) out->cover = read_cover(ref, COVER);
+        if (album[0] && SUCCEEDED(p->lpVtbl->get_Thumbnail(p, &ref)) && ref) out->cover = read_cover(ref);
         bar_drop(ref);
     }
     bool ok = p != NULL;
     bar_drop(p); bar_drop(op);
     return ok;
-}
-
-// Only while the music panel is open: the small one is all the bar needs.
-static uint8_t *read_big(Session *s) {
-    __FIAsyncOperation_1_Windows__CMedia__CControl__CGlobalSystemMediaTransportControlsSessionMediaProperties *op = NULL;
-    M(MediaProperties) *p = NULL;
-    StreamRef *ref = NULL;
-    uint8_t *px = NULL;
-    if (s && SUCCEEDED(s->lpVtbl->TryGetMediaPropertiesAsync(s, &op)) && finished(op) && SUCCEEDED(op->lpVtbl->GetResults(op, &p)) && p
-        && SUCCEEDED(p->lpVtbl->get_Thumbnail(p, &ref)) && ref) px = read_cover(ref, BIG_COVER);
-    bar_drop(ref); bar_drop(p); bar_drop(op);
-    return px;
-}
-
-// The colour a cover is remembered by: its pixels, the vivid ones counting most.
-static uint32_t accent_of(const uint8_t *px) {
-    double sum[3] = { 0 }, all = 0;
-    for (int i = 0; px && i < COVER * COVER; i++, px += 4) {
-        int hi = max(px[0], max(px[1], px[2])), lo = min(px[0], min(px[1], px[2]));
-        double w = (double)(hi - lo) * (double)(hi - lo) / 255.0 * (hi / 255.0) + 0.5;
-        for (int k = 0; k < 3; k++) sum[k] += px[k] * w;
-        all += w;
-    }
-    if (all <= 0) return 0;
-    return (uint32_t)(sum[0] / all) << 16 | (uint32_t)(sum[1] / all) << 8 | (uint32_t)(sum[2] / all);
 }
 
 // Where the song is, and how long. Programs report it now and then; in between it runs on by itself.
@@ -697,9 +676,6 @@ static DWORD WINAPI run(void *arg) {
             bar_drop(op);
         }
         if (what & (SESSION | SONG | PLAY | TIME)) read_time(at.s, s.playing != 0);
-        uint8_t *big = NULL;
-        bool new_big = (what & BIG) != 0 || (new_song && g_want_big != 0);
-        if (new_big && g_want_big != 0) big = read_big(at.s);
         BarApp apps[MAX_APPS] = { 0 };
         uint32_t app_n = 0;
         bool new_apps = g_want_apps != 0 && (what & (APPS | APP_SET | DEVICE)) != 0;
@@ -717,13 +693,6 @@ static DWORD WINAPI run(void *arg) {
             static uint32_t covers;
             s.cover_rev = !song.cover ? 0 : same ? rev : ++covers;
             g_cover = song.cover;
-            if (!same) s.accent = accent_of(song.cover);
-        }
-        if (new_big) {
-            static uint32_t bigs;
-            free(g_big);
-            g_big = big;
-            s.big_rev = big ? ++bigs : 0;
         }
         if (new_apps && (app_n != g_app_n || memcmp(apps, g_apps, sizeof apps) != 0)) {
             memcpy(g_apps, apps, sizeof apps);
@@ -831,19 +800,6 @@ void bar_media(uint32_t button) {
     }
     (void)InterlockedOr(&g_pressed, button == 0 ? PREV : button == 1 ? TOGGLE : NEXT);
     (void)SetEvent(g_press);
-}
-
-
-void bar_want_big(uint32_t on) { (void)InterlockedExchange(&g_want_big, on != 0); todo(BIG); }
-// Hands over the large cover once and forgets it: the UI keeps its own copy.
-uint32_t bar_big(uint8_t *out, size_t cap) {
-    AcquireSRWLockExclusive(&g_mu);
-    bool ok = g_big && cap >= BIG_COVER * BIG_COVER * 4;
-    if (ok) memcpy(out, g_big, BIG_COVER * BIG_COVER * 4);
-    free(g_big);
-    g_big = NULL;
-    ReleaseSRWLockExclusive(&g_mu);
-    return ok ? BIG_COVER : 0;
 }
 void bar_want_apps(uint32_t on) { (void)InterlockedExchange(&g_want_apps, on != 0); todo(APPS | OUTS); if (on) bar_dial_look(); }
 uint32_t bar_app_at(size_t i, BarApp *out) {

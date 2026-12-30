@@ -8,7 +8,7 @@ Each pill grows into a panel when you click it:
 
 - **Start:** your pinned apps as tiles, the files you had open lately, and all apps from A to Z with letters to jump to. A right click pins an app to Start or to the bar, runs it as administrator, shows where it is or uninstalls it, after asking once more. The search finds apps, files, the pages of Windows' settings, and the answer to a sum. Files come from Windows' own search index and, for what that leaves out, from a list of names Aorta makes of every drive. The small folder beside a file shows it where it is.
 - **Apps:** what is pinned and what is open. Point at one to see its windows, click it to bring it to the front or, if it is there, to put it away, right-click it for its menu.
-- **Music:** what is playing, with its cover, a seek bar and the buttons.
+- **Music:** what is playing, where it is in it, and the buttons. A song from an album comes with its cover.
 - **Tray:** the icons of programs that run in the background. Clicks go on to the program.
 - **Clock:** the calendar with your plans (`lunch 13:00`, `gym tomorrow 7am`). For a moment after you turn the volume it shows how loud it is. Beside it are small signs; each opens a panel of its own, the arrow opens all controls.
   - *Servers:* those of your Tailscale network and `.ssh/config`, and your [boxd](https://boxd.sh) machines, with the switch of Tailscale and your other devices. Click one to see its CPU, memory, disk and network live, or the button beside it for a terminal. The list says so if the last look found it nearly full, or it didn't let you in.

@@ -163,6 +163,7 @@ fn sync(mut s: State, mut sh: ui.Window) needs { Sys, User32, ui.WindowHost } {
     s.network = words(0u32)
     s.title = words(1u32)
     s.artist = words(2u32)
+    if s.artist.len() == 0 { let (title, from) = title_parts(s.title); s.title = title; s.artist = from }
     s.device = words(3u32)
     // Turned with a key or a knob: say so, unless there is a slider on screen or it is another device's volume.
     let turned = std.f32.abs(s.sys.volume - was.volume) > 0.004 || s.sys.muted != was.muted
@@ -171,17 +172,9 @@ fn sync(mut s: State, mut sh: ui.Window) needs { Sys, User32, ui.WindowHost } {
     if s.sys.cover_rev == 0u32 {
         drop_image(mut sh, mut s.cover)
     } else if s.sys.cover_rev != was.cover_rev {
-        let px: Vec<u8> = Vec.filled(56 * 56 * 4, 0u8)
+        let px: Vec<u8> = Vec.filled(80 * 80 * 4, 0u8)
         let side = Sys.cover(mut px).to_u64()
         if side > 0 { s.cover = sh.replace_image(s.cover, px[0..side * side * 4], side, side) }
-    }
-    if s.sys.big_rev != was.big_rev && s.sys.big_rev != 0u32 && s.open == .Music {
-        let px: Vec<u8> = Vec.filled(340 * 340 * 4, 0u8)
-        let side = Sys.big(mut px).to_u64()
-        if side > 0 { s.big = sh.replace_image(s.big, px[0..side * side * 4], side, side) }
-    }
-    if s.sys.big_rev == 0u32 || s.open != .Music {
-        drop_image(mut sh, mut s.big)
     }
     if s.sys.apps_rev != was.apps_rev { sync_players(mut s, mut sh); sync_outs(mut s) }
     if s.sys.tray_rev != was.tray_rev { sync_tray(mut s, mut sh) }

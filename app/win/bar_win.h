@@ -25,9 +25,7 @@ typedef struct BarStatus {
     uint32_t has_media, playing, can_prev, can_next;
     uint32_t cover_rev;                           // 0: no cover
     uint32_t tray_rev;
-    uint32_t accent;                              // 0xRRGGBB from the cover
-    uint32_t big_rev;                             // The large cover, only while someone asked for it
-    uint32_t apps_rev;                            // Programs playing sound, likewise
+    uint32_t apps_rev;                            // Programs playing sound, only while someone asked for them
     uint32_t can_seek;
 } BarStatus;
 

@@ -20,8 +20,6 @@ pub struct Status {
     has_media: u32 = 0, playing: u32 = 0, can_prev: u32 = 0, can_next: u32 = 0
     cover_rev: u32 = 0
     tray_rev: u32 = 0
-    accent: u32 = 0
-    big_rev: u32 = 0
     apps_rev: u32 = 0
     can_seek: u32 = 0
 }
@@ -166,8 +164,6 @@ pub extern service Sys {
     fn networks() = "bar_networks"
     fn time(@ptr mut out: [f32]) = "bar_time"
     fn seek(seconds: f32) = "bar_seek"
-    fn want_big(on: u32) = "bar_want_big"
-    fn big(mut out: [u8]) -> u32 = "bar_big"
     fn want_apps(on: u32) = "bar_want_apps"
     fn app_at(i: u64, mut out: App) -> u32 = "bar_app_at"
     fn app_pixels(id: u32, mut out: [u8]) -> u64 = "bar_app_pixels"
