@@ -5,13 +5,16 @@
 #include <stdio.h>
 
 // Another channel closes the microphone for a moment. Nobody tells when a program that crashed has let go of it.
-enum { GAP_MS = 20000, CHECK_MS = 10000, HERE_MS = 1000 };
+enum { GAP_MS = 20000, CHECK_MS = 10000, HERE_MS = 1000, ASKS = 8 };
 static const wchar_t k_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone\\NonPackaged";
 static SRWLOCK g_mu = SRWLOCK_INIT;
-static uint64_t g_since;                          // As a file time, or 0
+static uint64_t g_since, g_open;                  // As a file time, or 0: the visit, and the microphone, which another channel opens anew
 static wchar_t g_app[80];
 static HANDLE g_news;
 
+// Has the microphone been opened since Discord last said that the user has left? Then they are in voice again, whether or not
+// Discord has said so by now. It may hold on to the microphone for a moment after they have left.
+static bool anew(uint64_t open, uint64_t left) { return open > left; }
 // The key is named after the path of the program, with # for \.
 static bool is_discord(const wchar_t *key) {
     static const wchar_t *const k_names[] = { L"Discord.exe", L"DiscordCanary.exe", L"DiscordPTB.exe", L"discord_media.exe", L"Vesktop.exe" };
@@ -72,25 +75,32 @@ static uint64_t since(HKEY all, wchar_t app[80]) {
 
 static DWORD WINAPI run(void *arg) {
     HKEY all = NULL;
-    uint64_t start = 0, left = 0;
-    wchar_t app[80] = L"";
+    uint64_t start = 0, left = 0, asked = 0;
+    uint32_t asks = 0;
+    wchar_t app[80] = L"", key[80];
     (void)arg;
     // Without the key nobody has ever used the microphone.
-    while (RegOpenKeyExW(HKEY_CURRENT_USER, k_key, 0, KEY_READ | KEY_NOTIFY, &all) != ERROR_SUCCESS) Sleep(60000);
+    DWORD n = GetEnvironmentVariableW(L"AORTA_VOICE_KEY", key, 80); // For tests
+    while (RegOpenKeyExW(HKEY_CURRENT_USER, n && n < 80 && bar_testing() ? key : k_key, 0, KEY_READ | KEY_NOTIFY, &all) != ERROR_SUCCESS) Sleep(60000);
     for (;;) {
         // Asked for before looking, so that nothing gets lost in between.
         (void)RegNotifyChangeKeyValue(all, TRUE, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_THREAD_AGNOSTIC, g_news, TRUE);
-        uint64_t is = bar_pref(P_VOICE) ? since(all, app) : 0, t = bar_now();
+        uint64_t is = bar_pref(P_VOICE) ? since(all, app) : 0, t = bar_now(), open = is, gone = 0;
         if (is && start && left && t - left < GAP_MS * 10000uLL) is = start;       // Still the same visit
         else if (is && start && !left) is = start;
         if (is) { start = is; left = 0; } else if (start && !left) left = t;
         AcquireSRWLockExclusive(&g_mu);
-        bool other = (g_since != 0) != (is != 0) || (is && g_since != is);
+        bool other = (g_since != 0) != (is != 0) || (is && g_since != is) || g_open != open;
         g_since = is;
+        g_open = open;
         (void)wcscpy_s(g_app, 80, app);
         ReleaseSRWLockExclusive(&g_mu);
         if (other) bar_changed();
-        (void)WaitForSingleObject(g_news, is ? CHECK_MS : INFINITE);
+        // It is asked soon and often at first, as it says who is there too.
+        bool ask = open && bar_discord_inside(&gone, NULL) == 1 && anew(open, gone);
+        if (open != asked) { if (!open) bar_discord_where(); asked = open; asks = 0; }
+        if (ask) { bar_discord_where(); asks += asks < ASKS; }
+        (void)WaitForSingleObject(g_news, !is ? INFINITE : ask && asks < ASKS ? HERE_MS : CHECK_MS);
         Sleep(HERE_MS / 10);                      // Several values change at once
     }
 }
@@ -110,11 +120,11 @@ void bar_voice_prefs(void) { if (g_news) (void)SetEvent(g_news); }
 // The minutes the user has been in voice and one, or 0.
 uint32_t bar_voice(void) {
     AcquireSRWLockShared(&g_mu);
-    uint64_t from = g_since, t = bar_now(), there = 0;
+    uint64_t from = g_since, open = g_open, t = bar_now(), there = 0;
     ReleaseSRWLockShared(&g_mu);
     // Discord itself knows better, once it is connected. The microphone still tells since when.
     uint32_t in = bar_discord_inside(&there, NULL);
-    if (in == 1) from = 0; else if (in == 2 && !from) from = there;
+    if (in == 1 && !anew(open, there)) from = 0; else if (in == 2 && !from) from = there;
     return !from || !bar_pref(P_VOICE) ? 0 : t < from ? 1u : (uint32_t)((t - from) / 600000000uLL) + 1u;
 }
 // Brings Discord to the front.

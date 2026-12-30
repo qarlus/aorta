@@ -39,6 +39,7 @@ const SAY_DEAF: u32 = 5
 const SAY_HEAR: u32 = 6
 const SAY_LEAVE: u32 = 7
 const SAY_SHOW: u32 = 8
+const SAY_WHERE: u32 = 9
 
 const TALK_EVENTS: [str; 5] = ["VOICE_STATE_CREATE", "VOICE_STATE_UPDATE", "VOICE_STATE_DELETE", "SPEAKING_START", "SPEAKING_STOP"]
 
@@ -61,6 +62,7 @@ fn talk_say(what: u32, t: str) -> str {
     if what == SAY_MUTE || what == SAY_UNMUTE { return rpc("SET_VOICE_SETTINGS", "\"mute\":${what == SAY_MUTE}", "") }
     if what == SAY_DEAF || what == SAY_HEAR { return rpc("SET_VOICE_SETTINGS", "\"deaf\":${what == SAY_DEAF}", "") }
     if what == SAY_LEAVE { return rpc("SELECT_VOICE_CHANNEL", "\"channel_id\":null,\"force\":true", "") }
+    if what == SAY_WHERE { return rpc(ASK_CHANNEL, "", "") }
     if !unquoted(t) { return "" }
     if what == SAY_HELLO { return "{\"v\":1,\"client_id\":\"${t}\"}" }
     if what == SAY_ASK { return rpc("AUTHORIZE", "\"client_id\":\"${t}\",\"scopes\":[\"rpc\",\"rpc.voice.read\",\"rpc.voice.write\",\"rpc.notifications.read\",\"identify\"]", "") }
@@ -367,6 +369,7 @@ test "who a message is from" {
 }
 test "what Discord is told" {
     assert talk_say(SAY_MUTE, "") == "{\"cmd\":\"SET_VOICE_SETTINGS\",\"nonce\":\"SET_VOICE_SETTINGS\",\"args\":{\"mute\":true}}"
+    assert talk_say(SAY_WHERE, "") == "{\"cmd\":\"GET_SELECTED_VOICE_CHANNEL\",\"nonce\":\"GET_SELECTED_VOICE_CHANNEL\",\"args\":{}}"
     assert talk_say(SAY_HELLO, "123") == "{\"v\":1,\"client_id\":\"123\"}"
     assert talk_say(SAY_TOKEN, "a\"b") == "" && talk_say(SAY_SHOW, "abc") == "" && talk_say(SAY_SHOW, ROOM).contains(ROOM)
     assert talk_form(false, "1", "s&", "r") == "client_id=1&client_secret=s%26&grant_type=refresh_token&refresh_token=r"

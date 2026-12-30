@@ -95,7 +95,8 @@ void bar_discord_news(void);                      // Something of what is shown 
 void bar_faces_from(const char *site);            // Where the pictures come from, in a test
 void bar_circle(uint8_t *px, uint32_t side);      // Cuts a circle out of a square
 uint8_t *bar_square(const uint8_t *file, size_t len, uint32_t side); // The middle of a picture file as RGBA, to be freed; COM has to be there
-uint32_t bar_discord_inside(uint64_t *since, wchar_t app[80]); // 0 Discord doesn't say, 1 not in voice, 2 in voice, since when at least
+uint32_t bar_discord_inside(uint64_t *since, wchar_t app[80]); // 0 Discord doesn't say, 1 not in voice, 2 in voice, since when at least; with 1, when they left, or 0
+void bar_discord_where(void);
 int bar_web(const char *method, const char *url, const char *head, const char *body, char **answer, size_t *len); // The number of the answer, 0 for none; the answer is to be freed
 void bar_desk_start(void);
 void bar_starts_look(void);

@@ -7,7 +7,7 @@
 
 enum { D_NONE, D_AWAY, D_BUSY, D_ASKS, D_ON, D_NO, D_KEYS, D_ADDRESS, D_OLD, D_SILENT };              // In talk.blood
 enum { C_READY = 1, C_CODE, C_IN, C_NO, C_OLD, C_ADDRESS, C_ILL, C_MESSAGE };                         // In discord.blood
-enum { SAY_HELLO, SAY_ASK, SAY_TOKEN, SAY_SHOW = 8 };
+enum { SAY_HELLO, SAY_ASK, SAY_TOKEN, SAY_SHOW = 8, SAY_WHERE };
 enum { OP_HELLO, OP_TEXT, OP_CLOSE, OP_PING, OP_PONG };
 enum { MARK = 0x44530001, MOST = 4 * 1024 * 1024, PIECE = 65536, SAID = 16384, ACTS = 8, TOLDS = 8, AWAY_MS = 10000, FAIL_MS = 60000, WRITE_MS = 3000, A_DAY = 86400 };
 #define TEXT_OF(s) (const uint8_t *)(s), strlen(s)
@@ -19,13 +19,14 @@ static SRWLOCK g_mu = SRWLOCK_INIT;
 static uint32_t g_rev, g_state;
 static BarCall g_call;
 static uint64_t g_since;                          // As a file time: when the user was first seen in voice, or 0
+static uint64_t g_left;                           // When Discord last said that they have left
 static wchar_t g_app[80];
 static BarTold g_told[TOLDS];
 static uint32_t g_tolds;
 static Act g_acts[ACTS];
 static uint32_t g_n;
 static Kept g_new;                                // What the user has just filled in
-static bool g_fresh, g_drop;
+static bool g_fresh, g_drop, g_where;
 static HANDLE g_go;
 static Kept g_kept;                               // Belongs to the thread
 static bool g_ask;                                // The user has pressed the button, so Discord may ask them
@@ -177,7 +178,7 @@ static void share(const BarCall *c, const BarTold *told) {
     other = memcmp(&was, c, sizeof was) != 0;
     g_call = *c;
     memset(g_call.code, 0, sizeof g_call.code);
-    if (!c->inside) g_since = 0; else if (!g_since) g_since = bar_now();
+    if (!c->inside) { if (g_since && c->known) g_left = bar_now(); g_since = 0; } else if (!g_since) g_since = bar_now();
     if (c->step == C_MESSAGE) {
         if (g_tolds == TOLDS) { memmove(g_told, g_told + 1, (TOLDS - 1) * sizeof *g_told); g_tolds--; }
         g_told[g_tolds++] = *told;
@@ -201,12 +202,14 @@ static DWORD talk(Pipe *p) {
         if (w == WAIT_OBJECT_0 + 1) {
             Act acts[ACTS];
             AcquireSRWLockExclusive(&g_mu);
-            bool other = g_fresh || g_drop;
+            bool other = g_fresh || g_drop, where = g_where;
             uint32_t n = g_n;
             memcpy(acts, g_acts, sizeof acts);
             g_n = 0;
+            g_where = false;
             ReleaseSRWLockExclusive(&g_mu);
             if (other) return 0;
+            if (where && c.known && !say(p, OP_TEXT, SAY_WHERE, "")) return AWAY_MS;
             for (uint32_t i = 0; i < n; i++) if (c.known && !say(p, OP_TEXT, acts[i].what, acts[i].to)) return AWAY_MS;
             continue;
         }
@@ -270,7 +273,7 @@ static DWORD WINAPI run(void *arg) {
         if (g_fresh) { g_kept = g_new; g_ask = true; }
         bool save = g_drop || g_fresh;
         SecureZeroMemory(&g_new, sizeof g_new);
-        g_drop = g_fresh = false;
+        g_drop = g_fresh = g_where = false;
         g_n = 0;
         ReleaseSRWLockExclusive(&g_mu);
         if (save) keep();
@@ -303,10 +306,18 @@ void bar_discord_start(void) {
     if (g_go) (void)bar_spawn(run, NULL, 256);
 }
 
+// Discord says the user isn't in voice, but the microphone says otherwise: asks once more. What it first answers can be too early.
+void bar_discord_where(void) {
+    if (!g_go) return;
+    AcquireSRWLockExclusive(&g_mu);
+    g_where = true;
+    ReleaseSRWLockExclusive(&g_mu);
+    (void)SetEvent(g_go);
+}
 uint32_t bar_discord_inside(uint64_t *since, wchar_t app[80]) {
     AcquireSRWLockShared(&g_mu);
     uint32_t in = !g_call.known ? 0 : g_call.inside ? 2 : 1;
-    if (since) *since = g_since;
+    if (since) *since = in == 1 ? g_left : g_since;
     if (app) (void)wcscpy_s(app, 80, g_app);
     ReleaseSRWLockShared(&g_mu);
     return in;
