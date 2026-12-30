@@ -69,7 +69,7 @@ The first build fetches Blood's source into `target`, because the bar needs chan
 
 ## Use
 
-Its **settings** are behind the cog in Home, or a right-click on the bar: top or bottom, whether it hides by itself, what is in it and in what order, colours, the clock, keys. All of it applies at once. Under *Look* it can be dark, light or as Windows is, and take its background and its colour from the wallpaper.
+Its **settings** are behind the cog in Home, or a right-click on the bar: top or bottom, whether it hides by itself (windows in its way then slide aside while it is out), what is in it and in what order, colours, the clock, keys. All of it applies at once. Under *Look* it can be dark, light or as Windows is, and take its background and its colour from the wallpaper.
 
 | | |
 |---|---|

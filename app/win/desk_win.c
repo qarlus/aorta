@@ -16,7 +16,7 @@
 #define APPBAR SHAppBarMessage
 #endif
 
-enum { WM_EDGE = WM_APP + 1, WM_PREFS, WM_LEAVE, WM_COME, T_LOOK = 1, LOOK_MS = 150, LINGERS = 4, SLIDE_MS = 190 };
+enum { WM_EDGE = WM_APP + 1, WM_PREFS, WM_LEAVE, WM_COME, T_LOOK = 1, LOOK_MS = 150, LINGERS = 4, SLIDE_MS = 190, CLOSE_BY = 56 };
 static HWND g_edge;                               // Holds the room; its messages are this thread's.
 static volatile LONG g_on, g_returned;            // On: we stand in for the taskbar.
 static HWND g_strip;                              // Two pixels at the edge that feel the pointer while the bar is away
@@ -268,11 +268,105 @@ static void take_room(bool on) {
 }
 int bar_lift(void) { return (int)g_lift; }
 
+// The part of the screen the bar needs.
+static bool bar_zone(RECT *zone) {
+    if (!screen(zone)) return false;
+    if (bar_bottom()) { zone->bottom -= g_lift; zone->top = zone->bottom - px(bar_room()); } else zone->bottom = zone->top + px(bar_room());
+    return true;
+}
+
+// ---- Windows that make way while a bar that hides is out ----
+
+// Below a bar at the top a window only moves along with it, which costs its program nothing, and is made smaller once,
+// when it is there. At the bottom it is made smaller before the bar comes, and larger again after it has gone.
+typedef struct { HWND h; RECT was, now; int by, last, age; bool zoomed, lost; } Moved;
+enum { MOVED = 8, SETTLES = 4, LEAST = 200, QUIET = SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS };
+static Moved g_moved[MOVED];
+static int g_moved_n;
+
+// One after the other: told both at once, a maximised browser goes back to where Windows had put it.
+static void put(const Moved *m, int top, int high) {
+    (void)SetWindowPos(m->h, NULL, m->was.left, top, 0, 0, QUIET | SWP_NOSIZE);
+    (void)SetWindowPos(m->h, NULL, 0, 0, m->was.right - m->was.left, high, QUIET | SWP_NOMOVE);
+}
+// Does this window stand where the bar goes, and can it be made smaller?
+static bool in_way(HWND h, const RECT *zone, int *by) {
+    static const wchar_t *const k_shell[] = { L"Progman", L"WorkerW", TASKBAR, TASKBARS, L"Windows.UI.Core.CoreWindow" };
+    wchar_t c[40] = L"";
+    RECT r, in;
+    DWORD cloaked = 0;
+    LONG_PTR st = GetWindowLongPtrW(h, GWL_STYLE), ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+    if (!(st & WS_VISIBLE) || (st & (WS_MINIMIZE | WS_CHILD)) || !(st & (WS_THICKFRAME | WS_MAXIMIZE)) || (ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT)) || h == bar_window()) return false;
+    if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) && cloaked) return false;
+    if (FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof r)) && !GetWindowRect(h, &r)) return false;
+    if (!IntersectRect(&in, &r, zone) || IsHungAppWindow(h)) return false;
+    (void)GetClassNameW(h, c, 40);
+    for (size_t i = 0; i < ARRAYSIZE(k_shell); i++) if (wcscmp(c, k_shell[i]) == 0) return false;
+    *by = bar_bottom() ? min(r.bottom, zone->bottom) - zone->top : zone->bottom - max(r.top, zone->top);
+    return r.bottom - r.top - *by >= LEAST;
+}
+// From the front to the back. Below one that fills the screen nothing else can be seen.
+static BOOL CALLBACK gather(HWND h, LPARAM zone) {
+    int by;
+    if (!in_way(h, (const RECT *)zone, &by)) return TRUE;
+    bool zoomed = IsZoomed(h) != 0;
+    for (int i = 0; i < g_moved_n; i++) if (g_moved[i].h == h) return !zoomed;
+    Moved m = { .h = h, .by = by, .zoomed = zoomed };
+    if (!GetWindowRect(h, &m.was)) return TRUE;
+    m.now = m.was;
+    if (bar_bottom()) m.now.bottom -= by; else m.now.top += by;
+    m.last = m.was.top;
+    g_moved[g_moved_n++] = m;
+    return !zoomed && g_moved_n < MOVED;
+}
+// Those that aren't there yet. True if there is anything to do.
+static bool make_way(void) {
+    RECT zone;
+    int had = g_moved_n;
+    if (bar_pref(P_ROOM) && g_moved_n < MOVED && !bar_under() && bar_zone(&zone)) (void)EnumWindows(gather, (LPARAM)&zone);
+    return g_moved_n > had;
+}
+static void arrive(int from) {
+    for (int i = from; i < g_moved_n; i++) put(&g_moved[i], g_moved[i].now.top, g_moved[i].now.bottom - g_moved[i].now.top);
+}
+// Along with the bar, which is `away` of its way out of sight. A program that is slow to follow gets fewer steps.
+static void go_along(float away) {
+    for (int i = 0; i < g_moved_n; i++) {
+        Moved *m = &g_moved[i];
+        RECT r;
+        int top = m->was.top + (int)((float)m->by * (1.0f - away) + 0.5f);
+        if (m->lost || top == m->last || !GetWindowRect(m->h, &r) || r.top != m->last) continue;
+        m->last = top;
+        (void)SetWindowPos(m->h, NULL, m->was.left, top, 0, 0, QUIET | SWP_NOSIZE);
+    }
+}
+// What somebody has moved, or put to another size, stays as they left it.
+static void check_moved(void) {
+    RECT r, zone;
+    int by, n = 0;
+    if (g_moved_n == 0 || !bar_zone(&zone)) return;
+    for (int i = 0; i < g_moved_n; i++) {
+        Moved m = g_moved[i];
+        if (!GetWindowRect(m.h, &r) || IsIconic(m.h)) continue;
+        // Some only take certain sizes, and one of an administrator none from us.
+        if (r.left != m.was.left || r.right - r.left != m.was.right - m.was.left) m.lost = true;
+        if (!m.lost && m.age < SETTLES && ++m.age == SETTLES) { m.lost = EqualRect(&r, &m.was) || abs(r.top - m.now.top) > CLOSE_BY || abs(r.bottom - m.now.bottom) > CLOSE_BY; m.now = r; }
+        if (m.age == SETTLES && (!EqualRect(&r, &m.now) || (IsZoomed(m.h) != 0) != m.zoomed)) m.lost = true;
+        if (m.lost && !in_way(m.h, &zone, &by)) continue;
+        g_moved[n++] = m;
+    }
+    g_moved_n = n;
+}
+static void go_back(void) {
+    for (int i = 0; i < g_moved_n; i++) if (!g_moved[i].lost && !IsIconic(g_moved[i].h)) put(&g_moved[i], g_moved[i].was.top, g_moved[i].was.bottom - g_moved[i].was.top);
+    g_moved_n = 0;
+}
+
 // ---- The bar out of sight ----
 
 float bar_slide(void) { return (float)g_slide / 1000.0f; }
-// One step for each picture the screen shows, until it is there.
-static void slide(bool away) {
+// One step for each picture the screen shows, until it is there. `way`: what it would cover makes way for it.
+static void slide(bool away, bool way) {
     LONG from = g_slide, to = away ? 1000 : 0;
     LARGE_INTEGER start, now, each;
     RECT r;
@@ -280,6 +374,11 @@ static void slide(bool away) {
     g_gone = away;
     if (away && screen(&r)) (void)SetWindowPos(g_strip, HWND_TOPMOST, r.left, bar_bottom() ? r.bottom - 2 : r.top, r.right - r.left, 2, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     else (void)ShowWindow(g_strip, SW_HIDE);
+    if (away) {
+        check_moved();
+        // As high as before again, and the rest of it below the screen.
+        if (!bar_bottom()) for (int i = 0; i < g_moved_n; i++) if (!g_moved[i].lost) { g_moved[i].last = g_moved[i].now.top; put(&g_moved[i], g_moved[i].now.top, g_moved[i].was.bottom - g_moved[i].was.top); }
+    } else if (way && make_way() && bar_bottom()) arrive(0);
     BOOL move = TRUE;
     (void)SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &move, 0);
     (void)QueryPerformanceFrequency(&each);
@@ -290,10 +389,12 @@ static void slide(bool away) {
         if (t >= 1.0f) break;
         float left = (1.0f - t) * (1.0f - t) * (1.0f - t);
         (void)InterlockedExchange(&g_slide, to + (LONG)((float)(from - to) * left));
+        if (!bar_bottom()) go_along(bar_slide());
         bar_changed();
         if (FAILED(DwmFlush())) Sleep(8);
     }
     (void)InterlockedExchange(&g_slide, to);
+    if (away) go_back(); else if (!bar_bottom()) arrive(0);
     bar_changed();
 }
 // Is a window where the bar is? The desktop and what belongs to Windows itself don't count.
@@ -301,23 +402,30 @@ static bool covered(const RECT *zone) {
     wchar_t c[40] = L"";
     RECT r, in;
     HWND h = GetForegroundWindow();
+    if (g_moved_n > 0) return true;               // It would be, had it not made way.
     if (!h || h == GetShellWindow() || IsIconic(h) || !GetClassNameW(h, c, 40) || wcscmp(c, L"WorkerW") == 0 || wcscmp(c, L"Windows.UI.Core.CoreWindow") == 0) return false;
     if (FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof r)) && !GetWindowRect(h, &r)) return false;
     return IntersectRect(&in, &r, zone);
 }
 static void look(void) {
     static int idle;
-    RECT zone;
+    RECT zone, near_it;
     POINT p;
     uint32_t how = bar_pref(P_HIDE);
-    if (how == 0) { (void)KillTimer(g_edge, T_LOOK); slide(false); return; }
-    if (!screen(&zone)) return;
-    if (bar_bottom()) { zone.bottom -= g_lift; zone.top = zone.bottom - px(bar_room()); } else zone.bottom = zone.top + px(bar_room());
+    if (how == 0) { (void)KillTimer(g_edge, T_LOOK); go_back(); slide(false, false); return; }
+    if (!bar_zone(&zone)) return;
     // Nothing comes out over a film or a game.
-    if (g_gone) { (void)ShowWindow(g_strip, bar_under() ? SW_HIDE : SW_SHOWNA); if (how == 2 && !bar_under() && !covered(&zone)) { idle = 0; slide(false); } return; }
-    bool stay = bar_panel_open() || bar_peeking() || (GetCursorPos(&p) && PtInRect(&zone, p)) || (how == 2 && !covered(&zone));
+    if (g_gone) { (void)ShowWindow(g_strip, bar_under() ? SW_HIDE : SW_SHOWNA); if (how == 2 && !bar_under() && !covered(&zone)) { idle = 0; slide(false, false); } return; }
+    check_moved();
+    near_it = zone;
+    // Tabs and the address are just below. They must not move away while the pointer is on them.
+    if (g_moved_n > 0) { if (bar_bottom()) near_it.top -= px(CLOSE_BY); else near_it.bottom += px(CLOSE_BY); }
+    bool wanted = bar_panel_open() || bar_peeking() || (GetCursorPos(&p) && PtInRect(&near_it, p)), stay = wanted || (how == 2 && !covered(&zone));
+    // Another window has come to the front. Not while one is being dragged.
+    int had = g_moved_n;
+    if (wanted && GetAsyncKeyState(VK_LBUTTON) >= 0 && make_way()) arrive(had);
     idle = stay ? 0 : idle + 1;
-    if (idle >= LINGERS) { idle = 0; slide(true); }
+    if (idle >= LINGERS) { idle = 0; slide(true, false); }
 }
 // From any thread.
 void bar_come(void) { if (g_edge && bar_pref(P_HIDE)) (void)PostMessageW(g_edge, WM_COME, 0, 0); }
@@ -371,10 +479,12 @@ static void follow(void) {
     if (want != (g_on != 0) && !(want && other)) replace(want);
     if (bottom != bar_bottom()) {                 // The strip is at the old edge.
         bottom = bar_bottom();
+        go_back();
         g_gone = false;
         (void)InterlockedExchange(&g_slide, 0);
         (void)ShowWindow(g_strip, SW_HIDE);
     }
+    if (!bar_pref(P_ROOM)) go_back();
     take_room(bar_pref(P_ROOM) != 0 && bar_pref(P_HIDE) == 0);
     if (bar_pref(P_HIDE)) (void)SetTimer(g_edge, T_LOOK, LOOK_MS, NULL); else look();
     float loud;
@@ -384,15 +494,16 @@ static void follow(void) {
 }
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (h == g_strip && g_strip) {
-        if (m == WM_MOUSEMOVE) { slide(false); return 0; }
+        if (m == WM_MOUSEMOVE) { slide(false, true); return 0; }
         return DefWindowProcW(h, m, w, l);
     }
     if (m == WM_PREFS) { follow(); return 0; }
     // A newer copy goes on from here: then the taskbar stays as it is.
-    if (m == WM_LEAVE) { bar_keys(false); if (g_on && !bar_update_leaving()) replace(false); take_room(false); return 0; }
-    if (m == WM_COME) { slide(false); return 0; }
+    if (m == WM_LEAVE) { go_back(); bar_keys(false); if (g_on && !bar_update_leaving()) replace(false); take_room(false); return 0; }
+    if (m == WM_COME) { slide(false, true); return 0; }
     if (m == WM_TIMER && w == T_LOOK) { look(); return 0; }
     if (m == WM_EDGE && w == ABN_POSCHANGED) { set_room(); return 0; }
+    if (m == WM_DISPLAYCHANGE) g_moved_n = 0;     // Windows puts everything in its place itself.
     if (m == WM_DISPLAYCHANGE || m == WM_DPICHANGED) { set_room(); bar_changed(); return 0; }
     if (m == g_reborn && g_reborn) {              // Explorer has started again and knows nothing of what was.
         bool room = g_room;

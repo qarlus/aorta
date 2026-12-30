@@ -174,7 +174,7 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
             flip(mut v, s, "replace", "Hide the Windows taskbar", "It comes back as soon as Aorta ends", P_REPLACE)
         }
         choice(mut v, s, "hide", "Hide the bar", "Touch the edge to bring it out", P_HIDE, ["Never", "Always", "If covered"], 78.0)
-        flip(mut v, s, "room", "Keep windows clear of it", if has(s, P_HIDE) { "Only while the bar never hides" } else { "A maximised window stops at the bar" }, P_ROOM)
+        flip(mut v, s, "room", "Keep windows clear of it", if has(s, P_HIDE) { "Windows make way for it while it is out" } else { "A maximised window stops at the bar" }, P_ROOM)
         flip(mut v, s, "peek", "Window previews", "While the pointer rests on an app", P_PEEK)
     } else if s.page == 1 {
         flip(mut v, s, "center", "Keep Home in the exact middle", if has(s, P_CENTER) && home_at_end(s) { "While it has pills on both sides" } else { "Otherwise the bar as a whole is centred" }, P_CENTER)
