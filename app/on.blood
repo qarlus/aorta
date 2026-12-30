@@ -248,15 +248,18 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky
         .VaultTake { ix, what } => vault_take(mut s, ix, what)
         .VaultFix { which } => {
             let state = s.vault.state[which]
-            if vault_deed(which, state).len() == 0 { Vault.again() } else {
+            if which == VA_BIT && state == VA_LOCKED { Vault.unlock([]) } else if which == VA_SECRETS && state == VA_OUT { c.send(.SetUp { page: PAGE_VAULT }) } else if vault_deed(which, state).len() == 0 { Vault.again() } else {
                 Vault.fix(which.to_u32(), state)
                 s.open = .None
             }
         }
         .VaultAgain => Vault.again()
+        .VaultTokenDrop => Vault.token([])
         .VaultLock => { Vault.lock(); s.open = .None }
         .PassGo => if s.open == .Vault { vault_go(mut s) } else if s.open == .Home && s.page == PAGE_TALK { talk_go(mut s) } else if s.open == .Home && s.page == PAGE_T3 {
             if T3.pair(std.bytes.of_str(s.pass.trim())) != 0u32 { s.pass = ""; s.pairing = PAIR_BUSY } else if s.pass.trim().len() > 0 { s.pairing = PAIR_NONSENSE }
+        } else if s.open == .Home && s.page == PAGE_VAULT {
+            if good_token(s.pass.trim()) { Vault.token(std.bytes.of_str(s.pass.trim())); s.pass = "" }
         } else if s.open == .Home {
             if good_key(s.pass.trim()) && Ai.key(std.bytes.of_str(s.pass.trim())) != 0u32 { s.go_key = true }
             s.pass = ""

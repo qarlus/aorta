@@ -67,12 +67,15 @@ const P_VAULT: u32 = 49
 const P_BITWARDEN: u32 = 50
 const P_PROTON: u32 = 51
 const P_VAULT_LOCK: u32 = 52
-const PREFS: u64 = 53
+/// What opens Bitwarden again: its master password, Windows Hello, or nothing.
+const P_VAULT_HOW: u32 = 53
+const P_SECRETS: u32 = 54
+const PREFS: u64 = 55
 
 /// A setting: its name in the file, what it is at first, and the most it can be.
 struct Pref { name: str, first: u32, most: u32 }
 /// In the order of the constants above.
-const PREF: [Pref; 53] = [
+const PREF: [Pref; 55] = [
     Pref { name: "bar_at_bottom", first: 0u32, most: 1u32 },
     Pref { name: "hide_windows_taskbar", first: 1u32, most: 1u32 },
     Pref { name: "keep_windows_clear", first: 1u32, most: 1u32 },
@@ -126,11 +129,13 @@ const PREF: [Pref; 53] = [
     Pref { name: "passwords_bitwarden", first: 1u32, most: 1u32 },
     Pref { name: "passwords_proton", first: 1u32, most: 1u32 },
     Pref { name: "passwords_lock_after", first: 1u32, most: 3u32 },
+    Pref { name: "passwords_unlock_with", first: 0u32, most: 2u32 },
+    Pref { name: "passwords_bitwarden_secrets", first: 1u32, most: 1u32 },
 ]
 
 /// The settings in `text`: a line each, `name = number`. What isn't there, or makes no sense, is as it was at first.
-fn prefs_in(text: str) -> [u32; 53] {
-    let out: [u32; 53] = [0u32; 53]
+fn prefs_in(text: str) -> [u32; 55] {
+    let out: [u32; 55] = [0u32; 55]
     for i in 0..PREFS { out[i] = PREF[i].first }
     for l in text.lines() {
         let at = l.find("=") catch { _ => continue }

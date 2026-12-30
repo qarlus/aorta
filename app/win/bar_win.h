@@ -103,7 +103,7 @@ void bar_starts_look(void);
 uint32_t bar_bottom(void);
 
 // The settings, see settings.blood. Same order as the P_ constants in settings.blood.
-enum { P_BOTTOM, P_REPLACE, P_ROOM, P_HIDE, P_WIN, P_KEYS, P_MIDDLE, P_MUSIC, P_TRAY, P_CONTROLS, P_BELL, P_ICONS, P_H12, P_SECONDS, P_DATE, P_SUNDAY, P_ACCENT, P_SHADE, P_FOCUS, P_CLIPS, P_PEEK, P_CENTER, P_FAR, P_HOME, P_SIZE, P_NEWS, P_DRIVES, P_UPDATES, P_AI, P_CODEX, P_CLAUDE, P_AGY, P_VIBE, P_GROK, P_GO, P_T3, P_AI_EACH, P_WEATHER, P_UNITS, P_RECENT, P_VOICE, P_ALWAYS, P_TALK, P_SWITCH, P_TASKS, P_SHOT, P_F11, P_THEME, P_POPUPS, P_VAULT, P_BITWARDEN, P_PROTON, P_VAULT_LOCK, P_N };
+enum { P_BOTTOM, P_REPLACE, P_ROOM, P_HIDE, P_WIN, P_KEYS, P_MIDDLE, P_MUSIC, P_TRAY, P_CONTROLS, P_BELL, P_ICONS, P_H12, P_SECONDS, P_DATE, P_SUNDAY, P_ACCENT, P_SHADE, P_FOCUS, P_CLIPS, P_PEEK, P_CENTER, P_FAR, P_HOME, P_SIZE, P_NEWS, P_DRIVES, P_UPDATES, P_AI, P_CODEX, P_CLAUDE, P_AGY, P_VIBE, P_GROK, P_GO, P_T3, P_AI_EACH, P_WEATHER, P_UNITS, P_RECENT, P_VOICE, P_ALWAYS, P_TALK, P_SWITCH, P_TASKS, P_SHOT, P_F11, P_THEME, P_POPUPS, P_VAULT, P_BITWARDEN, P_PROTON, P_VAULT_LOCK, P_VAULT_HOW, P_SECRETS, P_N };
 uint32_t bar_pref(uint32_t i);
 int bar_room(void);                               // Points from the edge that belong to the bar.
 void bar_desk_prefs(void);                        // Settings have changed: put the bar and the taskbar where they say.
@@ -163,6 +163,7 @@ void bar_clips_prefs(void);
 
 // The pictures of an app's windows below its button.
 HWND bar_window(void);
+void bar_hold(bool on);                          // While on, an open panel stays although something of Windows is in front
 HWND bar_task_window(uint32_t id, uint64_t i, uint32_t *count);
 void bar_show_window(HWND h);
 bool bar_peeking(void);
@@ -186,10 +187,12 @@ void bar_copy_secret(const uint8_t *text, size_t len); // Goes from the clipboar
 void bar_secret_gone(void);
 void bar_secret_end(void);
 // Password managers, see vault_win.c. Same layout as `aorta.VaultInfo` and `aorta.Kept`.
-typedef struct BarVault { uint32_t state[2], there, busy, say, rev; } BarVault;
-typedef struct BarKept { uint32_t id, site, code, again; char name[96], user[96], key[200]; } BarKept;
+typedef struct BarVault { uint32_t state[3], there, busy, say, rev, saved; } BarVault;
+typedef struct BarKept { uint32_t id, site, code, again, kind; char name[96], user[96], key[200]; } BarKept;
 void bar_vault_gone(void);
 size_t aorta_vault_logins(uint32_t k, const uint8_t *text, size_t text_n, const uint8_t *share, size_t share_n, BarKept *rows, size_t rows_n);
+size_t aorta_vault_part(uint32_t kind, uint32_t what, const uint8_t *text, size_t text_n, uint8_t *out, size_t cap);
+size_t aorta_vault_server(const uint8_t *text, size_t text_n, uint8_t *out, size_t cap);
 size_t aorta_vault_shares(const uint8_t *text, size_t text_n, uint8_t *out, size_t cap);
 uint32_t aorta_vault_state(uint32_t k, int32_t code, const uint8_t *said, size_t said_n, const uint8_t *ill, size_t ill_n);
 size_t aorta_vault_words(uint32_t k, uint32_t what, const uint8_t *key, size_t key_n, uint8_t *out, size_t cap);

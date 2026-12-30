@@ -18,16 +18,18 @@ bool bar_spawn(LPTHREAD_START_ROUTINE f, void *arg, uint32_t stack_kb) {
 static HWND g_me, g_before;
 static volatile LONG g_left, g_front_rev;
 static bool g_open, g_under;
+static volatile LONG g_hold;
 enum { LOW = 60, TALL = 780, WIDEST = 2900 };      // Points. Home open, and all pills beside it
 
 bool bar_panel_open(void) { return g_open; }
 bool bar_under(void) { return g_under; }
 HWND bar_window(void) { return g_me; }
+void bar_hold(bool on) { (void)InterlockedExchange(&g_hold, on); }
 
 // A window came to the front. Runs on the UI thread, between messages.
 static void CALLBACK fronted(HWINEVENTHOOK hook, DWORD ev, HWND h, LONG obj, LONG kid, DWORD tid, DWORD ms) {
     (void)hook; (void)ev; (void)obj; (void)kid; (void)tid; (void)ms;
-    if (g_open && h != g_me) { g_open = false; g_left = 1; }
+    if (g_open && h != g_me && !g_hold) { g_open = false; g_left = 1; }
     InterlockedIncrement(&g_front_rev);
     bar_changed();
 }

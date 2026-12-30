@@ -1,11 +1,33 @@
-/// Logins of password managers: what to ask Bitwarden's and Proton Pass' own command-line tools, and what their answers mean.
-/// A password never comes through here: `win/vault_win.c` takes it from the tool to the clipboard.
+/// What password managers keep: what to ask Bitwarden's and Proton Pass' own command-line tools, and what their answers mean.
+/// Nothing secret is made into a text here, because nobody would wipe it: `win/vault_win.c` has it, and `vault_part` copies the
+/// one part that was asked for from its memory to its memory.
 namespace aorta
 
-const VAULTS: u64 = 2
+const VAULTS: u64 = 3
 const VA_BIT: u64 = 0
 const VA_PROTON: u64 = 1
-const VAULT_NAMES: [str; 2] = ["Bitwarden", "Proton Pass"]
+/// Bitwarden's Secrets Manager: another tool, another way in, and nothing of it is in the vault.
+const VA_SECRETS: u64 = 2
+const VAULT_NAMES: [str; 3] = ["Bitwarden", "Proton Pass", "Bitwarden Secrets"]
+
+/// `Kept.kind`. The first five are Bitwarden's own numbers.
+const KIND_LOGIN: u32 = 1
+const KIND_NOTE: u32 = 2
+const KIND_CARD: u32 = 3
+const KIND_WHO: u32 = 4
+const KIND_SSH: u32 = 5
+const KIND_SECRET: u32 = 6
+const KIND_NAMES: [str; 7] = ["", "login", "note", "card", "identity", "ssh key", "secret"]
+/// What the first small button of a row copies, a click on the row, and the second one. Nothing: there is no such button.
+const KIND_PARTS: [[str; 3]; 7] = [
+    ["", "", ""],
+    ["User name", "Password", "One-time code"],
+    ["", "Note", ""],
+    ["Expiry date", "Card number", "Security code"],
+    ["Phone number", "E-mail address", "Address"],
+    ["Public key", "Private key", ""],
+    ["Name", "Secret", ""],
+]
 
 /// How a manager is. Same numbers as in `win/vault_win.c`.
 const VA_MISSING: u32 = 1
@@ -14,10 +36,11 @@ const VA_LOCKED: u32 = 3
 const VA_OPEN: u32 = 4
 const VA_SILENT: u32 = 5
 
-/// A login, without its password. Same layout as `BarKept` in `win/bar_win.h`. `code`: 1 it has one-time codes, 2 nobody knows.
+/// A login or something else that is kept, without what is secret about it. Same layout as `BarKept` in `win/bar_win.h`. `code`: 1 there is something for the second
+/// small button, 2 nobody knows.
 /// `again`: its owner wants the master password asked for each time. `key`: what the tool calls it.
 @repr(C) @derive(Copy)
-pub struct Kept { id: u32 = 0, site: u32 = 0, code: u32 = 0, again: u32 = 0, name: [u8; 96] = [0u8; 96], user: [u8; 96] = [0u8; 96], key: [u8; 200] = [0u8; 200] }
+pub struct Kept { id: u32 = 0, site: u32 = 0, code: u32 = 0, again: u32 = 0, kind: u32 = KIND_LOGIN, name: [u8; 96] = [0u8; 96], user: [u8; 96] = [0u8; 96], key: [u8; 200] = [0u8; 200] }
 
 /// What a tool calls something. It goes into a command line, so it is made of these letters or it is nothing.
 fn plain_key(k: str) -> bool {
@@ -26,7 +49,7 @@ fn plain_key(k: str) -> bool {
     for c in b { if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '=') { return false } }
     true
 }
-/// The logins in a list of `k`'s tool, which says it is of `share`. Nothing: that is no such list.
+/// What is in a list of `k`'s tool, which says it is of `share`. Nothing: that is no such list.
 fn kept_in(k: u64, text: [u8], share: str) -> Option<Vec<Kept>> {
     let c = std.json.Cursor.new(text)
     let all = if k == VA_PROTON { part_of(c, "items") ?? c } else { c }
@@ -35,18 +58,22 @@ fn kept_in(k: u64, text: [u8], share: str) -> Option<Vec<Kept>> {
         let e = (all.next_elem() catch { _ => return .None }) ?? break
         let l = Kept { site: k.to_u32() }
         let id = text_in(e, "id")
-        let name = one_line(text_in(e, if k == VA_BIT { "name" } else { "title" }))
+        let name = one_line(text_in(e, if k == VA_BIT { "name" } else if k == VA_SECRETS { "key" } else { "title" }))
         if !plain_key(id) { continue }
         if k == VA_BIT {
-            // Cards, notes and the like have other numbers.
-            let kind = number_in(e, "type") ?? 0.0
-            if kind != 1.0 || text_in(e, "deletedDate").len() > 0 { continue }
+            let kind = (number_in(e, "type") ?? 0.0).to_u32()
+            if kind < KIND_LOGIN || kind > KIND_SSH || text_in(e, "deletedDate").len() > 0 { continue }
+            l.kind = kind
             put(mut l.key, id)
-            if part_of(e, "login") is .Some(i) {
-                put(mut l.user, one_line(text_in(i, "username")))
-                l.code = if text_in(i, "totp").len() > 0 { 1u32 } else { 0u32 }
+            if part_of(e, ["", "login", "secureNote", "card", "identity", "sshKey"][kind.to_u64()]) is .Some(i) {
+                let user = if kind == KIND_LOGIN { text_in(i, "username") } else if kind == KIND_CARD { card_line(i) } else if kind == KIND_WHO { joined([text_in(i, "firstName"), text_in(i, "lastName")], " ") } else if kind == KIND_SSH { text_in(i, "keyFingerprint") } else { "" }
+                put(mut l.user, one_line(user))
+                if kind == KIND_LOGIN && raw_in(i, "totp").len() > 0 || kind == KIND_CARD && raw_in(i, "code").len() > 0 || kind == KIND_WHO && address_in(i).len() > 0 { l.code = 1u32 }
             }
             l.again = if (number_in(e, "reprompt") ?? 0.0) > 0.0 { 1u32 } else { 0u32 }
+        } else if k == VA_SECRETS {
+            put(mut l.key, id)
+            l.kind = KIND_SECRET
         } else {
             let of = text_in(e, "share_id")
             if of.len() == 0 { of = share.clone() }
@@ -58,6 +85,101 @@ fn kept_in(k: u64, text: [u8], share: str) -> Option<Vec<Kept>> {
         out.push(l)
     }
     .Some(out)
+}
+/// A text as it stands in the answer, still escaped. It isn't copied.
+fn raw_in(c: std.json.Cursor, name: str) -> [u8] { (c.opt_str_raw(name) catch { _ => .None }) ?? [] }
+fn joined(parts: [str], by: str) -> str {
+    let out = ""
+    for p in parts { if p.trim().len() > 0 { if out.len() > 0 { out.push(by) }; out.push(p.trim()) } }
+    out
+}
+/// `Visa, ends in 4242`.
+fn card_line(c: std.json.Cursor) -> str {
+    let n = raw_in(c, "number")
+    let end = ""
+    if n.len() >= 12 { end = "ends in ${std.text.from_utf8_lossy(n[n.len() - 4..n.len()])}" }
+    joined([text_in(c, "brand"), end], ", ")
+}
+fn address_in(c: std.json.Cursor) -> str {
+    joined([text_in(c, "address1"), text_in(c, "address2"), text_in(c, "address3"), joined([text_in(c, "postalCode"), text_in(c, "city")], " "), text_in(c, "state"), text_in(c, "country")], "\r\n")
+}
+fn hex_at(t: [u8], i: u64) -> u32 {
+    let n: u32 = 0
+    for k in i..i + 4 {
+        if k >= t.len() { return 0xfffdu32 }
+        let c = t[k]
+        let d = if c >= '0' && c <= '9' { c - 48u8 } else if c >= 'a' && c <= 'f' { c - 87u8 } else if c >= 'A' && c <= 'F' { c - 55u8 } else { return 0xfffdu32 }
+        n = n * 16u32 + d.to_u32()
+    }
+    n
+}
+/// Writes an escaped text into `out` as it is meant, and how long it is then. It never gets longer. 0: it didn't fit.
+fn plain_out(raw: [u8], mut out: [u8]) -> u64 {
+    if out.len() < raw.len() { return 0 }
+    let at: u64 = 0
+    let i: u64 = 0
+    while i < raw.len() {
+        if raw[i] != '\\' || i + 1 >= raw.len() { out[at] = raw[i]; at += 1; i += 1; continue }
+        let c = raw[i + 1]
+        i += 2
+        if c != 'u' {
+            out[at] = if c == 'n' { 10u8 } else if c == 'r' { 13u8 } else if c == 't' { 9u8 } else if c == 'b' { 8u8 } else if c == 'f' { 12u8 } else { c }
+            at += 1
+            continue
+        }
+        let n = hex_at(raw, i)
+        i = std.num.min<u64>(i + 4, raw.len())
+        if n >= 0xd800u32 && n < 0xdc00u32 && i + 5 < raw.len() && raw[i] == '\\' && raw[i + 1] == 'u' {
+            let low = hex_at(raw, i + 2)
+            if low >= 0xdc00u32 && low < 0xe000u32 { n = 0x10000u32 + (n - 0xd800u32) * 1024u32 + low - 0xdc00u32; i += 6 }
+        }
+        if n >= 0xd800u32 && n < 0xe000u32 { n = 0xfffdu32 }
+        if n < 0x80u32 { out[at] = n.to_u8(); at += 1 } else if n < 0x800u32 {
+            out[at] = (0xc0u32 | (n >> 6)).to_u8()
+            out[at + 1] = (0x80u32 | (n & 63u32)).to_u8()
+            at += 2
+        } else if n < 0x10000u32 {
+            out[at] = (0xe0u32 | (n >> 12)).to_u8()
+            out[at + 1] = (0x80u32 | ((n >> 6) & 63u32)).to_u8()
+            out[at + 2] = (0x80u32 | (n & 63u32)).to_u8()
+            at += 3
+        } else {
+            out[at] = (0xf0u32 | (n >> 18)).to_u8()
+            out[at + 1] = (0x80u32 | ((n >> 12) & 63u32)).to_u8()
+            out[at + 2] = (0x80u32 | ((n >> 6) & 63u32)).to_u8()
+            out[at + 3] = (0x80u32 | (n & 63u32)).to_u8()
+            at += 4
+        }
+    }
+    at
+}
+/// The part `what` of something of `kind`, from all its tool says about it. 0: there is no such part.
+fn vault_part(kind: u32, what: u32, text: [u8], mut out: [u8]) -> u64 {
+    let c = std.json.Cursor.new(text)
+    if kind == KIND_SECRET { return plain_out(raw_in(c, if what == 0u32 { "key" } else { "value" }), mut out) }
+    if kind == KIND_NOTE { return plain_out(raw_in(c, "notes"), mut out) }
+    let i = part_of(c, if kind == KIND_CARD { "card" } else if kind == KIND_WHO { "identity" } else if kind == KIND_SSH { "sshKey" } else { return 0 }) ?? return 0
+    if kind == KIND_WHO && what == 2u32 { return hand(mut out, address_in(i)) }
+    if kind == KIND_CARD && what == 0u32 {
+        let month = text_in(i, "expMonth")
+        return hand(mut out, joined([if month.len() == 1 { "0${month}" } else { month }, text_in(i, "expYear")], "/"))
+    }
+    let names: [str; 3] = if kind == KIND_CARD { ["", "number", "code"] } else if kind == KIND_WHO { ["phone", "email", ""] } else { ["publicKey", "privateKey", ""] }
+    plain_out(raw_in(i, names[what.to_u64() % 3]), mut out)
+}
+/// The server Bitwarden's tool is signed in to, from what it says about itself. Secrets Manager is on the same one.
+fn vault_server(said: [u8]) -> str {
+    let at = text_in(std.json.Cursor.new(said), "serverUrl")
+    if !at.starts_with("https://") && !at.starts_with("http://") || at.len() > 200 { return "" }
+    for b in std.bytes.of_str(at) { if b <= ' ' || b > '~' { return "" } }
+    at
+}
+/// Whether that can be an access token: `0.<its number>.<its secret>:<its key>`.
+fn good_token(t: str) -> bool {
+    let b = std.bytes.of_str(t)
+    if b.len() < 40 || b.len() > 400 || !t.starts_with("0.") || !t.contains(":") { return false }
+    for c in b { if c <= ' ' || c > '~' { return false } }
+    true
 }
 /// The vaults of Proton Pass, a line each.
 fn shares_in(text: [u8]) -> str {
@@ -76,10 +198,11 @@ fn shares_in(text: [u8]) -> str {
 fn vault_state(k: u64, code: i32, said: str, ill: str) -> u32 {
     if k == VA_BIT {
         let how = text_in(std.json.Cursor.new(std.bytes.of_str(said.trim())), "status")
-        return if how == "unauthenticated" { VA_OUT } else if how == "locked" || how == "unlocked" { VA_LOCKED } else { VA_SILENT }
+        return if how == "unauthenticated" { VA_OUT } else if how == "locked" { VA_LOCKED } else if how == "unlocked" { VA_OPEN } else { VA_SILENT }
     }
     if code == 0i32 { return VA_OPEN }
     let w = std.text.ascii_lower_str("${ill} ${said}")
+    if k == VA_SECRETS { return if w.contains("invalid_client") || w.contains("missing access token") || w.contains("decryption key") { VA_OUT } else { VA_SILENT } }
     if w.contains("is locked") { VA_LOCKED } else if w.contains("authenticated client") || w.contains("not logged in") || w.contains("no session") || w.contains("log in again") { VA_OUT } else { VA_SILENT }
 }
 
@@ -93,15 +216,18 @@ const VQ_USER: u32 = 5
 const VQ_PASS: u32 = 6
 const VQ_CODE: u32 = 7
 const VQ_MAIL: u32 = 8
+/// All about one thing.
+const VQ_ALL: u32 = 9
 fn vault_words(k: u64, what: u32, key: str) -> str {
     if k == VA_BIT {
         let go = if what == VQ_STATE { "status" } else if what == VQ_LIST { "list items" } else if what == VQ_UNLOCK { "unlock --passwordenv AORTA_VAULT_WORD" } else if what == VQ_SYNC { "sync" } else {
             if !plain_key(key) { return "" }
-            let part = if what == VQ_USER { "username" } else if what == VQ_PASS { "password" } else if what == VQ_CODE { "totp" } else { return "" }
+            let part = if what == VQ_USER { "username" } else if what == VQ_PASS { "password" } else if what == VQ_CODE { "totp" } else if what == VQ_ALL { "item" } else { return "" }
             return "--nointeraction --raw get ${part} ${key}"
         }
         return "--nointeraction --raw ${go}"
     }
+    if k == VA_SECRETS { return if what == VQ_LIST { "--color no --output json secret list" } else if what == VQ_ALL && plain_key(key) { "--color no --output json secret get ${key}" } else { "" } }
     if what == VQ_VAULTS { return "vault list --output json" }
     if what == VQ_LIST { return if plain_key(key) { "item list --share-id=${key} --filter-type login --filter-state active --output json" } else { "" } }
     let (share, item) = cut(key, "/")
@@ -111,7 +237,7 @@ fn vault_words(k: u64, what: u32, key: str) -> str {
 }
 /// What a terminal is opened for.
 fn vault_deed(k: u64, state: u32) -> str {
-    if state == VA_MISSING { "Install" } else if state == VA_OUT { "Sign in" } else if state == VA_LOCKED && k == VA_PROTON { "Unlock" } else { "" }
+    if state == VA_MISSING { "Install" } else if state == VA_OUT { if k == VA_SECRETS { "Add token" } else { "Sign in" } } else if state == VA_LOCKED && k == VA_PROTON { "Unlock" } else { "" }
 }
 /// Bitwarden has a server in America and one in Europe, and an account is only on one of them. Its tool takes the first unless it is
 /// told before signing in, so whoever signs in is asked. What is typed only goes on if it looks like an address.
@@ -119,15 +245,15 @@ const BIT_WHERE: str = "$$at = ''; Write-Host 'Where is your Bitwarden account?'
 /// The script for that terminal. It rings `bell` when it is done, so that the tool is asked again at once.
 fn vault_fix_line(k: u64, state: u32, exe: str, bell: str) -> Option<str> {
     let deed = vault_deed(k, state)
-    if deed.len() == 0 { return .None }
-    let go = if state == VA_MISSING { "winget install --id ${if k == VA_BIT { "Bitwarden.CLI" } else { "Proton.ProtonPass.CLI" }} --exact --source winget" } else {
+    if deed.len() == 0 || k == VA_SECRETS && state != VA_MISSING { return .None }
+    let go = if state == VA_MISSING { "winget install --id ${if k == VA_BIT { "Bitwarden.CLI" } else if k == VA_SECRETS { "Bitwarden.BWS" } else { "Proton.ProtonPass.CLI" }} --exact --source winget" } else {
         let tool = "& ${quote(exe) ?? return .None}"
         if k == VA_BIT { "${BIT_WHERE}; ${tool} config server $$at; if ($$LASTEXITCODE -eq 0) { ${tool} login }" } else { "${tool} ${if state == VA_LOCKED { "session unlock" } else { "login" }}" }
     }
     .Some("Set-Location ~; ${go}; $$code = $$LASTEXITCODE; try { [void][Threading.EventWaitHandle]::OpenExisting(${quote(bell) ?? return .None}).Set() } catch {}; if ($$code -ne 0) { pause }")
 }
 
-/// Which of `all` have every word of `query` in their name or user name: first those whose name begins with it.
+/// Which of `all` have every word of `query` in their name, user name or kind: first those whose name begins with it.
 fn kept_found(all: Vec<Kept>, query: str) -> Vec<u64> {
     let q = std.text.lower(query.trim())
     let first: Vec<u64> = []
@@ -135,7 +261,7 @@ fn kept_found(all: Vec<Kept>, query: str) -> Vec<u64> {
     for i in 0..all.len() {
         if q.len() == 0 { first.push(i); continue }
         let name = std.text.lower(name_of(all[i].name))
-        let user = std.text.lower(name_of(all[i].user))
+        let user = "${std.text.lower(name_of(all[i].user))} ${KIND_NAMES[all[i].kind.to_u64() % 7]}"
         let fits = true
         for w in q.split(" ") { if w.len() > 0 && !name.contains(w) && !user.contains(w) { fits = false } }
         if fits { if name.starts_with(q) { first.push(i) } else { rest.push(i) } }
@@ -157,6 +283,10 @@ pub fn aorta_vault_logins(k: u32, text: [u8], share: [u8], mut rows: [Kept]) -> 
     for i in 0..n { rows[i] = all[i] }
     n
 }
+@export("aorta_vault_part")
+pub fn aorta_vault_part(kind: u32, what: u32, text: [u8], mut out: [u8]) -> u64 { vault_part(kind, what, text, mut out) }
+@export("aorta_vault_server")
+pub fn aorta_vault_server(text: [u8], mut out: [u8]) -> u64 { hand(mut out, vault_server(text)) }
 @export("aorta_vault_shares")
 pub fn aorta_vault_shares(text: [u8], mut out: [u8]) -> u64 { hand(mut out, shares_in(text)) }
 @export("aorta_vault_state")
@@ -167,11 +297,40 @@ pub fn aorta_vault_words(k: u32, what: u32, key: [u8], mut out: [u8]) -> u64 { h
 pub fn aorta_vault_fix_line(k: u32, state: u32, exe: [u8], bell: [u8], mut out: [u8]) -> u64 { hand(mut out, vault_fix_line(k.to_u64(), state, std.text.from_utf8_lossy(exe), std.text.from_utf8_lossy(bell)) ?? "") }
 
 test "a list of Bitwarden" {
-    let all = kept_in(VA_BIT, std.bytes.of_str("[{\"id\":\"a-1\",\"type\":1,\"reprompt\":1,\"name\":\"Shop\",\"deletedDate\":null,\"login\":{\"username\":\"me@example.com\",\"password\":\"x\",\"totp\":\"ABC\"}},{\"id\":\"a-2\",\"type\":2,\"name\":\"Note\"},{\"id\":\"a-3\",\"type\":1,\"reprompt\":0,\"name\":\"Bank\",\"login\":{\"username\":null,\"password\":\"y\",\"totp\":null}},{\"id\":\"a & b\",\"type\":1,\"name\":\"Bad\"}]"), "") ?? []
+    let all = kept_in(VA_BIT, std.bytes.of_str("[{\"id\":\"a-1\",\"type\":1,\"reprompt\":1,\"name\":\"Shop\",\"deletedDate\":null,\"login\":{\"username\":\"me@example.com\",\"password\":\"x\",\"totp\":\"ABC\"}},{\"id\":\"a-2\",\"type\":9,\"name\":\"Newer\"},{\"id\":\"a-3\",\"type\":1,\"reprompt\":0,\"name\":\"Bank\",\"login\":{\"username\":null,\"password\":\"y\",\"totp\":null}},{\"id\":\"a & b\",\"type\":1,\"name\":\"Bad\"}]"), "") ?? []
     assert all.len() == 2
     assert name_of(all[0].name) == "Shop" && name_of(all[0].user) == "me@example.com" && name_of(all[0].key) == "a-1" && all[0].code == 1u32 && all[0].again == 1u32
     assert name_of(all[1].user) == "" && all[1].code == 0u32 && all[1].again == 0u32
     assert kept_in(VA_BIT, std.bytes.of_str("You are not logged in."), "").is_none()
+}
+test "what else is in Bitwarden" {
+    let card = "{\"id\":\"c\",\"type\":3,\"name\":\"Card\",\"card\":{\"brand\":\"Visa\",\"number\":\"4242424242424242\",\"code\":\"123\",\"expMonth\":\"4\",\"expYear\":\"2030\"}}"
+    let who = "{\"id\":\"w\",\"type\":4,\"name\":\"Me\",\"identity\":{\"firstName\":\"Sam\",\"lastName\":null,\"email\":\"sam@example.com\",\"address1\":\"1 Road\",\"city\":\"Town\",\"postalCode\":\"123\"}}"
+    let ssh = "{\"id\":\"s\",\"type\":5,\"name\":\"Key\",\"sshKey\":{\"privateKey\":\"-----A\\nb\\n\",\"publicKey\":\"ssh-x\",\"keyFingerprint\":\"SHA256:q\"}}"
+    let note = "{\"id\":\"n\",\"type\":2,\"name\":\"Note\",\"notes\":\"a \\\"b\\\" \\u00e9 \\ud83d\\ude00\",\"secureNote\":{}}"
+    let all = kept_in(VA_BIT, std.bytes.of_str("[${card},${who},${ssh},${note}]"), "") ?? []
+    assert all.len() == 4 && name_of(all[0].user) == "Visa, ends in 4242" && all[0].code == 1u32 && name_of(all[1].user) == "Sam" && all[1].code == 1u32 && name_of(all[2].user) == "SHA256:q" && all[3].kind == KIND_NOTE
+    assert kept_found(all, "card") == [0] && kept_found(all, "ssh") == [2]
+    assert part_said(KIND_CARD, 1u32, card) == "4242424242424242" && part_said(KIND_CARD, 2u32, card) == "123" && part_said(KIND_CARD, 0u32, card) == "04/2030"
+    assert part_said(KIND_WHO, 2u32, who) == "1 Road\r\n123 Town" && part_said(KIND_WHO, 1u32, who) == "sam@example.com" && part_said(KIND_WHO, 0u32, who) == ""
+    assert part_said(KIND_SSH, 1u32, ssh) == "-----A\nb\n" && part_said(KIND_SSH, 0u32, ssh) == "ssh-x"
+    assert part_said(KIND_NOTE, 1u32, note) == "a \"b\" é 😀" && part_said(KIND_LOGIN, 1u32, note) == ""
+}
+fn part_said(kind: u32, what: u32, text: str) -> str {
+    let out: [u8; 400] = [0u8; 400]
+    let n = vault_part(kind, what, std.bytes.of_str(text), mut out)
+    std.text.from_utf8_lossy(out[0..n])
+}
+test "Secrets Manager" {
+    let said = "[{\"id\":\"a-1\",\"organizationId\":\"o\",\"projectId\":null,\"key\":\"DB_URL\",\"value\":\"x\",\"note\":\"\"}]"
+    let all = kept_in(VA_SECRETS, std.bytes.of_str(said), "") ?? []
+    assert all.len() == 1 && name_of(all[0].name) == "DB_URL" && name_of(all[0].key) == "a-1" && all[0].kind == KIND_SECRET && all[0].site == 2u32
+    assert part_said(KIND_SECRET, 1u32, "{\"key\":\"K\",\"value\":\"p\\\\q\"}") == "p\\q"
+    assert vault_state(VA_SECRETS, 1i32, "", "0: Received error message from server: [400 Bad Request] {\"error\":\"invalid_client\"}") == VA_OUT && vault_state(VA_SECRETS, 1i32, "", "error sending request") == VA_SILENT
+    assert vault_words(VA_SECRETS, VQ_ALL, "a & b") == "" && vault_words(VA_SECRETS, VQ_ALL, "a-1").ends_with("secret get a-1")
+    assert vault_fix_line(VA_SECRETS, VA_OUT, "x", "y").is_none() && (vault_fix_line(VA_SECRETS, VA_MISSING, "", "b") ?? "").contains("Bitwarden.BWS")
+    assert good_token("0.00000000-0000-4000-8000-000000000000.madeup:AAAA==") && !good_token("0.short:x") && !good_token("0.00000000-0000-4000-8000 000000000000.madeup:AAAA==")
+    assert vault_server(std.bytes.of_str("{\"serverUrl\":\"https://vault.bitwarden.eu\"}")) == "https://vault.bitwarden.eu" && vault_server(std.bytes.of_str("{\"serverUrl\":null}")) == ""
 }
 test "a list of Proton Pass" {
     let said = std.bytes.of_str("{\"items\":[{\"id\":\"i_1==\",\"share_id\":\"s-1\",\"vault_id\":\"v\",\"state\":\"Active\",\"title\":\"Mail\",\"item_type\":\"login\"},{\"id\":\"i2\",\"title\":\"\",\"state\":\"Active\"}],\"folders\":[]}")
@@ -182,7 +341,7 @@ test "a list of Proton Pass" {
 test "how a manager is" {
     assert vault_state(VA_BIT, 0i32, "{\"serverUrl\":null,\"lastSync\":null,\"status\":\"unauthenticated\"}", "") == VA_OUT
     assert vault_state(VA_BIT, 0i32, "{\"status\":\"locked\"}", "") == VA_LOCKED
-    assert vault_state(VA_BIT, 1i32, "", "boom") == VA_SILENT
+    assert vault_state(VA_BIT, 0i32, "{\"status\":\"unlocked\"}", "") == VA_OPEN && vault_state(VA_BIT, 1i32, "", "boom") == VA_SILENT
     assert vault_state(VA_PROTON, 1i32, "", "Error: This operation requires an authenticated client") == VA_OUT
     assert vault_state(VA_PROTON, 1i32, "", "Session is locked. Please unlock your session and try again.") == VA_LOCKED
     assert vault_state(VA_PROTON, 1i32, "", "Error listing vaults: timeout") == VA_SILENT

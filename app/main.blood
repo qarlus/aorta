@@ -1,7 +1,7 @@
 namespace aorta
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.13.1"
+const VERSION: str = "0.14.0"
 const WIDE: f32 = 2900.0
 /// Rows that fit in Start.
 const ROWS: u64 = 10
@@ -107,6 +107,7 @@ fn next_wait_ms(s: State) -> u64 needs { User32 } {
         let to_tidy = if s.tidy_at > now { s.tidy_at - now + 15 } else { 16 }
         if to_tidy < wait { wait = to_tidy }
     }
+    if s.focus_until != 0 && wait > 60 { wait = 60 }
     if wait < 16 { 16 } else { wait }
 }
 
@@ -146,7 +147,7 @@ fn follow(mut s: State, host: u64) needs { Dimmer, Sys, Apps, Net, Far, Files, A
     let ai_w = if !has(s, P_AI) { 0u32 } else if s.open == .Ai || on_page(s, PAGE_AI) { 2u32 } else { 1u32 }
     let ai_wh = ai_which(s)
     let t3_w = if !has(s, P_T3) { 0u32 } else if s.open == .T3 || on_page(s, PAGE_T3) { 2u32 } else { 1u32 }
-    let vault_w = if !has(s, P_VAULT) { 0u32 } else { flag(has(s, P_BITWARDEN)) | (flag(has(s, P_PROTON)) << 1u32) | (flag(s.open == .Vault || on_page(s, PAGE_VAULT)) << 2u32) | (pref(s, P_VAULT_LOCK) << 3u32) }
+    let vault_w = vault_wants(s)
     let far_a = if s.open == .Controls && s.sub == .Far { s.who } else { 0u32 }
     let wkey: u64 = dim_w.to_u64() | (net_w.to_u64() << 2) | (flag(far_on).to_u64() << 4) | (far_w.to_u64() << 5) | (ai_w.to_u64() << 7) | (ai_wh.to_u64() << 9) | (t3_w.to_u64() << 17) | (far_a.to_u64() << 20) | (vault_w.to_u64() << 52)
     if wkey != s.want_key {
@@ -381,8 +382,8 @@ pub fn main() -> u8 {
                 r.invalidate(.Bar)
             }
             if s.focus_until != 0 {
-                if s.open != .Answer || User32.ticks() > s.focus_until { s.focus_until = 0 }
-                if s.open == .Answer { let _ = r.send(mut s, .Bar, .Focus, on) }
+                if (s.open != .Answer && s.open != .Vault) || User32.ticks() > s.focus_until { s.focus_until = 0 }
+                if s.focus_until != 0 { let _ = r.send(mut s, .Bar, .Focus, on) }
             }
             if s.sent == SENT_BUSY {
                 let how = Desk.sent()

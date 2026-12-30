@@ -1,17 +1,25 @@
 // Password managers: Bitwarden's and Proton Pass' own command-line tools are started without a window, asked, and ended. What to
 // say to them and what their answers mean is worked out in `keeper.blood`. Names and user names are kept in memory while a manager
-// is open; a password or a code is fetched when it is copied, goes to the clipboard, and is wiped here at once. Nothing is saved.
+// is open; a password or a code is fetched when it is copied, goes to the clipboard, and is wiped here at once. Saved, encrypted
+// for this Windows account, are only the token of Secrets Manager and, if the user wants that, the key Bitwarden's tool gave us.
 #include "bar_win.h"
+#include <roapi.h>
+#include <winstring.h>
+#include <windows.security.credentials.ui.h>
+#include <userconsentverifierinterop.h>
 #include <wincrypt.h>
 #include <wtsapi32.h>
 #include <stdio.h>
 
-enum { BIT, PROTON, N };                                                              // In keeper.blood
+enum { BIT, PROTON, SECRETS, N };                                                             // In keeper.blood
 enum { VA_NEW, VA_MISSING, VA_OUT, VA_LOCKED, VA_OPEN, VA_SILENT };                   // In keeper.blood
-enum { VQ_STATE, VQ_LIST, VQ_VAULTS, VQ_UNLOCK, VQ_SYNC, VQ_USER, VQ_PASS, VQ_CODE, VQ_MAIL }; // In keeper.blood
+enum { VQ_STATE, VQ_LIST, VQ_VAULTS, VQ_UNLOCK, VQ_SYNC, VQ_USER, VQ_PASS, VQ_CODE, VQ_MAIL, VQ_ALL }; // In keeper.blood
 // What the panel says at its foot. In vault.blood.
-enum { SAY_NOTHING, SAY_COPYING, SAY_USER, SAY_PASS, SAY_CODE, SAY_WRONG, SAY_NONE, SAY_FAILED };
-enum { WANT_PANEL = 4, WANT_TIME = 8 };           // `g_want`: a bit for each manager, whether its panel is open, and when to lock
+enum { SAY_NOTHING, SAY_COPYING, SAY_USER, SAY_PASS, SAY_CODE, SAY_WRONG, SAY_NONE, SAY_FAILED, SAY_NO_HELLO, SAY_HELLO };
+enum { KIND_LOGIN = 1 };                          // In keeper.blood
+enum { HOW_WORD, HOW_HELLO, HOW_FREE };           // What opens Bitwarden again
+// `g_want`: a bit for each manager, whether what they keep is on screen, when to lock, one of HOW_, and whether that is the panel.
+enum { WANT_ALL = 7, WANT_PANEL = 8, WANT_TIME = 16, WANT_HOW = 64, WANT_HELLO = 256 };
 enum { MOST = 5000, BIGGEST = 64 * 1024 * 1024, WORD_MOST = 512, KEY = 256, FRESH_MS = 10 * 60000, LOOK_MS = 5000 };
 
 static SRWLOCK g_mu = SRWLOCK_INIT;
@@ -24,6 +32,9 @@ static uint32_t g_take_site, g_take_what;
 static bool g_unlock;
 static uint8_t g_key[KEY];                        // Bitwarden's, for this session. Only the thread uses it, and it is encrypted in between
 static bool g_has_key;
+static int g_kept_how;                            // How the key was saved, or 0: it isn't
+static char g_server[256];                        // Where Bitwarden's tool is signed in, once `g_asked_server`
+static bool g_asked_server;
 static volatile LONG g_want, g_opened, g_shut, g_again, g_fixing, g_used;
 static HANDLE g_wake, g_bell;                     // g_bell: rung from a terminal, which finds it by name
 
@@ -47,7 +58,7 @@ static bool under(const wchar_t *var, const wchar_t *rest, wchar_t out[MAX_PATH]
     return n > 0 && n < MAX_PATH && _snwprintf_s(out, MAX_PATH, _TRUNCATE, L"%s\\%s", dir, rest) >= 0;
 }
 static bool program(int k, wchar_t out[MAX_PATH]) {
-    static const wchar_t *const k_name[N] = { L"bw", L"pass-cli" };
+    static const wchar_t *const k_name[N] = { L"bw", L"pass-cli", L"bws" };
     static wchar_t dirs[32768];
     if (testing(out)) return out[0] != 0;
     // One that was just installed is in the user's PATH, but not yet in ours.
@@ -59,15 +70,47 @@ static bool program(int k, wchar_t out[MAX_PATH]) {
         // An empty one would mean the folder we happen to be in, and more.
         for (int i = 0; dirs[0] && i < 2; i++) if (SearchPathW(dirs, k_name[k], i ? L".cmd" : L".exe", MAX_PATH, out, NULL) > 0 && there(out) && !wcschr(out, L'"')) return true;
     }
-    return under(L"LOCALAPPDATA", k == BIT ? L"Microsoft\\WinGet\\Links\\bw.exe" : L"Microsoft\\WinGet\\Links\\pass-cli.exe", out) && there(out);
+    return under(L"LOCALAPPDATA", k == BIT ? L"Microsoft\\WinGet\\Links\\bw.exe" : k == PROTON ? L"Microsoft\\WinGet\\Links\\pass-cli.exe" : L"Microsoft\\WinGet\\Links\\bws.exe", out) && there(out);
 }
 // The tool is here, or at least the manager's own app.
 static bool known(int k) {
     wchar_t p[MAX_PATH];
     if (program(k, p)) return true;
-    if (testing(p)) return false;
+    if (testing(p) || k == SECRETS) return false;
     if (k == BIT) return (under(L"LOCALAPPDATA", L"Programs\\Bitwarden\\Bitwarden.exe", p) && there(p)) || (under(L"ProgramFiles", L"Bitwarden\\Bitwarden.exe", p) && there(p));
     return under(L"LOCALAPPDATA", L"ProtonPass", p) && GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES;
+}
+
+// ---- What is saved ----
+
+static const wchar_t k_key[] = L"bitwarden.bin", k_token[] = L"bitwarden-secrets.bin";
+static bool saved(const wchar_t *name) {
+    wchar_t path[MAX_PATH + 40];
+    return bar_data_path(name, path, false) && there(path);
+}
+static void forget(const wchar_t *name) {
+    wchar_t path[MAX_PATH + 40];
+    if (bar_data_path(name, path, false)) (void)DeleteFileW(path);
+}
+static bool save(const wchar_t *name, const void *t, size_t n) {
+    wchar_t path[MAX_PATH + 40];
+    DATA_BLOB in = { (DWORD)n, (BYTE *)t }, out = { 0 };
+    if (!bar_data_path(name, path, true) || !CryptProtectData(&in, NULL, NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &out)) return false;
+    bar_write(path, out.pbData, out.cbData);
+    (void)LocalFree(out.pbData);
+    return there(path);
+}
+// How long it is, or 0. `cap` counts the end of the text.
+static size_t load(const wchar_t *name, char *out, size_t cap) {
+    wchar_t path[MAX_PATH + 40];
+    DWORD n = 0;
+    size_t m = 0;
+    uint8_t *b = bar_data_path(name, path, false) ? bar_whole(path, 8192, &n) : NULL;
+    DATA_BLOB in = { n, b }, o = { 0 };
+    if (b && n && CryptUnprotectData(&in, NULL, NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &o) && o.cbData < cap) { memcpy(out, o.pbData, m = o.cbData); out[m] = 0; }
+    if (o.pbData) { SecureZeroMemory(o.pbData, o.cbData); (void)LocalFree(o.pbData); }
+    free(b);
+    return m;
 }
 
 // ---- Asking ----
@@ -110,7 +153,8 @@ static int ask(int k, uint32_t what, const char *key, const wchar_t *word, DWORD
     if (!m || !program(k, exe) || MultiByteToWideChar(CP_UTF8, 0, ask8, (int)m, words, ARRAYSIZE(words) - 1) <= 0) return -1;
     size_t e = wcslen(exe);
     bool script = e > 4 && _wcsicmp(exe + e - 4, L".cmd") == 0, fake = bar_testing();
-    (void)swprintf_s(line, ARRAYSIZE(line), script ? L"cmd.exe /d /s /c \"\"%s\"%s %s\"" : L"\"%s\"%s %s", exe, fake ? k == BIT ? L" bw" : L" pass-cli" : L"", words);
+    (void)swprintf_s(line, ARRAYSIZE(line), script ? L"cmd.exe /d /s /c \"\"%s\"%s %s\"" : L"\"%s\"%s %s", exe, fake ? k == BIT ? L" bw" : k == PROTON ? L" pass-cli" : L" bws" : L"", words);
+    wchar_t server[280];
     const wchar_t *extra[3] = { L"PROTON_PASS_DISABLE_TELEMETRY=1", L"PROTON_PASS_NO_UPDATE_CHECK=1" };
     int extras = k == PROTON ? 2 : 0;
     if (word) { (void)swprintf_s(secret, ARRAYSIZE(secret), L"AORTA_VAULT_WORD=%s", word); extra[extras++] = secret; }
@@ -118,6 +162,14 @@ static int ask(int k, uint32_t what, const char *key, const wchar_t *word, DWORD
         (void)swprintf_s(secret, ARRAYSIZE(secret), L"BW_SESSION=%hs", (char *)g_key);
         (void)CryptProtectMemory(g_key, KEY, CRYPTPROTECTMEMORY_SAME_PROCESS);
         extra[extras++] = secret;
+    } else if (k == SECRETS) {
+        char token[WORD_MOST];
+        extras = 0;
+        if (!load(k_token, token, sizeof token)) return -1;
+        (void)swprintf_s(secret, ARRAYSIZE(secret), L"BWS_ACCESS_TOKEN=%hs", token);
+        SecureZeroMemory(token, sizeof token);
+        extra[extras++] = secret;
+        if (g_server[0]) { (void)swprintf_s(server, ARRAYSIZE(server), L"BWS_SERVER_URL=%hs", g_server); extra[extras++] = server; }
     }
     size_t env_n = 0, size = 0;
     wchar_t *env = env_of(extra, extras, &env_n);
@@ -195,6 +247,40 @@ static void set(int k, uint32_t state, BarKept *all, uint32_t n) {
     bar_changed();
 }
 static void lose_key(void) { SecureZeroMemory(g_key, sizeof g_key); g_has_key = false; }
+static void note_saved(void) {
+    uint32_t now = (g_kept_how ? 1u : 0u) | (saved(k_token) ? 2u : 0u);
+    AcquireSRWLockExclusive(&g_mu);
+    bool other = g_now.saved != now;
+    if (other) { g_now.saved = now; news(); }
+    ReleaseSRWLockExclusive(&g_mu);
+    if (other) bar_changed();
+}
+// The saved key begins with how it was saved. So nobody gets round Windows Hello by choosing another way in the settings.
+static void drop_kept(void) { forget(k_key); g_kept_how = 0; note_saved(); }
+static bool keep_key(int how) {
+    char t[KEY + 1] = { (char)('0' + how) };
+    if (how == HOW_WORD || !g_has_key || !CryptUnprotectMemory(g_key, KEY, CRYPTPROTECTMEMORY_SAME_PROCESS)) return false;
+    memcpy(t + 1, g_key, KEY);
+    (void)CryptProtectMemory(g_key, KEY, CRYPTPROTECTMEMORY_SAME_PROCESS);
+    bool ok = save(k_key, t, strnlen(t, KEY));
+    SecureZeroMemory(t, sizeof t);
+    g_kept_how = ok ? how : 0;
+    note_saved();
+    return ok;
+}
+static bool kept_key(int how) {
+    char t[KEY + 1];
+    size_t n = load(k_key, t, sizeof t);
+    bool ok = n > 20 && n <= KEY && t[0] == '0' + how;
+    if (ok) {
+        lose_key();
+        memcpy(g_key, t + 1, n - 1);
+        g_has_key = CryptProtectMemory(g_key, KEY, CRYPTPROTECTMEMORY_SAME_PROCESS);
+        if (!g_has_key) lose_key();
+    }
+    SecureZeroMemory(t, sizeof t);
+    return ok && g_has_key;
+}
 static uint32_t state_of(int k) {
     AcquireSRWLockShared(&g_mu);
     uint32_t s = g_now.state[k];
@@ -214,12 +300,19 @@ static uint32_t told(int k, int code, const Said *out, const Said *ill) {
     static const uint8_t none[1];
     return aorta_vault_state((uint32_t)k, code, out->t ? out->t : none, out->n, ill->t ? ill->t : none, ill->n);
 }
+// Secrets Manager is on the server Bitwarden is on, and there is no other way to know.
+static void learn_server(const Said *s) {
+    size_t n = s->t ? aorta_vault_server(s->t, s->n, (uint8_t *)g_server, sizeof g_server - 1) : 0;
+    g_server[n] = 0;
+    g_asked_server = true;
+}
 // All logins of one that is open. Anything but VA_OPEN: it isn't, and why.
 static uint32_t list(int k, BarKept *rows, uint32_t *n) {
     Said out, ill;
     uint32_t state = VA_OPEN;
-    int code = ask(k, k == BIT ? VQ_LIST : VQ_VAULTS, "", NULL, 30000, &out, &ill);
-    if (k == BIT) state = code == 0 && add(k, &out, "", rows, n) ? VA_OPEN : VA_SILENT;
+    int code = ask(k, k == PROTON ? VQ_VAULTS : VQ_LIST, "", NULL, 30000, &out, &ill);
+    if (k == SECRETS) { if ((state = told(k, code, &out, &ill)) == VA_OPEN && !add(k, &out, "", rows, n)) state = VA_SILENT; }
+    else if (k == BIT) state = code == 0 && add(k, &out, "", rows, n) ? VA_OPEN : VA_SILENT;
     else if ((state = told(k, code, &out, &ill)) == VA_OPEN) {
         char shares[8192], *next = NULL;
         size_t m = aorta_vault_shares(out.t, out.n, (uint8_t *)shares, sizeof shares - 1);
@@ -242,13 +335,22 @@ static void look_at(int k) {
     BarKept *rows = calloc(MOST, sizeof *rows);
     if (!rows) return;
     busy(k, true);
-    if (k == BIT && !g_has_key) state = VA_SILENT; else state = list(k, rows, &n);
+    Said out, ill;
+    if (k == SECRETS && !g_asked_server && program(BIT, exe)) {
+        if (ask(BIT, VQ_STATE, "", NULL, 20000, &out, &ill) == 0) learn_server(&out);
+        drop(&out);
+        drop(&ill);
+    }
+    if (k == BIT && !g_has_key) state = VA_SILENT; else if (k == SECRETS && !saved(k_token)) state = VA_OUT; else state = list(k, rows, &n);
     if (k == BIT && state != VA_OPEN) {
         // No key, or one that isn't good any more.
-        Said out, ill;
-        lose_key();
+        bool had = g_has_key;
         int code = ask(k, VQ_STATE, "", NULL, 20000, &out, &ill);
         state = told(k, code, &out, &ill);
+        learn_server(&out);
+        // Open, and still no list: then it isn't the key.
+        if (state == VA_OPEN) state = had ? VA_SILENT : VA_LOCKED;
+        if (state != VA_SILENT) { lose_key(); if (had) drop_kept(); }
         drop(&out);
         drop(&ill);
     }
@@ -277,6 +379,59 @@ static bool unlock(const wchar_t *word) {
     drop(&ill);
     return ok && g_has_key;
 }
+// Lets Windows ask who is there. 1: the user, 0: somebody else or nobody, -1: Windows Hello isn't set up.
+static int hello(void) {
+    typedef __x_ABI_CWindows_CSecurity_CCredentials_CUI_CIUserConsentVerifierStatics Statics;
+    typedef __FIAsyncOperation_1_Windows__CSecurity__CCredentials__CUI__CUserConsentVerifierAvailability ReadyOp;
+    typedef __FIAsyncOperation_1_Windows__CSecurity__CCredentials__CUI__CUserConsentVerificationResult AskOp;
+    static const wchar_t k_class[] = L"Windows.Security.Credentials.UI.UserConsentVerifier", k_why[] = L"Aorta wants to open Bitwarden";
+    static const GUID k_statics = { 0xaf4f3f91, 0x564c, 0x4ddc, { 0xb8, 0xb5, 0x97, 0x34, 0x47, 0x62, 0x7c, 0x65 } };
+    static const GUID k_interop = { 0x39e050c3, 0x4e74, 0x441a, { 0x8d, 0xc0, 0xb8, 0x11, 0x04, 0xdf, 0x94, 0x9c } };
+    static const GUID k_op = { 0xfd596ffd, 0x2318, 0x558f, { 0x9d, 0xbe, 0xd2, 0x1d, 0xf4, 0x37, 0x64, 0xa5 } };
+    if (bar_testing()) { // Never the real one: AORTA_HELLO says what the user did.
+        wchar_t t[8] = L"";
+        (void)GetEnvironmentVariableW(L"AORTA_HELLO", t, ARRAYSIZE(t));
+        Sleep(600);
+        return wcscmp(t, L"yes") == 0 ? 1 : wcscmp(t, L"no") == 0 ? 0 : -1;
+    }
+    HSTRING_HEADER h, h2;
+    HSTRING class = NULL, why = NULL;
+    Statics *all = NULL;
+    IUserConsentVerifierInterop *with = NULL;
+    ReadyOp *ready = NULL;
+    AskOp *op = NULL;
+    int got = -1;
+    HRESULT in = RoInitialize(RO_INIT_MULTITHREADED);
+    if (SUCCEEDED(WindowsCreateStringReference(k_class, ARRAYSIZE(k_class) - 1, &h, &class)) && SUCCEEDED(WindowsCreateStringReference(k_why, ARRAYSIZE(k_why) - 1, &h2, &why))
+        && SUCCEEDED(RoGetActivationFactory(class, &k_statics, (void **)&all)) && SUCCEEDED(RoGetActivationFactory(class, &k_interop, (void **)&with))
+        && SUCCEEDED(all->lpVtbl->CheckAvailabilityAsync(all, &ready)) && bar_waited(ready, 5000, true) == Completed) {
+        __x_ABI_CWindows_CSecurity_CCredentials_CUI_CUserConsentVerifierAvailability can = UserConsentVerifierAvailability_DeviceNotPresent;
+        if (SUCCEEDED(ready->lpVtbl->GetResults(ready, &can)) && can == UserConsentVerifierAvailability_Available) {
+            __x_ABI_CWindows_CSecurity_CCredentials_CUI_CUserConsentVerificationResult is = UserConsentVerificationResult_Canceled;
+            got = 0;
+            bar_hold(true);
+            if (SUCCEEDED(with->lpVtbl->RequestVerificationForWindowAsync(with, bar_window(), why, &k_op, (void **)&op)) && bar_waited(op, 90000, true) == Completed && SUCCEEDED(op->lpVtbl->GetResults(op, &is))) got = is == UserConsentVerificationResult_Verified;
+            Sleep(150); // Its window is on its way out, and we come to the front again.
+            bar_hold(false);
+        }
+    }
+    bar_drop(op); bar_drop(ready); bar_drop(with); bar_drop(all);
+    if (SUCCEEDED(in)) RoUninitialize();
+    return got;
+}
+// With the saved key. False: it stays locked.
+static bool open_kept(int how) {
+    if (g_kept_how != how || how == HOW_WORD) return false;
+    if (how == HOW_HELLO) {
+        say(SAY_HELLO);
+        int is = hello();
+        say(is < 0 ? SAY_NO_HELLO : SAY_NOTHING);
+        if (is != 1) return false;
+    }
+    if (kept_key(how)) return true;
+    drop_kept();
+    return false;
+}
 static void take(uint32_t site, const char *key, uint32_t what, const wchar_t *word) {
     static const uint32_t k_ask[] = { VQ_USER, VQ_PASS, VQ_CODE }, k_say[] = { SAY_USER, SAY_PASS, SAY_CODE };
     BarKept one = { 0 };
@@ -286,10 +441,20 @@ static void take(uint32_t site, const char *key, uint32_t what, const wchar_t *w
     if (!one.key[0] || what >= ARRAYSIZE(k_ask)) return;
     say(SAY_COPYING);
     // Its owner wants to be asked each time.
-    if (one.again && what > 0 && !(word[0] && unlock(word))) { say(SAY_WRONG); return; }
+    if (one.again && (what > 0 || one.kind != KIND_LOGIN)) {
+        if (!(word[0] && unlock(word))) { say(SAY_WRONG); return; }
+        // The new key has taken the place of the one that was saved.
+        (void)keep_key((g_want / WANT_HOW) & 3);
+    }
     Said out, ill;
     int code = 0;
-    for (int turn = 0; turn < 2; turn++) {
+    if (one.kind != KIND_LOGIN) {
+        Said all;
+        code = ask((int)one.site, VQ_ALL, one.key, NULL, 30000, &all, &ill);
+        out = (Said){ code == 0 && all.n ? calloc(1, all.n) : NULL, 0, all.n };
+        if (out.t) out.n = aorta_vault_part(one.kind, what, all.t, all.n, out.t, out.room);
+        drop(&all);
+    } else for (int turn = 0; turn < 2; turn++) {
         code = ask((int)one.site, turn ? VQ_MAIL : k_ask[what], one.key, NULL, 30000, &out, &ill);
         // The end of the line isn't part of it.
         if (out.n && out.t[out.n - 1] == '\n') out.n--;
@@ -321,13 +486,15 @@ static bool pc_locked(void) {
     }
     return yes;
 }
-static bool open_any(void) { return state_of(BIT) == VA_OPEN || state_of(PROTON) == VA_OPEN; }
+static bool open_any(void) { return state_of(BIT) == VA_OPEN || state_of(PROTON) == VA_OPEN || state_of(SECRETS) == VA_OPEN; }
 static void shut(bool asked) {
     bool proton = state_of(PROTON) == VA_OPEN;
     lose_key();
     if (state_of(BIT) == VA_OPEN) set(BIT, VA_LOCKED, NULL, 0);
     // Proton Pass only has a lock if its owner has made one. Without that it is asked anew when the panel opens.
     if (proton) set(PROTON, VA_NEW, NULL, 0);
+    if (state_of(SECRETS) == VA_OPEN) set(SECRETS, VA_NEW, NULL, 0);
+    if (asked && g_kept_how == HOW_FREE) drop_kept();
     if (asked) bar_secret_gone();
 }
 static DWORD WINAPI look(void *arg) {
@@ -335,17 +502,28 @@ static DWORD WINAPI look(void *arg) {
     LONG opened = 0;
     ULONGLONG listed[N] = { 0 }, synced = 0;
     (void)arg;
-    for (int k = 0; k < N; k++) if (known(k)) { AcquireSRWLockExclusive(&g_mu); g_now.there |= 1u << k; news(); ReleaseSRWLockExclusive(&g_mu); }
+    if (saved(k_key)) {
+        char t[KEY + 1];
+        size_t n = load(k_key, t, sizeof t);
+        g_kept_how = n && (t[0] == '0' + HOW_HELLO || t[0] == '0' + HOW_FREE) ? t[0] - '0' : 0;
+        SecureZeroMemory(t, sizeof t);
+        if (!g_kept_how) forget(k_key);
+    }
+    note_saved();
+    for (int k = 0; k < N; k++) if (known(k) || (k == SECRETS && saved(k_token))) { AcquireSRWLockExclusive(&g_mu); g_now.there |= 1u << k; news(); ReleaseSRWLockExclusive(&g_mu); }
     bar_changed();
     for (;;) {
         HANDLE any[2] = { g_bell, g_wake };
         DWORD got = WaitForMultipleObjects(g_bell ? 2 : 1, g_bell ? any : any + 1, FALSE, open_any() ? LOOK_MS : INFINITE);
         LONG want = g_want, on = g_opened, again = InterlockedExchange(&g_again, 0);
         if (want & WANT_PANEL) (void)InterlockedExchange(&g_used, (LONG)GetTickCount());
+        int how = want & 1 ? (want / WANT_HOW) & 3 : HOW_WORD;
         DWORD most = k_minutes[(want / WANT_TIME) & 3] * 60000;
         bool asked = InterlockedExchange(&g_shut, 0) != 0;
-        if (asked || (open_any() && (!(want & 3) || (most && GetTickCount() - (DWORD)g_used > most) || pc_locked()))) { shut(asked); opened = on; continue; }
+        if (asked || (open_any() && (!(want & WANT_ALL) || (how != HOW_FREE && ((most && GetTickCount() - (DWORD)g_used > most) || pc_locked()))))) { shut(asked); opened = on; continue; }
         if (got == WAIT_OBJECT_0 && g_bell) again |= g_fixing;
+        if (g_kept_how && g_kept_how != how && !g_has_key) drop_kept();
+        if (g_has_key && g_kept_how != how) { if (how == HOW_WORD) drop_kept(); else (void)keep_key(how); }
         wchar_t word[WORD_MOST];
         AcquireSRWLockExclusive(&g_mu);
         memcpy(word, g_word, sizeof word);
@@ -358,16 +536,22 @@ static DWORD WINAPI look(void *arg) {
         g_take_key[0] = 0;
         ReleaseSRWLockExclusive(&g_mu);
         if (open) {
+            bool typed = word[0] != 0;
             say(SAY_NOTHING);
             busy(BIT, true);
-            if (unlock(word)) { look_at(BIT); listed[BIT] = GetTickCount64(); synced = 0; } else say(SAY_WRONG);
+            if (typed ? unlock(word) : open_kept(how)) { if (typed) (void)keep_key(how); look_at(BIT); listed[BIT] = GetTickCount64(); synced = 0; } else if (typed) say(SAY_WRONG);
             busy(BIT, false);
         } else if (key[0]) take(site, key, what, word);
         SecureZeroMemory(word, sizeof word);
         for (int k = 0; k < N; k++) {
             if (!(want & 1 << k)) { if (state_of(k) != VA_NEW) { if (k == BIT) lose_key(); set(k, VA_NEW, NULL, 0); } continue; }
-            bool old = state_of(k) != VA_OPEN || GetTickCount64() - listed[k] > FRESH_MS;
-            if (again & 1 << k || (on != opened && old && want & WANT_PANEL)) { look_at(k); listed[k] = GetTickCount64(); }
+            bool old = state_of(k) != VA_OPEN || GetTickCount64() - listed[k] > FRESH_MS, late = false;
+            // What was saved opens it as soon as somebody wants to see it. Windows Hello only asks for the panel, not in the settings.
+            if (k == BIT && !g_has_key && on != opened && (how == HOW_FREE ? want & WANT_PANEL : how == HOW_HELLO && want & WANT_HELLO) && open_kept(how)) old = late = true;
+            // Secrets Manager has no lock, so it has Bitwarden's.
+            if (k == SECRETS && want & 1 && state_of(BIT) == VA_LOCKED) { if (state_of(k) != VA_LOCKED) set(k, VA_LOCKED, NULL, 0); continue; }
+            if (k == SECRETS && state_of(k) == VA_LOCKED) late = true;
+            if (late || again & 1 << k || (on != opened && old && want & WANT_PANEL)) { look_at(k); listed[k] = GetTickCount64(); }
             // The tool has its own copy of the vault. It is shown at once, and then again as it is by now.
             if (k == BIT && state_of(k) == VA_OPEN && (again & 1 || synced == 0 || GetTickCount64() - synced > FRESH_MS * 3)) {
                 Said out, ill;
@@ -388,7 +572,7 @@ static DWORD WINAPI look(void *arg) {
 
 static void bell_name(wchar_t out[40]) { (void)swprintf_s(out, 40, L"Local\\Aorta.Vault.%lu", GetCurrentProcessId()); }
 static DWORD WINAPI fix(void *arg) {
-    static const wchar_t *const k_title[N] = { L"Bitwarden", L"Proton Pass" };
+    static const wchar_t *const k_title[N] = { L"Bitwarden", L"Proton Pass", L"Bitwarden Secrets" };
     int k = (int)((uintptr_t)arg & 15);
     uint32_t state = (uint32_t)((uintptr_t)arg >> 4);
     wchar_t exe[MAX_PATH] = L"", bell[40], wide[2300];
@@ -412,9 +596,9 @@ void bar_vault_fix(uint32_t k, uint32_t state) {
 }
 void bar_vault_want(uint32_t what) {
     LONG was = InterlockedExchange(&g_want, (LONG)what);
-    if (what & WANT_PANEL && !(was & WANT_PANEL)) (void)InterlockedIncrement(&g_opened);
+    if ((what & WANT_PANEL && !(was & WANT_PANEL)) || (what & WANT_HELLO && !(was & WANT_HELLO))) (void)InterlockedIncrement(&g_opened);
     if (g_wake) { if ((uint32_t)was != what) (void)SetEvent(g_wake); return; }
-    if (!(what & 3)) return;
+    if (!(what & WANT_ALL)) return;
     wchar_t name[40];
     bell_name(name);
     g_bell = CreateEventW(NULL, FALSE, FALSE, name);
@@ -432,6 +616,14 @@ void bar_vault_unlock(const uint8_t *word, size_t n) {
     g_unlock = true;
     ReleaseSRWLockExclusive(&g_mu);
     (void)InterlockedExchange(&g_used, (LONG)GetTickCount());
+    if (g_wake) (void)SetEvent(g_wake);
+}
+// Keeps the token for Secrets Manager, or forgets it.
+void bar_vault_token(const uint8_t *text, size_t n) {
+    if (n >= WORD_MOST) return;
+    if (n == 0) forget(k_token); else (void)save(k_token, text, n);
+    note_saved();
+    (void)InterlockedOr(&g_again, 1 << SECRETS);
     if (g_wake) (void)SetEvent(g_wake);
 }
 // Copies the user name (0), the password (1) or the one-time code (2) of a login. `word`: the master password, for one that wants it.
