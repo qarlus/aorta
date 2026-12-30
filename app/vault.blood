@@ -190,7 +190,7 @@ fn kept_row(mut v: ui.View<Msg>, s: State, n: u64) {
 }
 fn vault_field(mut v: ui.View<Msg>, s: State, a: f32) {
     v.row("line", ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(VAULT_FIELD), align: .Center, gap: 6.0, style: v.style(ui.Style { opacity: std.num.max<f32>(a, 0.02) }) }) { mut v =>
-        pass_field(mut v, s, if s.vault_ask is .Some(l) { "Master password, for ${name_of(l.name)}" } else { "Master password" }, SLIM_IN - 66.0)
+        pass_field(mut v, s, if s.vault_ask is .Some(l) { "Master password, for ${name_of(l.name)}" } else { "Master password" }, SLIM_IN - 66.0, 34.0)
         words_button(mut v, s, "go", if s.vault_ask.is_some() { "Copy" } else { "Unlock" }, s.pass.len() > 0, .PassGo)
     }
 }
@@ -284,13 +284,13 @@ fn vault_page(mut v: ui.View<Msg>, s: State) {
     aside(mut v, "how", "Aorta asks each manager's own command-line tool, and saves no password", pen(s, 0.45))
 }
 fn token_row(mut v: ui.View<Msg>, s: State) {
-    v.row("token", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(44.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+    v.row("token", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         if s.vault.saved & 2u32 != 0u32 {
             line(mut v, "t", "Your access token is kept encrypted on this PC", 12.0, 0u8, pen(s, 0.55))
             v.space()
             words_button(mut v, s, "drop", "Forget it", false, .VaultTokenDrop)
         } else {
-            pass_field(mut v, s, "Access token of a machine account", PAGE_W - 24.0 - 78.0)
+            pass_field(mut v, s, "Access token of a machine account", PAGE_W - 24.0 - 62.0, SET_FIELD)
             v.space()
             words_button(mut v, s, "save", "Save", good_token(s.pass.trim()), .PassGo)
         }

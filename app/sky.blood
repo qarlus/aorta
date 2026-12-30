@@ -157,7 +157,7 @@ fn sky_panel(mut v: ui.View<Msg>, s: State, q: f32) {
 
 fn sky_page(mut v: ui.View<Msg>, s: State) { card(mut v, s, "sky", "Weather") { mut v => sky_rows(mut v, s) } }
 fn sky_rows(mut v: ui.View<Msg>, s: State) {
-    flip(mut v, s, "sky", "Show the weather", "Beside the clock", P_WEATHER)
+    flip(mut v, s, "sky", "Show the weather", "Beside the clock. It comes from Open-Meteo.com", P_WEATHER)
     choice(mut v, s, "units", "Units", "", P_UNITS, ["°C, km/h", "°C, mph", "°F, mph"], 78.0)
     v.row("town", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         if s.town is .Some(t) {
@@ -166,26 +166,24 @@ fn sky_rows(mut v: ui.View<Msg>, s: State) {
             v.space()
             words_button(mut v, s, "other", "Another town", false, .TownDrop)
         } else {
-            about(mut v, s, "Your town", "Nothing is asked before you pick one", 226.0)
+            about(mut v, s, "Your town", if s.towns.len() > 0 || s.town_draft.trim().len() < 2 { "Open-Meteo.com is told what you type" } else if s.towns_told { "None of that name, or no answer" } else { "Looking…" }, 226.0)
             v.space()
-            let look = text_box(mut v, s, 1.0, s.town_draft.len() > 0)
-            v.field("find", "Search for a town", s.town_draft, ui.FieldSpec { w: .Fixed(230.0), h: .Fixed(36.0), style: look }) { move text => .TownFind { text: move text } }
+            let look = text_box_of(mut v, s, 1.0, s.town_draft.len() > 0, SET_FIELD)
+            v.field("find", "Search for a town", s.town_draft, ui.FieldSpec { w: .Fixed(230.0), h: .Fixed(SET_FIELD), style: look }) { move text => .TownFind { text: move text } }
             v.on_key(.Enter, ui.Mods {}, .TownPick { ix: 0 })
         }
     }
     if s.town.is_none() {
         for i in 0..s.towns.len() {
             let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, hover_bg: .Some(tone(s, 44u8)), pressed_bg: .Some(tone(s, 54u8)) })
-            v.row_at("found", i, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(38.0), pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-                v.row("in", ui.Box { w: .Fixed(PAGE_W - 24.0), h: .Fixed(38.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: look }) { mut v =>
+            v.row_at("found", i, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                v.row("in", ui.Box { w: .Fixed(PAGE_W - 24.0), h: .Fixed(SET_ROW), gap: 10.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: look }) { mut v =>
                     v.on_click(.TownPick { ix: i })
                     v.describe_click_label("${s.towns[i].name}, ${s.towns[i].area}")
-                    line(mut v, "n", s.towns[i].name, 13.0, ui.FACE_MEDIUM, pen(s, 0.95))
-                    v.row("r", ui.Box { w: .Hug, max_w: 280.0 }) { mut v => line(mut v, "r", s.towns[i].area, 12.0, 0u8, pen(s, 0.5)) }
+                    line(mut v, "n", s.towns[i].name, 12.5, ui.FACE_MEDIUM, pen(s, 0.95))
+                    v.row("r", ui.Box { w: .Hug, max_w: 280.0 }) { mut v => line(mut v, "r", s.towns[i].area, 11.5, 0u8, pen(s, 0.5)) }
                 }
             }
         }
     }
-    let hint = if s.town.is_none() && s.towns.len() == 0 && s.town_draft.trim().len() > 1 { if s.towns_told { "No town of that name, or Open-Meteo doesn't answer" } else { "Looking…" } } else { "From Open-Meteo.com, which is told what you type here and where the town is" }
-    aside(mut v, "how", hint, pen(s, 0.45))
 }

@@ -76,17 +76,21 @@ fn about(mut v: ui.View<Msg>, s: State, name: str, does: str, w: f32) {
         if does.len() > 0 { line(mut v, "d", does, 11.5, 0u8, pen(s, 0.5)) }
     }
 }
-const SET_ROW: f32 = 46.0
+/// Every setting on every page is this tall, and the fullest page (ten pills) just fits: see `CARD_NAME`. Nothing here scrolls.
+const SET_ROW: f32 = 40.0
+/// A field in such a row.
+const SET_FIELD: f32 = 30.0
+const CARD_NAME: f32 = 22.0
 /// Settings that belong together, on a sheet of their own, under their name.
 fn card(mut v: ui.View<Msg>, s: State, key: str, name: str, body: |mut ui.View<Msg>| -> ()) {
     v.col(key, ui.Box { w: .Fixed(PAGE_W) }) { mut v =>
-        if name.len() > 0 { v.row("name", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(24.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => line(mut v, "t", name, 11.5, ui.FACE_SEMIBOLD, pen(s, 0.5)) } }
+        if name.len() > 0 { v.row("name", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(CARD_NAME), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => line(mut v, "t", name, 11.5, ui.FACE_SEMIBOLD, pen(s, 0.5)) } }
         v.col("in", ui.Box { w: .Fixed(PAGE_W), style: v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(tone(s, 21u8)) }) }) { mut v => body(mut v) }
     }
 }
 /// A word on what stands above it.
 fn aside(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color) {
-    v.row(key, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => line(mut v, "t", text, 11.5, 0u8, color) }
+    v.row(key, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(24.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => line(mut v, "t", text, 11.5, 0u8, color) }
 }
 fn toggle(mut v: ui.View<Msg>, s: State, key: str, name: str, does: str, on: bool, move msg: Msg) {
     let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, hover_bg: .Some(tone(s, 34u8)), pressed_bg: .Some(tone(s, 44u8)) })
@@ -124,12 +128,18 @@ fn choice(mut v: ui.View<Msg>, s: State, key: str, name: str, does: str, which: 
 
 /// A number with less and more.
 fn count(mut v: ui.View<Msg>, s: State, key: str, name: str, does: str, which: u32, least: u32, most: u32, by: u32, unit: str) {
-    let now = pref(s, which)
     v.row(key, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         about(mut v, s, name, does, 290.0)
         v.space()
+        stepper(mut v, s, name, which, least, most, by, unit, 54.0)
+    }
+}
+/// `w`: the room for the number.
+fn stepper(mut v: ui.View<Msg>, s: State, name: str, which: u32, least: u32, most: u32, by: u32, unit: str, w: f32) {
+    let now = pref(s, which)
+    v.row("step", ui.Box { w: .Hug, align: .Center }) { mut v =>
         glyph(mut v, s, "less", "minus", "${name}: less", 28.0, 11.0, if now > least { 0.9 } else { 0.3 }, .Set { which, to: if now >= least + by { now - by } else { least } })
-        v.row("n", ui.Box { w: .Fixed(54.0), justify: .Center }) { mut v => line(mut v, "t", "${now}${unit}", 12.5, ui.FACE_SEMIBOLD, pen(s, 0.95)) }
+        v.row("n", ui.Box { w: .Fixed(w), justify: .Center }) { mut v => line(mut v, "t", "${now}${unit}", 12.5, ui.FACE_SEMIBOLD, pen(s, 0.95)) }
         glyph(mut v, s, "more", "plus", "${name}: more", 28.0, 11.0, if now < most { 0.9 } else { 0.3 }, .Set { which, to: std.num.min<u32>(now + by, most) })
     }
 }
@@ -171,11 +181,12 @@ fn pill_row(mut v: ui.View<Msg>, s: State, i: u64) {
     let which = if k == B_MUSIC { P_MUSIC } else if k == B_TRAY { P_TRAY } else if k == B_HOME { P_HOME } else if k == B_AI { P_AI } else if k == B_T3 { P_T3 } else if k == B_TALK { P_VOICE } else if k == B_VAULT { P_VAULT } else { PREFS.to_u32() }
     let up = if i > 0 { s.order[i - 1] } else { k }
     let down = if i + 1 < s.order.len() { s.order[i + 1] } else { k }
-    v.row_at("pill", k, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(32.0), align: .Center, gap: 2.0, pad: ui.Insets { left: 6.0, right: 12.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+    v.row_at("pill", k, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), align: .Center, gap: 2.0, pad: ui.Insets { left: 6.0, right: 12.0, top: 0.0, bottom: 0.0 } }) { mut v =>
         glyph(mut v, s, "up", "chevron.up", "${PILL_NAMES[k]}: to the left", 26.0, 10.0, if up != k { 0.8 } else { 0.2 }, .PillMove { pill: k, past: up })
         glyph(mut v, s, "down", "chevron.down", "${PILL_NAMES[k]}: to the right", 26.0, 10.0, if down != k { 0.8 } else { 0.2 }, .PillMove { pill: k, past: down })
-        v.row("n", ui.Box { w: .Fixed(270.0), pad: ui.Insets.xy(8.0, 0.0) }) { mut v => line(mut v, "t", PILL_NAMES[k], 12.5, ui.FACE_MEDIUM, pen(s, 0.95)) }
+        v.row("n", ui.Box { w: .Hug, pad: ui.Insets.xy(8.0, 0.0) }) { mut v => line(mut v, "t", PILL_NAMES[k], 12.5, ui.FACE_MEDIUM, pen(s, 0.95)) }
         v.space()
+        pill_more(mut v, s, k)
         if which.to_u64() < PREFS {
             let on = has(s, which)
             v.row("s", ui.Box { w: .Fixed(SWITCH_W), h: .Fixed(20.0) }) { mut v =>
@@ -184,6 +195,34 @@ fn pill_row(mut v: ui.View<Msg>, s: State, i: u64) {
                 switch(mut v, s, "pill${k}", on)
             }
         }
+    }
+}
+
+/// What else there is to set about a pill, in its own row.
+fn pill_more(mut v: ui.View<Msg>, s: State, k: u64) {
+    if k == B_HOME && has(s, P_HOME) {
+        if has(s, P_CENTER) && home_at_end(s) { line(mut v, "why", "Needs pills on both sides", 11.5, 0u8, pen(s, 0.5)) }
+        tick(mut v, s, "center", "In the exact middle", P_CENTER)
+        v.rect("gap", ui.Box { w: .Fixed(8.0), h: .Fixed(1.0) })
+    } else if k == B_TRAY && has(s, P_TRAY) {
+        line(mut v, "of", "Always shown", 11.5, 0u8, pen(s, 0.5))
+        stepper(mut v, s, "Icons always shown", P_ICONS, 0u32, 8u32, 1u32, "", 24.0)
+        v.rect("gap", ui.Box { w: .Fixed(8.0), h: .Fixed(1.0) })
+    } else if k == B_CLOCK {
+        tick(mut v, s, "signs", "Sound and network", P_CONTROLS)
+        v.rect("gap", ui.Box { w: .Fixed(2.0), h: .Fixed(1.0) })
+        tick(mut v, s, "far", "Tailscale and servers", P_FAR)
+    }
+}
+/// A small switch that carries its own name: ticked while it is on.
+fn tick(mut v: ui.View<Msg>, s: State, key: str, name: str, which: u32) {
+    let on = has(s, which)
+    let look = v.style(ui.Style { radius: 8.0, corners: .Squircle, bg: .Some(tone(s, if on { 50u8 } else { 30u8 })), hover_bg: .Some(tone(s, 58u8)), pressed_bg: .Some(tone(s, 70u8)) })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(24.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: look }) { mut v =>
+        v.on_click(.Set { which, to: if on { 0u32 } else { 1u32 } })
+        v.describe_click_label("${name}: ${if on { "on" } else { "off" }}")
+        sign(mut v, "i", if on { "checkmark" } else { "plus" }, 9.0, if on { accent(s) } else { pen(s, 0.45) })
+        line(mut v, "t", name, 11.5, ui.FACE_MEDIUM, pen(s, if on { 0.95 } else { 0.55 }))
     }
 }
 
@@ -208,12 +247,6 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
         }
     } else if s.page == PAGE_PILLS {
         card(mut v, s, "order", "Order, and what is shown") { mut v => for i in 0..s.order.len() { pill_row(mut v, s, i) } }
-        card(mut v, s, "middle", "") { mut v => flip(mut v, s, "center", "Keep Home in the exact middle", if has(s, P_CENTER) && home_at_end(s) { "Only works while Home has pills on both sides" } else { "Otherwise the whole bar is centred" }, P_CENTER) }
-        card(mut v, s, "status", "Beside the clock") { mut v =>
-            flip(mut v, s, "signs", "Sound and network", "", P_CONTROLS)
-            flip(mut v, s, "far", "Tailscale and servers", "", P_FAR)
-        }
-        if has(s, P_TRAY) { card(mut v, s, "tray", "Background programs") { mut v => count(mut v, s, "icons", "Icons always shown", "The others are behind the arrow", P_ICONS, 0u32, 8u32, 1u32, "") } }
     } else if s.page == PAGE_LOOK {
         card(mut v, s, "look", "Colours") { mut v =>
             choice(mut v, s, "theme", "Theme", if pref(s, P_THEME) == 2u32 { "Follows Windows" } else { "For the bar and the task manager" }, P_THEME, ["Dark", "Light", "Windows"], 74.0)
@@ -221,17 +254,19 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
             colours(mut v, s, "accent", "Accent", if pref(s, P_ACCENT) == ACCENT_WALL { "Taken from your wallpaper" } else { "The last one follows your wallpaper" }, P_ACCENT, 7)
         }
     } else if s.page == PAGE_TIME {
+        sky_page(mut v, s)
+        // The towns there are to pick from take the place of the rest for as long as it takes.
+        if s.town.is_none() && s.towns.len() > 0 { return }
         card(mut v, s, "clock", "Clock") { mut v =>
             choice(mut v, s, "h12", "Format", "", P_H12, ["24 hours", "12 hours"], 84.0)
             flip(mut v, s, "seconds", "Show seconds", "", P_SECONDS)
             flip(mut v, s, "date", "Show the date", "", P_DATE)
             choice(mut v, s, "week", "Weeks start on", "", P_SUNDAY, ["Monday", "Sunday"], 84.0)
         }
-        sky_page(mut v, s)
         card(mut v, s, "focus", "Focus timer") { mut v => count(mut v, s, "focus", "Length", "", P_FOCUS, 5u32, 180u32, 5u32, " min") }
     } else if s.page == PAGE_T3 { t3_page(mut v, s) } else if s.page == PAGE_AI { ai_page(mut v, s) } else if s.page == PAGE_TALK { talk_page(mut v, s) } else if s.page == PAGE_VAULT { vault_page(mut v, s) } else if s.page == PAGE_NOTES {
         if s.quiet == 2u32 {
-            card(mut v, s, "ill", "") { mut v =>
+            card(mut v, s, "ill", "In Windows") { mut v =>
                 v.row("off", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
                     about(mut v, s, "Notifications are off in Windows", "So no app can send any", 350.0)
                     v.space()
@@ -261,8 +296,8 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
         }
         card(mut v, s, "clips", "Clipboard") { mut v => flip(mut v, s, "clips", "Clipboard history", "Win+V. Only what you pin is kept after Aorta closes", P_CLIPS) }
     } else if s.page == PAGE_SHOTS { shots_page(mut v, s) } else {
-        card(mut v, s, "it", "") { mut v =>
-            v.row("name", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(52.0), gap: 4.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        card(mut v, s, "it", "Version") { mut v =>
+            v.row("name", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), gap: 4.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
                 about(mut v, s, "Aorta ${VERSION}", update_words(s), 260.0)
                 v.space()
                 update_button(mut v, s)
@@ -273,7 +308,7 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
             }
         }
         if s.ended is .Some(e) {
-            card(mut v, s, "ill", "") { mut v =>
+            card(mut v, s, "ill", "Last time") { mut v =>
                 v.row("ended", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), gap: 4.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
                     about(mut v, s, "Aorta closed unexpectedly", "${ended_when(e, s.now.year.to_i64(), s.now.month.to_i64(), s.now.day.to_i64())}. Report fills in a GitHub issue", 290.0)
                     v.space()
@@ -284,7 +319,7 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
                 }
             }
         }
-        card(mut v, s, "runs", "") { mut v =>
+        card(mut v, s, "runs", "On its own") { mut v =>
             toggle(mut v, s, "starts", "Start with Windows", "", s.starts, .Starts)
             flip(mut v, s, "updates", "Look for updates", "Once a day. Nothing is installed until you say so", P_UPDATES)
         }
@@ -374,7 +409,7 @@ fn settings_body(mut v: ui.View<Msg>, s: State, w: f32, h: f32, a: f32) {
         v.col("pages", ui.Box { w: .Fixed(PAGES_W), h: .Fixed(h) }) { mut v =>
             for i in 0..PAGES.len() {
                 let group = page_group(i)
-                if group.len() > 0 { v.row_at("group", i, ui.Box { w: .Fixed(PAGES_W), h: .Fixed(if i == 0 { 20.0 } else { 26.0 }), align: .End, pad: ui.Insets { left: INSET, right: 0.0, top: 0.0, bottom: 4.0 } }) { mut v => line(mut v, "t", group, 11.0, ui.FACE_SEMIBOLD, pen(s, 0.42)) } }
+                if group.len() > 0 { v.row_at("group", i, ui.Box { w: .Fixed(PAGES_W), h: .Fixed(if i == 0 { CARD_NAME } else { 26.0 }), align: .End, pad: ui.Insets { left: INSET, right: 0.0, top: 0.0, bottom: 4.0 } }) { mut v => line(mut v, "t", group, 11.0, ui.FACE_SEMIBOLD, pen(s, 0.42)) } }
                 // At the foot of the list, away from what can be set.
                 if i == PAGE_ABOUT { v.space() }
                 let on = s.page == i
@@ -390,8 +425,7 @@ fn settings_body(mut v: ui.View<Msg>, s: State, w: f32, h: f32, a: f32) {
         hair_up(mut v, s, h)
         // Each page is itself: switches of one don't glide into those of another, and each begins at its top.
         v.col_ix(s.page, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(h) }) { mut v =>
-            v.row("title", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(30.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => line(mut v, "t", PAGES[s.page], 15.0, ui.FACE_SEMIBOLD, pen(s, 1.0)) }
-            v.scroll("list", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(h - 30.0) }) { mut v => v.col("all", ui.Box { w: .Fixed(PAGE_W), gap: 10.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: 6.0 } }) { mut v => settings_page(mut v, s) } }
+            v.col("all", ui.Box { w: .Fixed(PAGE_W), gap: 10.0 }) { mut v => settings_page(mut v, s) }
         }
     }
 }

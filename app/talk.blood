@@ -280,17 +280,17 @@ fn talk_app(mut v: ui.View<Msg>, s: State) {
     for (i, t) in [(0u64, "1. New Application, any name"), (1u64, "2. Under OAuth2, add the redirect http://localhost and save"), (2u64, "3. Copy the Client ID and the Client Secret from there to here")] {
         v.row_at("step", i, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(18.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => line(mut v, "t", t, 12.0, 0u8, pen(s, 0.6)) }
     }
-    v.row("id", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(42.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-        let look = text_box(mut v, s, 1.0, s.talk_id.len() > 0)
-        v.field("f", "Client ID", s.talk_id, ui.FieldSpec { w: .Fixed(PAGE_W - 24.0), h: .Fixed(34.0), style: look }) { move text => .TalkId { text: move text } }
+    v.row("id", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        let look = text_box_of(mut v, s, 1.0, s.talk_id.len() > 0, SET_FIELD)
+        v.field("f", "Client ID", s.talk_id, ui.FieldSpec { w: .Fixed(PAGE_W - 24.0), h: .Fixed(SET_FIELD), style: look }) { move text => .TalkId { text: move text } }
         v.on_key(.Enter, ui.Mods {}, .TalkGo)
     }
-    v.row("secret", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(46.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-        pass_field(mut v, s, "Client Secret", PAGE_W - 24.0 - 94.0)
+    v.row("secret", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        pass_field(mut v, s, "Client Secret", PAGE_W - 24.0 - 80.0, SET_FIELD)
         v.space()
         words_button(mut v, s, "go", "Connect", s.talk_id.trim().len() > 0 && s.pass.trim().len() > 0, .TalkGo)
     }
-    if s.talk != 0u32 { v.row("ill", ui.Box { w: .Fixed(PAGE_W), pad: ui.Insets.xy(12.0, 0.0) }) { mut v => line(mut v, "t", talk_text(s), 11.5, 0u8, orange(s)) } }
+    if s.talk != 0u32 { aside(mut v, "ill", talk_text(s), orange(s)) }
 }
 fn talk_go(mut s: State) needs { Talk } {
     let id = s.talk_id.trim().clone()

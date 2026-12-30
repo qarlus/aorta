@@ -124,9 +124,11 @@ fn events_on(s: State, day: i64) -> u64 {
 
 // ---- The parts ----
 
-fn text_box(mut v: ui.View<Msg>, s: State, a: f32, full: bool) -> ui.StyleId {
+fn text_box(mut v: ui.View<Msg>, s: State, a: f32, full: bool) -> ui.StyleId { text_box_of(mut v, s, a, full, 34.0) }
+/// `h`: how tall the field is.
+fn text_box_of(mut v: ui.View<Msg>, s: State, a: f32, full: bool, h: f32) -> ui.StyleId {
     // Never quite invisible: what cannot be seen cannot take the keyboard.
-    v.style(ui.Style { opacity: std.num.max<f32>(a, 0.02), radius: 11.0, corners: .Squircle, bg: .Some(tone(s, 30u8)), hover_bg: .Some(tone(s, 38u8)), pressed_bg: .Some(tone(s, 38u8)), color: .Some(pen(s, if full { 0.97 } else { 0.5 })), font: ui.Font.sized(12.5, 0u8), pad: ui.Insets.xy(INSET, 8.0) })
+    v.style(ui.Style { opacity: std.num.max<f32>(a, 0.02), radius: 11.0, corners: .Squircle, bg: .Some(tone(s, 30u8)), hover_bg: .Some(tone(s, 38u8)), pressed_bg: .Some(tone(s, 38u8)), color: .Some(pen(s, if full { 0.97 } else { 0.5 })), font: ui.Font.sized(12.5, 0u8), pad: ui.Insets.xy(INSET, (h - 18.0) / 2.0) })
 }
 
 fn timer_row(mut v: ui.View<Msg>, s: State, w: f32, a: f32) {
@@ -379,7 +381,11 @@ fn home_panel(mut v: ui.View<Msg>, s: State, q: f32) {
     let right = if clips { RIGHT_W } else { w }
     v.col("in", ui.Box { w: .Fixed(HOME_W), pad: ui.Insets.all(BRIM) }) { mut v =>
         v.row("head", ui.Box { w: .Fixed(w), h: .Fixed(36.0), align: .Center, pad: ui.Insets { left: INSET, right: 2.0, top: 0.0, bottom: 4.0 }, style: v.style(ui.Style { opacity: part(s, q, 0, 4) }) }) { mut v =>
-            line(mut v, "g", if s.home_tab == 2 { "Settings" } else { hello(s) }, 14.0, ui.FACE_SEMIBOLD, pen(s, 1.0))
+            if s.home_tab == 2 {
+                // The name of the page stands above what is on it, so the page itself has all the room.
+                v.row("g", ui.Box { w: .Fixed(PAGES_W + 17.0 + 12.0 - INSET) }) { mut v => line(mut v, "t", "Settings", 14.0, ui.FACE_SEMIBOLD, pen(s, 1.0)) }
+                line(mut v, "p", PAGES[s.page], 14.0, ui.FACE_SEMIBOLD, pen(s, 1.0))
+            } else { line(mut v, "g", hello(s), 14.0, ui.FACE_SEMIBOLD, pen(s, 1.0)) }
             v.space()
             v.row("tabs", ui.Box { w: .Hug, h: .Fixed(26.0), gap: 2.0 }) { mut v =>
                 home_tab(mut v, s, "first", "Overview", "", 0)

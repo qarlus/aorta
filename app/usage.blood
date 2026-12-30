@@ -301,7 +301,7 @@ fn ai_row(mut v: ui.View<Msg>, s: State, k: u64) {
     let on = has(s, which)
     let u = s.ai[k]
     let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, hover_bg: .Some(tone(s, 34u8)), pressed_bg: .Some(tone(s, 44u8)) })
-    v.row_at("ai", k, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(42.0), gap: 11.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: look }) { mut v =>
+    v.row_at("ai", k, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), gap: 11.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: look }) { mut v =>
         v.on_click(.Set { which, to: if on { 0u32 } else { 1u32 } })
         v.describe_click_label("${AI_NAMES[k]}: ${if on { "on" } else { "off" }}")
         logo(mut v, s, k, 18.0, if on { 1.0 } else { 0.5 })
@@ -326,14 +326,14 @@ fn ai_page(mut v: ui.View<Msg>, s: State) {
 fn ai_tools(mut v: ui.View<Msg>, s: State) {
     for k in 0..AIS { ai_row(mut v, s, k) }
     if ai_on(s, AI_GO) {
-        v.row("key", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(44.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        v.row("key", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
             if s.go_key {
                 line(mut v, "t", "Your OpenCode Go key is kept encrypted on this PC", 12.0, 0u8, pen(s, 0.55))
                 v.space()
                 words_button(mut v, s, "drop", "Forget it", false, .AiKeyDrop)
             } else {
                 let bad = s.pass.len() > 0 && !good_key(s.pass.trim())
-                pass_field(mut v, s, "OpenCode Go key, if opencode isn't signed in", PAGE_W - 24.0 - 78.0)
+                pass_field(mut v, s, "OpenCode Go key, if opencode isn't signed in", PAGE_W - 24.0 - 62.0, SET_FIELD)
                 v.space()
                 words_button(mut v, s, "save", "Save", s.pass.len() > 0 && !bad, .PassGo)
             }

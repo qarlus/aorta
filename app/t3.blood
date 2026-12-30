@@ -224,22 +224,30 @@ fn t3_page(mut v: ui.View<Msg>, s: State) {
     card(mut v, s, "sites", "Computers") { mut v => t3_sites(mut v, s) }
 }
 fn t3_sites(mut v: ui.View<Msg>, s: State) {
-    for i in 0..s.sites.len() {
-        let c = s.sites[i]
-        let own: u32 = 0
-        for a in s.agents { if a.depth == 0u32 && a.site.to_u64() == i { own += 1u32 } }
-        let does = if !has(s, P_T3) { "Not asked" } else if c.state == T_TOLD { if own == 0u32 { "Nobody is at work" } else { "${own} thread${if own == 1u32 { "" } else { "s" }} of the last days" } } else if c.state == T_MISSING { "T3 Code isn't on this PC" } else if c.state == T_SILENT { "Doesn't answer" } else if c.state == T_ENDED { "Has ended the session. Connect it again" } else if c.state == T_NEW { "Its version isn't understood here" } else { "Asking…" }
-        v.row_at("site", i, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(44.0), gap: 11.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-            sign(mut v, "i", if i == 0 { "display" } else { "globe" }, 15.0, if site_ill(c) { orange(s) } else { pen(s, 0.7) })
-            about(mut v, s, site_name(c), does, 330.0)
-            v.space()
-            if i > 0 { words_button(mut v, s, "drop", "Forget it", false, .T3Drop { site: i.to_u32() }) }
+    // More than five stand in two columns, so nine still fit on the page.
+    let n = s.sites.len()
+    let across: u64 = if n > 5 { 2 } else { 1 }
+    for r in 0..(n + across - 1) / across {
+        v.row_at("sites", r, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW) }) { mut v =>
+            for i in r * across..std.num.min<u64>(r * across + across, n) { t3_site(mut v, s, i, PAGE_W / across.to_f32()) }
         }
     }
-    v.row("pair", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(44.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-        pass_field(mut v, s, "Code or link, to add a server", PAGE_W - 24.0 - 94.0)
+    v.row("pair", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        pass_field(mut v, s, "Code or link, to add a server", PAGE_W - 24.0 - 80.0, SET_FIELD)
         v.space()
         words_button(mut v, s, "go", "Connect", s.pass.trim().len() > 0 && s.pairing != PAIR_BUSY, .PassGo)
     }
     aside(mut v, "how", pairing_text(s), if s.pairing > PAIR_DONE { orange(s) } else if s.pairing == PAIR_DONE { green(s) } else { pen(s, 0.45) })
+}
+fn t3_site(mut v: ui.View<Msg>, s: State, i: u64, w: f32) {
+    let c = s.sites[i]
+    let own: u32 = 0
+    for a in s.agents { if a.depth == 0u32 && a.site.to_u64() == i { own += 1u32 } }
+    let does = if !has(s, P_T3) { "Not asked" } else if c.state == T_TOLD { if own == 0u32 { "Nobody is at work" } else { "${own} thread${if own == 1u32 { "" } else { "s" }} of the last days" } } else if c.state == T_MISSING { "T3 Code isn't on this PC" } else if c.state == T_SILENT { "Doesn't answer" } else if c.state == T_ENDED { "Has ended the session. Connect it again" } else if c.state == T_NEW { "Its version isn't understood here" } else { "Asking…" }
+    v.row_at("site", i, ui.Box { w: .Fixed(w), h: .Fixed(SET_ROW), gap: 11.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        sign(mut v, "i", if i == 0 { "display" } else { "globe" }, 15.0, if site_ill(c) { orange(s) } else { pen(s, 0.7) })
+        about(mut v, s, site_name(c), does, if w < PAGE_W { w - 88.0 } else { 330.0 })
+        v.space()
+        if i > 0 && w < PAGE_W { glyph(mut v, s, "drop", "xmark", "Forget ${site_name(c)}", 26.0, 10.0, 0.6, .T3Drop { site: i.to_u32() }) } else if i > 0 { words_button(mut v, s, "drop", "Forget it", false, .T3Drop { site: i.to_u32() }) }
+    }
 }
