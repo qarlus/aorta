@@ -28,7 +28,7 @@ fn shown(s: State, k: u64) -> bool {
 fn rest_of(mut v: ui.View<Msg>, s: State, k: u64) -> f32 {
     if k == B_APPS { return tasks_width(s) }
     if k == B_AI { return ai_width(s) }
-    if k == B_T3 { return t3_width(mut v, s) }
+    if k == B_T3 { return pill_high(s) }
     if k == B_TALK { return talk_width(mut v, s) }
     if k == B_CLOCK {
         let (clock, date) = clock_widths(mut v, s)

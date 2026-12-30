@@ -88,27 +88,10 @@ const T3_SIGN: str = "chevron.left.forwardslash.chevron.right"
 
 // ---- In the bar ----
 
-fn t3_width(mut v: ui.View<Msg>, s: State) -> f32 {
-    let w = wide(mut v, s, "T3", 40.0) + 2.0 * z(s, 13.0)
-    let rest = w
-    for n in t3_counts(s) { if n > 0 { w += z(s, 9.0) + even(s, 8.0) + z(s, 5.0) + wide(mut v, s, "${n}", 40.0) } }
-    // Nothing running: as round as Start and the AI ring.
-    if w == rest { pill_high(s) } else { w }
-}
+/// Only the logo, as round as Start and the AI ring; brighter while there is something to see.
 fn t3_pill(mut v: ui.View<Msg>, s: State) {
     let n = t3_counts(s)
-    let busy = n[0] + n[1] + n[2] > 0
-    v.row("t3", ui.Box { w: .Hug, h: .Fixed(pill_high(s)), gap: z(s, 9.0), align: .Center }) { mut v =>
-        v.row("i", ui.Box { w: .Fixed(wide(mut v, s, "T3", 40.0)) }) { mut v => line(mut v, "t", "T3", type_pt(s), ui.FACE_SEMIBOLD, pen(s, if busy { 0.95 } else { 0.55 })) }
-        for k in 0..3u64 {
-            if n[k] == 0 { continue }
-            let w = wide(mut v, s, "${n[k]}", 40.0)
-            v.row_ix(k, ui.Box { w: .Hug, gap: z(s, 5.0), align: .Center }) { mut v =>
-                v.rect("d", ui.Box { w: .Fixed(even(s, 8.0)), h: .Fixed(even(s, 8.0)), style: v.style(ui.Style { corners: .Circle, bg: .Some(t3_color(s, k)) }) })
-                v.row("n", ui.Box { w: .Fixed(w) }) { mut v => line(mut v, "t", "${n[k]}", type_pt(s), ui.FACE_SEMIBOLD, if k == 0 { orange(s) } else { pen(s, 0.95) }) }
-            }
-        }
-    }
+    logo(mut v, s, LOGO_T3, even(s, 24.0), if n[0] + n[1] + n[2] > 0 { 1.0 } else { 0.6 })
 }
 
 // ---- The panel ----

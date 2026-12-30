@@ -1,7 +1,7 @@
 namespace aorta
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.12.5"
+const VERSION: str = "0.12.6"
 const WIDE: f32 = 2900.0
 /// Rows that fit in Start.
 const ROWS: u64 = 10
@@ -134,7 +134,7 @@ fn signs_of(mut s: State, mut sh: ui.Window) -> bool needs { ui.WindowHost } {
         for k in 0..SKY_PICS { s.skies_big[k] = sh.replace_image(s.skies_big[k], sky_pixels(k, SKY_LARGE, light), SKY_LARGE, SKY_LARGE) }
         again = true
     }
-    if s.logos[0].is_none() && (ai_count(s) > 0 || s.open == .T3 || on_page(s, PAGE_AI)) {
+    if s.logos[0].is_none() && (ai_count(s) > 0 || t3_shown(s) || on_page(s, PAGE_AI)) {
         for k in 0..LOGOS.len() { s.logos[k] = sh.replace_image(s.logos[k], dyed(logo_pixels(k), light), LOGO_SIDE, LOGO_SIDE) }
         again = true
     }
