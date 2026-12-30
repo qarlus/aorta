@@ -186,8 +186,8 @@ fn sync(mut s: State, mut sh: ui.Window) needs { Sys, User32, ui.WindowHost } {
     let from = move s.device
     Sys.read(mut s.sys)
     s.network = words(0u32)
-    s.title = words(1u32)
-    s.artist = words(2u32)
+    s.title = unmarked(words(1u32))
+    s.artist = unmarked(words(2u32))
     if s.artist.len() == 0 { let (title, from) = title_parts(s.title); s.title = title; s.artist = from }
     s.device = words(3u32)
     // Turned with a key or a knob: say so, unless there is a slider on screen or it is another device's volume.

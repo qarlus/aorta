@@ -207,8 +207,8 @@ fn toast_in(b: [u8]) -> Toast {
             if how != 0u32 { acts.push(Act { label: one_line(xml_value(b, n, end, "content") ?? ""), args, how, field: xml_value(b, n, end, "hint-inputId") ?? "", menu: (xml_value(b, n, end, "placement") ?? "") == "contextMenu" }) }
         }
     }
-    put(mut t.title, title)
-    put(mut t.body, body)
+    put(mut t.title, unmarked(title))
+    put(mut t.body, unmarked(body))
     // The button that sends says which field it is for. If none does and there is only one, that is it.
     let send = acts.len()
     if field.len() > 0 {

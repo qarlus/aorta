@@ -100,8 +100,6 @@ fn model_name(model: str) -> str {
     out
 }
 
-fn one_line(t: str) -> str { t.replace("\r", " ").replace("\n", " ").trim().clone() }
-
 /// Whether somebody is at it, or would be if the user answered.
 fn g_busy(p: u32) -> bool { g_waits(p) || p == G_WORKING }
 /// The helpers of thread `id` that are, and theirs. One that is over itself is left out, not what it has started. `left`: against circles.
