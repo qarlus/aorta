@@ -64,7 +64,7 @@ fn size_of(mut v: ui.View<Msg>, s: State, k: u64) -> ui.Size {
     if k == B_VAULT { return ui.Size { w: SLIM, h: vault_height(s) } }
     if k == B_TALK { return ui.Size { w: SLIM, h: voice_height(s) } }
     if k == B_TRAY { return ui.Size { w: SLIM, h: tray_height(s) } }
-    if s.clock_is == .Controls { ui.Size { w: SLIM, h: controls_height(s) } } else if s.clock_is == .Weather { ui.Size { w: SLIM, h: SKY_H } } else { ui.Size { w: SLIM, h: days_height(s) } }
+    if s.clock_is == .Controls { ui.Size { w: SLIM, h: controls_height(s) } } else if s.clock_is == .Weather { ui.Size { w: SLIM, h: sky_height(s) } } else { ui.Size { w: SLIM, h: days_height(s) } }
 }
 
 fn shape(mut v: ui.View<Msg>, s: State, k: u64, to: f32) -> Shape {

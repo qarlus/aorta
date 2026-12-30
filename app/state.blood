@@ -118,10 +118,12 @@ pub enum Msg {
     TimerAdd { minutes: i64 }
     Draft { text: str }
     TodoAdd
-    /// A town for the weather: what is typed, the one that is picked, and none again.
+    /// Places for the weather and the clock: what is typed, one more, and one less. Then which one a panel shows, 0 for here.
     TownFind { text: str }
     TownPick { ix: u64 }
-    TownDrop
+    TownDrop { ix: u64 }
+    PlaceShow { ix: u64 }
+    TimeShow { ix: u64 }
     TodoDone { ix: u64 }
     TodoDrop { ix: u64 }
     /// Opens the thread that asks for it.
@@ -336,11 +338,18 @@ pub struct State {
     vault_ask: Option<Kept> = .None
     vault_what: u32 = 0
     vault_kind: u32 = 0
-    /// The weather, where it is of, and the towns there are to pick from.
+    /// The user's places, the one whose weather is shown, and the weather of all of them.
+    places: Vec<Town> = []
+    place: u64 = 0
+    airs: Vec<Option<Weather>> = []
+    /// How many minutes ahead the clocks of each are, and whose time the calendar shows: 0 for here, or one more than its place.
+    fars: [i64; 6] = [100000; 6]
+    zones_rev: u32 = 0
+    time_at: u64 = 0
+    /// The weather that is shown, and the towns there are to pick from.
     sky: Option<Weather> = .None
     sky_rev: u32 = 0
     sky_state: u32 = 0
-    town: Option<Town> = .None
     towns: Vec<Town> = []
     towns_told: bool = false
     town_draft: str = ""

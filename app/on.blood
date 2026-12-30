@@ -13,7 +13,7 @@ fn pressed(s: State, key: u32) -> Msg {
     .None
 }
 
-fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky, User32, Sys, Apps, Desk, Clips, Net, Far, Files, Update, Ai, T3, Talk, Log, Cli, Tasks, Vault } {
+fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky, Zones, User32, Sys, Apps, Desk, Clips, Net, Far, Files, Update, Ai, T3, Talk, Log, Cli, Tasks, Vault } {
     match m {
         .None => {}
         .Man { .. } => {}
@@ -299,7 +299,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky
             if s.open == .Shot && s.shots.len() > 0 { s.shot = s.shots[0].info.id }
             if s.open == .Controls { s.sub = .All; s.direct = false }
             if s.open == .Controls || s.open == .Days || s.open == .Weather { s.clock_is = s.open }
-            if s.open == .Days { s.due = ""; s.day = 0 }
+            if s.open == .Days { s.due = ""; s.day = 0; s.time_at = 0; ask_zones(s) }
             if s.open == .Home {
                 s.home_tab = 0
                 s.clip_paste = false
@@ -572,18 +572,35 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky
             Sky.find(std.bytes.of_str(town_path(s.town_draft)))
         }
         .TownPick { ix } => if ix < s.towns.len() {
-            s.town = .Some(s.towns[ix].clone())
-            Sys.save(4u32, std.bytes.of_str(town_line(s.towns[ix])))
+            let t = s.towns[ix].clone()
+            let known = s.places.any({ p => p.lat == t.lat && p.lon == t.lon })
+            if !known && s.places.len() < PLACES {
+                s.places.push(t)
+                s.airs.push(.None)
+                save_places(s)
+            }
             s.town_draft = ""
             s.towns = []
             Sky.find([])
             ask_sky(s)
+            ask_zones(s)
         }
-        .TownDrop => {
-            s.town = .None
-            Sys.save(4u32, [])
+        .TownDrop { ix } => if ix < s.places.len() {
+            let _ = s.places.remove(ix) catch { _ => return }
+            if ix < s.airs.len() { let _ = s.airs.remove(ix) catch { _ => return } }
+            if s.place > ix || s.place == s.places.len() { s.place = if s.place > 0 { s.place - 1 } else { 0 } }
+            s.time_at = 0
+            show_place(mut s)
+            save_places(s)
             ask_sky(s)
+            ask_zones(s)
         }
+        .PlaceShow { ix } => if ix < s.places.len() {
+            s.place = ix
+            show_place(mut s)
+            save_places(s)
+        }
+        .TimeShow { ix } => { s.time_at = if ix <= s.places.len() { ix } else { 0 } }
         .TodoDrop { ix } => if ix < s.todo.len() {
             drop_todo(mut s, ix)
             save(s)

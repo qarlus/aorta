@@ -16,11 +16,14 @@ fn sky_of(code: i64) -> u64 {
 }
 
 /// `lat`, `lon`: to about a kilometre, which is all that is ever sent.
-pub struct Town { name: str, area: str, lat: str, lon: str }
+/// `zone`: of its clocks, "Asia/Tokyo", or nothing while that isn't known.
+pub struct Town { name: str, area: str, lat: str, lon: str, zone: str }
+/// As many as `win/zone_win.c` has room for.
+const PLACES: u64 = 6
 /// `rain`: how likely, in percent. Always Celsius and km/h here.
 @derive(Copy) pub struct SkyHour { hour: i64, temp: f32, sky: u64, rain: f32, day: bool }
 @derive(Copy) pub struct SkyDay { day: i64, low: f32, high: f32, sky: u64, rain: f32 }
-pub struct Weather { temp: f32, feels: f32, wind: f32, humid: f32, sky: u64, day: bool, hours: Vec<SkyHour>, days: Vec<SkyDay> }
+pub struct Weather { temp: f32, feels: f32, wind: f32, humid: f32, sky: u64, day: bool, hours: Vec<SkyHour>, days: Vec<SkyDay>, zone: str }
 
 // ---- Questions ----
 
@@ -30,26 +33,56 @@ fn degree(x: f64) -> str {
     let part = n % 100
     "${if x < 0.0 && n > 0 { "-" } else { "" }}${n / 100}.${if part < 10 { "0" } else { "" }}${part}"
 }
-fn weather_path(t: Town) -> str {
-    "/v1/forecast?latitude=${t.lat}&longitude=${t.lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation_probability,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=7"
+/// One question for all of them.
+fn weather_path(all: Vec<Town>) -> str {
+    if all.len() == 0 { return "" }
+    let lat = ""
+    let lon = ""
+    for i in 0..all.len() {
+        if i > 0 { lat.push(","); lon.push(",") }
+        lat.push(all[i].lat)
+        lon.push(all[i].lon)
+    }
+    "/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation_probability,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=7"
 }
 /// Nothing for less than two letters.
 fn town_path(name: str) -> str { if name.trim().len() < 2 { "" } else { "/v1/search?count=5&language=en&name=${escaped(name.trim())}" } }
 
-/// The town as a line of `weather.txt`, and back.
-fn town_line(t: Town) -> str { "${t.name}\t${t.area}\t${t.lat}\t${t.lon}\r\n" }
+/// The places as `weather.txt`, a line each, and back. A star is behind the one that is `shown`.
+fn places_text(all: Vec<Town>, shown: u64) -> str {
+    let out = ""
+    for i in 0..all.len() { let t = all[i]; out.push("${t.name}\t${t.area}\t${t.lat}\t${t.lon}\t${t.zone}\t${if i == shown { "*" } else { "" }}\r\n") }
+    out
+}
+fn places_in(text: str) -> (Vec<Town>, u64) {
+    let all: Vec<Town> = []
+    let shown: u64 = 0
+    for row in text.split("\n") {
+        if all.len() == PLACES { break }
+        if town_in(row) is .Some(t) {
+            if row.trim().ends_with("*") { shown = all.len() }
+            all.push(t)
+        }
+    }
+    (move all, shown)
+}
+fn zone_in(t: str) -> str {
+    let b = std.bytes.of_str(t)
+    if b.len() > 60 { return "" }
+    for c in b { if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '/' || c == '_' || c == '-' || c == '+') { return "" } }
+    t.clone()
+}
 fn is_degree(t: str) -> bool {
     let b = std.bytes.of_str(t)
     if b.len() == 0 || b.len() > 8 { return false }
     for c in b { if !((c >= '0' && c <= '9') || c == '.' || c == '-') { return false } }
     true
 }
-fn town_in(text: str) -> Option<Town> {
-    let (first, _rest) = cut(text, "\n")
+fn town_in(row: str) -> Option<Town> {
     let p: Vec<str> = []
-    for x in first.split("\t") { p.push(x.trim().clone()) }
-    if p.len() != 4 || p[0].len() == 0 || !is_degree(p[2]) || !is_degree(p[3]) { return .None }
-    .Some(Town { name: p[0].clone(), area: p[1].clone(), lat: p[2].clone(), lon: p[3].clone() })
+    for x in row.split("\t") { p.push(x.trim().clone()) }
+    if p.len() < 4 || p.len() > 6 || p[0].len() == 0 || !is_degree(p[2]) || !is_degree(p[3]) { return .None }
+    .Some(Town { name: p[0].clone(), area: p[1].clone(), lat: p[2].clone(), lon: p[3].clone(), zone: if p.len() > 4 { zone_in(p[4]) } else { "" } })
 }
 
 // ---- Answers ----
@@ -87,7 +120,7 @@ fn towns_in(text: str) -> Vec<Town> {
         if name.len() == 0 { continue }
         let part = one_line(text_in(t, "admin1"))
         let land = one_line(text_in(t, "country"))
-        out.push(Town { name, area: "${part}${if part.len() > 0 && land.len() > 0 { ", " } else { "" }}${land}", lat: degree(lat), lon: degree(lon) })
+        out.push(Town { name, area: "${part}${if part.len() > 0 && land.len() > 0 { ", " } else { "" }}${land}", lat: degree(lat), lon: degree(lon), zone: zone_in(text_in(t, "timezone")) })
     }
     out
 }
@@ -110,8 +143,19 @@ fn day_and_hour(t: str) -> (i64, i64) {
 }
 
 /// Nothing if it isn't a whole answer. The hours start with the one it is there.
-fn weather_in(text: str) -> Option<Weather> {
-    let all = std.json.Cursor.new(std.bytes.of_str(text))
+fn weather_in(text: str) -> Option<Weather> { weather_at(std.json.Cursor.new(std.bytes.of_str(text))) }
+/// The answer for one place is itself, that for more is a list.
+fn weathers_in(text: str) -> Vec<Option<Weather>> {
+    let out: Vec<Option<Weather>> = []
+    let list = std.json.Cursor.new(std.bytes.of_str(text))
+    if !text.starts_with("[") { out.push(weather_at(list)); return out }
+    loop {
+        let one = (list.next_elem() catch { _ => .None }) ?? break
+        out.push(weather_at(one))
+    }
+    out
+}
+fn weather_at(all: std.json.Cursor) -> Option<Weather> {
     let now = part_of(all, "current") ?? return .None
     let (today, hour) = day_and_hour(text_in(now, "time"))
     let temp = number_in(now, "temperature_2m") ?? return .None
@@ -143,7 +187,20 @@ fn weather_in(text: str) -> Option<Weather> {
         }
     }
     if hours.len() == 0 || days.len() == 0 { return .None }
-    .Some(Weather { temp: temp.to_f32(), feels: small(number_in(now, "apparent_temperature")), wind: small(number_in(now, "wind_speed_10m")), humid: small(number_in(now, "relative_humidity_2m")), sky: sky_of(small(number_in(now, "weather_code")).to_i64()), day: small(number_in(now, "is_day")) > 0.5, hours, days })
+    .Some(Weather { temp: temp.to_f32(), feels: small(number_in(now, "apparent_temperature")), wind: small(number_in(now, "wind_speed_10m")), humid: small(number_in(now, "relative_humidity_2m")), sky: sky_of(small(number_in(now, "weather_code")).to_i64()), day: small(number_in(now, "is_day")) > 0.5, hours, days, zone: zone_in(text_in(all, "timezone")) })
+}
+
+// ---- Time elsewhere ----
+
+/// What time it is `far` minutes ahead of `at` minutes after midnight: how many days on, and the minutes there.
+fn time_there(at: i64, far: i64) -> (i64, i64) {
+    let t = at + far
+    if t < 0 { (-1, t + 1440) } else if t >= 1440 { (1, t - 1440) } else { (0, t) }
+}
+fn far_text(far: i64) -> str {
+    if far == 0 { return "Same time" }
+    let m = if far < 0 { 0 - far } else { far }
+    "${if m >= 60 { "${m / 60} h" } else { "" }}${if m >= 60 && m % 60 > 0 { " " } else { "" }}${if m % 60 > 0 { "${m % 60} min" } else { "" }} ${if far < 0 { "behind" } else { "ahead" }}"
 }
 
 // ---- Units ----
@@ -260,14 +317,32 @@ test "answers that aren't a forecast" {
     for t in ["", "nonsense", "{}", "{\"error\":true,\"reason\":\"x\"}", "{\"current\":{\"time\":\"x\",\"temperature_2m\":1}}", "{\"current\":{\"time\":\"2026-12-29T22:15\",\"temperature_2m\":1}}", SKY_SAMPLE[0..400]] { assert weather_in(t).is_none() }
 }
 test "towns to pick from" {
-    let t = towns_in("{\"results\":[{\"id\":1,\"name\":\"London\",\"latitude\":51.50853,\"longitude\":-0.12574,\"country\":\"United Kingdom\",\"admin1\":\"England\"},{\"name\":\"Nowhere\"},{\"name\":\"London\",\"latitude\":42.98339,\"longitude\":-81.23304,\"country\":\"Canada\"}]}")
+    let t = towns_in("{\"results\":[{\"id\":1,\"name\":\"London\",\"latitude\":51.50853,\"longitude\":-0.12574,\"country\":\"United Kingdom\",\"timezone\":\"Europe/London\",\"admin1\":\"England\"},{\"name\":\"Nowhere\"},{\"name\":\"London\",\"latitude\":42.98339,\"longitude\":-81.23304,\"country\":\"Canada\"}]}")
     assert t.len() == 2 && t[0].area == "England, United Kingdom" && t[0].lat == "51.51" && t[0].lon == "-0.13" && t[1].area == "Canada"
     assert towns_in("{\"generationtime_ms\":0.4}").len() == 0
     assert town_path(" São Paulo ") == "/v1/search?count=5&language=en&name=S%C3%A3o%20Paulo" && town_path("x") == ""
-    let back = town_in(town_line(t[0])) ?? return assert false
-    assert back.name == "London" && back.lon == "-0.13" && weather_path(back).contains("latitude=51.51&longitude=-0.13&")
+    let (back, shown) = places_in(places_text(t, 1))
+    assert back.len() == 2 && shown == 1 && back[0].name == "London" && back[0].lon == "-0.13" && back[0].zone == "Europe/London" && back[1].zone == ""
+    assert weather_path(back).contains("latitude=51.51,42.98&longitude=-0.13,-81.23&") && weather_path([]) == ""
+    // As versions before 0.15 wrote it.
+    let (old, first) = places_in("Oslo\tNorway\t59.91\t10.75\r\n")
+    assert old.len() == 1 && first == 0 && old[0].lat == "59.91" && old[0].zone == ""
+    let line = "Oslo\tNorway\t59.91\t10.75\tEurope/Oslo\t\r\n"
+    let (many, _s) = places_in("${line}${line}${line}${line}${line}${line}${line}")
+    assert many.len() == PLACES && zone_in("Asia/Tokyo\"") == ""
     for bad in ["", "London", "London\tx\t1&a=b\t2", "\tx\t1\t2"] { assert town_in(bad).is_none() }
     assert degree(-0.001) == "0.00" && degree(-33.9) == "-33.90"
+}
+test "several places at once" {
+    let two = weathers_in("[${SKY_SAMPLE},{\"error\":true}]")
+    assert two.len() == 2 && two[0].is_some() && two[1].is_none() && weathers_in(SKY_SAMPLE).len() == 1
+}
+test "time elsewhere" {
+    let (a, b) = time_there(1230, 540)
+    let (c, d) = time_there(30, -300)
+    let (e, f) = time_there(600, 330)
+    assert a == 1 && b == 330 && c == -1 && d == 1170 && e == 0 && f == 930
+    assert far_text(0) == "Same time" && far_text(540) == "9 h ahead" && far_text(-330) == "5 h 30 min behind" && far_text(45) == "45 min ahead"
 }
 test "every sky has a picture" {
     for k in 0..SKY_PICS {

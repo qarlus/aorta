@@ -112,17 +112,30 @@ fn choice(mut v: ui.View<Msg>, s: State, key: str, name: str, does: str, which: 
     v.row(key, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         about(mut v, s, name, does, PAGE_W - 44.0 - n * each)
         v.space()
-        v.row("all", ui.Box { w: .Fixed(n * each + 4.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 10.0, corners: .Squircle, bg: .Some(tone(s, 34u8)) }) }) { mut v =>
-            for i in 0..words.len() {
-                let on = pref(s, which).to_u64() == i
-                let look = v.style(ui.Style { radius: 8.0, corners: .Squircle, bg: .Some(if on { tone(s, 66u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, if on { 66u8 } else { 46u8 })) })
-                v.row_ix(i, ui.Box { w: .Fixed(each), h: .Fixed(24.0), align: .Center, justify: .Center, style: look }) { mut v =>
-                    v.on_click(.Set { which, to: i.to_u32() })
-                    v.describe_click_label("${name}: ${words[i]}")
-                    line(mut v, "t", words[i], 12.0, ui.FACE_MEDIUM, pen(s, if on { 1.0 } else { 0.6 }))
-                }
+        segments(mut v, s, name, which, words, each)
+    }
+}
+fn segments(mut v: ui.View<Msg>, s: State, name: str, which: u32, words: [str], each: f32) {
+    let n = words.len().to_f32()
+    v.row("all", ui.Box { w: .Fixed(n * each + 4.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 10.0, corners: .Squircle, bg: .Some(tone(s, 34u8)) }) }) { mut v =>
+        for i in 0..words.len() {
+            let on = pref(s, which).to_u64() == i
+            let look = v.style(ui.Style { radius: 8.0, corners: .Squircle, bg: .Some(if on { tone(s, 66u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, if on { 66u8 } else { 46u8 })) })
+            v.row_ix(i, ui.Box { w: .Fixed(each), h: .Fixed(24.0), align: .Center, justify: .Center, style: look }) { mut v =>
+                v.on_click(.Set { which, to: i.to_u32() })
+                v.describe_click_label("${name}: ${words[i]}")
+                line(mut v, "t", words[i], 12.0, ui.FACE_MEDIUM, pen(s, if on { 1.0 } else { 0.6 }))
             }
         }
+    }
+}
+/// A switch alone, in a row that has more in it.
+fn small_switch(mut v: ui.View<Msg>, s: State, name: str, which: u32) {
+    let on = has(s, which)
+    v.row("s", ui.Box { w: .Fixed(SWITCH_W), h: .Fixed(20.0) }) { mut v =>
+        v.on_click(.Set { which, to: if on { 0u32 } else { 1u32 } })
+        v.describe_click_label("${name}: ${if on { "on" } else { "off" }}")
+        switch(mut v, s, "pref${which}", on)
     }
 }
 
@@ -187,14 +200,7 @@ fn pill_row(mut v: ui.View<Msg>, s: State, i: u64) {
         v.row("n", ui.Box { w: .Hug, pad: ui.Insets.xy(8.0, 0.0) }) { mut v => line(mut v, "t", PILL_NAMES[k], 12.5, ui.FACE_MEDIUM, pen(s, 0.95)) }
         v.space()
         pill_more(mut v, s, k)
-        if which.to_u64() < PREFS {
-            let on = has(s, which)
-            v.row("s", ui.Box { w: .Fixed(SWITCH_W), h: .Fixed(20.0) }) { mut v =>
-                v.on_click(.Set { which, to: if on { 0u32 } else { 1u32 } })
-                v.describe_click_label("${PILL_NAMES[k]}: ${if on { "on" } else { "off" }}")
-                switch(mut v, s, "pill${k}", on)
-            }
-        }
+        if which.to_u64() < PREFS { small_switch(mut v, s, PILL_NAMES[k], which) }
     }
 }
 
@@ -253,18 +259,7 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
             colours(mut v, s, "shade", "Background", if pref(s, P_SHADE) == SHADE_WALL { "Tinted by your wallpaper" } else { "The last one follows your wallpaper" }, P_SHADE, 5)
             colours(mut v, s, "accent", "Accent", if pref(s, P_ACCENT) == ACCENT_WALL { "Taken from your wallpaper" } else { "The last one follows your wallpaper" }, P_ACCENT, 7)
         }
-    } else if s.page == PAGE_TIME {
-        sky_page(mut v, s)
-        // The towns there are to pick from take the place of the rest for as long as it takes.
-        if s.town.is_none() && s.towns.len() > 0 { return }
-        card(mut v, s, "clock", "Clock") { mut v =>
-            choice(mut v, s, "h12", "Format", "", P_H12, ["24 hours", "12 hours"], 84.0)
-            flip(mut v, s, "seconds", "Show seconds", "", P_SECONDS)
-            flip(mut v, s, "date", "Show the date", "", P_DATE)
-            choice(mut v, s, "week", "Weeks start on", "", P_SUNDAY, ["Monday", "Sunday"], 84.0)
-        }
-        card(mut v, s, "focus", "Focus timer") { mut v => count(mut v, s, "focus", "Length", "", P_FOCUS, 5u32, 180u32, 5u32, " min") }
-    } else if s.page == PAGE_T3 { t3_page(mut v, s) } else if s.page == PAGE_AI { ai_page(mut v, s) } else if s.page == PAGE_TALK { talk_page(mut v, s) } else if s.page == PAGE_VAULT { vault_page(mut v, s) } else if s.page == PAGE_NOTES {
+    } else if s.page == PAGE_TIME { time_page(mut v, s) } else if s.page == PAGE_T3 { t3_page(mut v, s) } else if s.page == PAGE_AI { ai_page(mut v, s) } else if s.page == PAGE_TALK { talk_page(mut v, s) } else if s.page == PAGE_VAULT { vault_page(mut v, s) } else if s.page == PAGE_NOTES {
         if s.quiet == 2u32 {
             card(mut v, s, "ill", "In Windows") { mut v =>
                 v.row("off", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>

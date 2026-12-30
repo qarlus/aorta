@@ -8,7 +8,7 @@ enum { S_NOTHING, S_ASKING, S_TOLD, S_SILENT };   // In sky.blood
 
 typedef struct { uint8_t *t; size_t n; } Text;
 static SRWLOCK g_mu = SRWLOCK_INIT;
-static char g_town[500], g_find[300];             // What to ask, or nothing
+static char g_town[700], g_find[300];             // What to ask, or nothing
 static Text g_sky, g_towns;
 static uint32_t g_state, g_finding, g_looking;
 static volatile LONG g_rev = 1, g_asked;          // g_asked: another town since the last look

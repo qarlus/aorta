@@ -2,6 +2,14 @@ namespace aorta
 
 fn two(n: u64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
 
+/// Minutes after midnight as the clock in the bar shows them.
+fn clock_words(s: State, at: i64) -> str {
+    let hour = at / 60
+    let t = "${if has(s, P_H12) { (hour + 11) % 12 + 1 } else { hour }}:${two((at % 60).to_u64())}"
+    if has(s, P_SECONDS) { t.push(":${two(s.now.second.to_u64())}") }
+    t
+}
+
 fn look_tick(mut s: State) -> bool needs { User32 } {
     let was = s.now
     let was_loud = s.loud_until
@@ -15,9 +23,7 @@ fn look_tick(mut s: State) -> bool needs { User32 } {
     let clock_diff = s.clock.len() == 0 || mode != s.clock_mode || s.now.hour != was.hour || s.now.minute != was.minute || s.now.day != was.day || s.now.weekday != was.weekday || s.now.month != was.month || s.now.year != was.year || (secs && s.now.second != was.second)
     if clock_diff {
         s.clock_mode = mode
-        let hour = if has(s, P_H12) { (s.now.hour + 11u16) % 12u16 + 1u16 } else { s.now.hour }
-        s.clock = "${hour}:${two(s.now.minute.to_u64())}"
-        if secs { s.clock.push(":${two(s.now.second.to_u64())}") }
+        s.clock = clock_words(s, s.now.hour.to_i64() * 60 + s.now.minute.to_i64())
     }
     let ticks = User32.ticks()
     if s.loud_until != 0 && ticks >= s.loud_until { s.loud_until = 0 }

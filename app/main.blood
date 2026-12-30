@@ -1,7 +1,7 @@
 namespace aorta
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.14.2"
+const VERSION: str = "0.15.0"
 const WIDE: f32 = 2900.0
 /// Rows that fit in Start.
 const ROWS: u64 = 10
@@ -176,13 +176,14 @@ fn follow(mut s: State, host: u64) needs { Dimmer, Sys, Apps, Net, Far, Files, A
 }
 
 /// Fetches what has other news since the last turn and has no pictures. Says whether that shows.
-fn hear(mut s: State) -> bool needs { Looks, Update, Net, Far, Ai, Dimmer, Sky, T3, Sys, User32, Desk, Vault } {
+fn hear(mut s: State) -> bool needs { Looks, Update, Net, Far, Ai, Dimmer, Sky, Zones, T3, Sys, User32, Desk, Vault } {
     let again = sync_hue(mut s)
     if Update.rev() != s.update.rev { Update.read(mut s.update); again = true }
     if Net.rev() != s.net.rev { sync_net(mut s); again = true }
     if Far.rev() != s.info.rev { sync_far(mut s); again = true }
     if Ai.rev() != s.ai_rev { sync_ai(mut s); again = true }
     if Sky.rev() != s.sky_rev { sync_sky(mut s); again = true }
+    if Zones.rev() != s.zones_rev { sync_zones(mut s); again = true }
     if T3.rev() != s.t3_rev { sync_t3(mut s); again = true }
     if Vault.rev() != s.vault.rev || (s.open == .Vault) != (s.vault_open) { sync_vault(mut s); again = true }
     if Dimmer.rev() != s.quick_rev {
@@ -295,7 +296,7 @@ fn slim(mut r: ui.app.Runner<Win, Msg>, wide: f32) -> bool {
 }
 
 pub fn main() -> u8 {
-    provide { Looks, Shots, Dimmer, Sky, ui.WindowHost, User32, Sys, Apps, Desk, Clips, Net, Far, Order, Files, Update, Ai, T3, Talk, Log, Cli, Tasks, Vault } {
+    provide { Looks, Shots, Dimmer, Sky, Zones, ui.WindowHost, User32, Sys, Apps, Desk, Clips, Net, Far, Order, Files, Update, Ai, T3, Talk, Log, Cli, Tasks, Vault } {
         let asked = Tasks.asked()
         if asked != 0u32 { if asked == 1u32 { task_manager() }; return 0u8 }
         if Desk.helper() != 0u32 { return 0u8 }
@@ -343,8 +344,9 @@ pub fn main() -> u8 {
             if !started {
                 started = true
                 load(mut s)
-                load_town(mut s)
+                load_places(mut s)
                 ask_sky(s)
+                ask_zones(s)
                 Sys.start()
                 Sys.host(r.window_handle(.Bar))
             }
