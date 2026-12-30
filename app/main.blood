@@ -1,7 +1,7 @@
 namespace aorta
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.12.6"
+const VERSION: str = "0.12.7"
 const WIDE: f32 = 2900.0
 /// Rows that fit in Start.
 const ROWS: u64 = 10
@@ -121,7 +121,7 @@ fn signs_of(mut s: State, mut sh: ui.Window) -> bool needs { ui.WindowHost } {
     let light = is_light(s)
     if light != s.signs_light {
         s.signs_light = light
-        for k in 0..LOGOS.len() { drop_image(mut sh, mut s.logos[k]) }
+        for k in 0..s.logos.len() { drop_image(mut sh, mut s.logos[k]) }
         for k in 0..SKY_PICS { drop_image(mut sh, mut s.skies[k]); drop_image(mut sh, mut s.skies_big[k]) }
         drop_image(mut sh, mut s.mark)
     }
@@ -136,6 +136,7 @@ fn signs_of(mut s: State, mut sh: ui.Window) -> bool needs { ui.WindowHost } {
     }
     if s.logos[0].is_none() && (ai_count(s) > 0 || t3_shown(s) || on_page(s, PAGE_AI)) {
         for k in 0..LOGOS.len() { s.logos[k] = sh.replace_image(s.logos[k], dyed(logo_pixels(k), light), LOGO_SIDE, LOGO_SIDE) }
+        s.logos[LOGO_CALL] = sh.replace_image(s.logos[LOGO_CALL], inked(logo_pixels(LOGO_T3), orange_ink(light)), LOGO_SIDE, LOGO_SIDE)
         again = true
     }
     if s.mark.is_none() && s.open == .Home && s.home_tab == 2 {

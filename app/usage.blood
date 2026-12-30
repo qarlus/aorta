@@ -29,6 +29,8 @@ const LOGOS: [str; 8] = [
 ]
 const LOGO_ANY: u64 = 6
 const LOGO_T3: u64 = 7
+/// T3 Code's once more, in orange.
+const LOGO_CALL: u64 = 8
 const LOGO_SIDE: u64 = 48
 
 /// A logo in white, as pixels.

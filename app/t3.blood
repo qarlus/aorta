@@ -88,10 +88,10 @@ const T3_SIGN: str = "chevron.left.forwardslash.chevron.right"
 
 // ---- In the bar ----
 
-/// Only the logo, as round as Start and the AI ring; brighter while there is something to see.
+/// Only the logo, as round as Start and the AI ring: orange while an agent waits for the user, pale when all is quiet.
 fn t3_pill(mut v: ui.View<Msg>, s: State) {
     let n = t3_counts(s)
-    logo(mut v, s, LOGO_T3, even(s, 24.0), if n[0] + n[1] + n[2] > 0 { 1.0 } else { 0.6 })
+    logo(mut v, s, if n[0] > 0 { LOGO_CALL } else { LOGO_T3 }, even(s, 20.0), if n[0] + n[1] + n[2] > 0 { 1.0 } else { 0.6 })
 }
 
 // ---- The panel ----

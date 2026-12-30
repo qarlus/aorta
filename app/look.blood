@@ -48,11 +48,15 @@ fn sync_hue(mut s: State) -> bool needs { Looks } {
 /// Text and signs, and see-through on what is below them: white, or in the light look nearly black. Small shares are for
 /// buttons under the pointer and stay as they are; larger ones are for text, which needs more of it on white.
 fn pen(s: State, a: f32) -> ui.Color { if is_light(s) { ui.Color.srgb(22u8, 22u8, 27u8, pen_share(a)) } else { snow(a) } }
-/// A white sign's pixels in the colour of `pen`.
-fn dyed(px: Vec<u8>, light: bool) -> Vec<u8> {
+/// A white sign's pixels in another colour.
+fn inked(px: Vec<u8>, c: [u8; 3]) -> Vec<u8> {
     let out = px.clone()
-    if light { for i in 0..out.len() / 4 { out[i * 4] = 22u8; out[i * 4 + 1] = 22u8; out[i * 4 + 2] = 27u8 } }
+    for i in 0..out.len() / 4 { for d in 0..3u64 { out[i * 4 + d] = c[d] } }
     out
+}
+/// The same in the colour of `pen`.
+fn dyed(px: Vec<u8>, light: bool) -> Vec<u8> {
+    if light { inked(px, [22u8, 22u8, 27u8]) } else { px.clone() }
 }
 /// On something filled with `pen`.
 fn on_pen(s: State) -> ui.Color { if is_light(s) { snow(1.0) } else { coal() } }
@@ -81,7 +85,8 @@ fn rim(s: State) -> ui.Color { greyish(s, if is_light(s) { 212u8 } else { 44u8 }
 /// Solid, for buttons on a card: see-through white comes out much lighter. `c` is how bright it is in the dark look.
 fn tone(s: State, c: u8) -> ui.Color { greyish(s, if is_light(s) { 249u8 - c / 2u8 } else { c }) }
 /// Darker in the light look, where they have to be read on white.
-fn orange(s: State) -> ui.Color { if is_light(s) { ui.Color.srgb(204u8, 98u8, 0u8, 1.0) } else { ui.Color.srgb(255u8, 149u8, 41u8, 1.0) } }
+fn orange_ink(light: bool) -> [u8; 3] { if light { [204u8, 98u8, 0u8] } else { [255u8, 149u8, 41u8] } }
+fn orange(s: State) -> ui.Color { let c = orange_ink(is_light(s)); ui.Color.srgb(c[0], c[1], c[2], 1.0) }
 fn green(s: State) -> ui.Color { if is_light(s) { ui.Color.srgb(20u8, 140u8, 72u8, 1.0) } else { ui.Color.srgb(62u8, 207u8, 122u8, 1.0) } }
 fn red() -> ui.Color { ui.Color.srgb(214u8, 62u8, 58u8, 1.0) }
 /// For words and thin lines, where `red` is too dark to read.
