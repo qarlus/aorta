@@ -10,6 +10,106 @@ const SHORT: f32 = 60.0
 /// `Sys.act`: turns Windows light or dark.
 const DARK: u32 = 100
 
+fn panel_code(p: Panel) -> u64 {
+    match p {
+        .None => 0u64, .Answer => 1u64, .Voice => 2u64, .Start => 3u64, .Menu => 4u64, .Controls => 5u64, .Music => 6u64
+        .Home => 7u64, .Days => 8u64, .Tray => 9u64, .Ai => 10u64, .T3 => 11u64, .Weather => 12u64, .Shot => 13u64
+    }
+}
+
+/// Whether any shown AI limit, reset countdown, or T3 agent duration changed between `was` and `now`.
+fn ai_time_changed(s: State, was: i64, now: i64) -> bool {
+    if was == now { return false }
+    if has(s, P_AI) {
+        for k in 0..AIS {
+            if ai_shown(s, k) && fullest(s.ai[k], was) != fullest(s.ai[k], now) { return true }
+        }
+    }
+    if s.open == .Ai {
+        let last: i64 = 0
+        for k in 0..AIS {
+            if !ai_shown(s, k) { continue }
+            let u = s.ai[k]
+            if u.asked > last { last = u.asked }
+            if u.state == A_TOLD && u.asked > 0 {
+                let a0 = was - u.asked
+                let a1 = now - u.asked
+                if (a0 > 1800) != (a1 > 1800) || (a1 > 1800 && a0 / 60 != a1 / 60) { return true }
+            }
+            for i in 0..u.n.to_u64() {
+                let r = u.limits[i].resets
+                if r == 0 { continue }
+                let l0 = r - was
+                let l1 = r - now
+                if (l0 <= 0) != (l1 <= 0) || (l1 > 0 && (l0 + 59) / 60 != (l1 + 59) / 60) { return true }
+            }
+        }
+        if last > 0 && (was - last) / 60 != (now - last) / 60 { return true }
+    }
+    if s.open == .T3 {
+        for g in s.agents {
+            let m0 = std.num.max<i64>((was - g.since) / 60, 0)
+            let m1 = std.num.max<i64>((now - g.since) / 60, 0)
+            if m0 != m1 { return true }
+        }
+    }
+    false
+}
+
+/// Runs time-based checks without forcing a rebuild when nothing shown has changed.
+fn tick_due(mut s: State) -> bool needs { User32, Ai, Update, Sys } {
+    let ticks = User32.ticks()
+    let changed = look_tick(mut s)
+    if look_ahead_changed(mut s) { changed = true }
+    if ticks >= s.next_slow {
+        // Slightly under 1000 ms so a 1 s idle wake never skips a beat on timer jitter.
+        s.next_slow = ticks + 950
+        Sys.make_way()
+        if age_told(mut s) && ((s.open == .Home && s.home_tab == 1) || s.open == .Answer) { changed = true }
+        if has(s, P_AI) || has(s, P_T3) {
+            let was = s.ai_now
+            s.ai_now = Ai.now()
+            if ai_time_changed(s, was, s.ai_now) { changed = true }
+        }
+        if has(s, P_UPDATES) { Update.look(std.bytes.of_str(VERSION), 0u32) }
+        if s.open == .Home && s.home_tab == 0 {
+            let was = s.shares
+            Sys.shares(mut s.shares)
+            let m0 = std.f32.round(100.0 * was[0] / std.num.max<f32>(was[1], 0.01)).to_u32()
+            let m1 = std.f32.round(100.0 * s.shares[0] / std.num.max<f32>(s.shares[1], 0.01)).to_u32()
+            let d0 = std.f32.round(was[3] - was[2]).to_u32()
+            let d1 = std.f32.round(s.shares[3] - s.shares[2]).to_u32()
+            if m0 != m1 || d0 != d1 { changed = true }
+        }
+    }
+    changed
+}
+
+/// How long the main loop may sleep before its next time check, bounded by 1 s for `make_way`.
+fn next_wait_ms(s: State) -> u64 needs { User32 } {
+    let wait: u64 = 1000
+    let sec = s.now.second.to_u64()
+    let ms = s.now.ms.to_u64()
+    if has(s, P_SECONDS) {
+        // Phase-lock just past the wall-clock second boundary so seconds never skip or stutter.
+        wait = if ms < 1000 { 1015 - ms } else { 1000 }
+    } else if sec == 59 && ms < 1000 {
+        wait = 1015 - ms
+    }
+    if s.ends != 0 {
+        let now = User32.ticks()
+        let rem = if s.ends > now { s.ends - now } else { 0 }
+        let step = if rem == 0 { 16 } else { (rem - 1) % 1000 + 16 }
+        if step < wait { wait = step }
+    }
+    if s.tidy_at != 0 {
+        let now = User32.ticks()
+        let to_tidy = if s.tidy_at > now { s.tidy_at - now + 15 } else { 16 }
+        if to_tidy < wait { wait = to_tidy }
+    }
+    if wait < 16 { 16 } else { wait }
+}
+
 /// The settings are open at this page.
 fn on_page(s: State, page: u64) -> bool { s.open == .Home && s.home_tab == 2 && s.page == page }
 /// This panel has opened or closed since the last turn.
@@ -39,19 +139,35 @@ fn follow(mut s: State, host: u64) needs { Dimmer, Sys, Apps, Net, Far, Files, A
         if s.open == .Home { Sys.shares(mut s.shares) }
         drop_ask(mut s)
     }
-    Dimmer.want(flag(s.open == .Controls))
-    Net.want(if s.open != .Controls { 0u32 } else if s.sub == .Wifi { 2u32 } else if s.sub == .Blue { 3u32 } else { 1u32 })
-    if has(s, P_FAR) { Far.want(if s.open != .Controls { 0u32 } else if s.sub == .Far { 2u32 } else { 0u32 }) }
-    Ai.want(if !has(s, P_AI) { 0u32 } else if s.open == .Ai || on_page(s, PAGE_AI) { 2u32 } else { 1u32 }, ai_which(s))
-    T3.want(if !has(s, P_T3) { 0u32 } else if s.open == .T3 || on_page(s, PAGE_T3) { 2u32 } else { 1u32 })
-    Far.ask(if s.open == .Controls && s.sub == .Far { s.who } else { 0u32 })
+    let dim_w = flag(s.open == .Controls)
+    let net_w = if s.open != .Controls { 0u32 } else if s.sub == .Wifi { 2u32 } else if s.sub == .Blue { 3u32 } else { 1u32 }
+    let far_on = has(s, P_FAR)
+    let far_w = if s.open != .Controls { 0u32 } else if s.sub == .Far { 2u32 } else { 0u32 }
+    let ai_w = if !has(s, P_AI) { 0u32 } else if s.open == .Ai || on_page(s, PAGE_AI) { 2u32 } else { 1u32 }
+    let ai_wh = ai_which(s)
+    let t3_w = if !has(s, P_T3) { 0u32 } else if s.open == .T3 || on_page(s, PAGE_T3) { 2u32 } else { 1u32 }
+    let far_a = if s.open == .Controls && s.sub == .Far { s.who } else { 0u32 }
+    let wkey: u64 = dim_w.to_u64() | (net_w.to_u64() << 2) | (flag(far_on).to_u64() << 4) | (far_w.to_u64() << 5) | (ai_w.to_u64() << 7) | (ai_wh.to_u64() << 9) | (t3_w.to_u64() << 17) | (far_a.to_u64() << 20)
+    if wkey != s.want_key {
+        s.want_key = wkey
+        Dimmer.want(dim_w)
+        Net.want(net_w)
+        if far_on { Far.want(far_w) }
+        Ai.want(ai_w, ai_wh)
+        T3.want(t3_w)
+        Far.ask(far_a)
+    }
     let wide = Sys.frame(host, flag(s.tall))
     if wide > 0.0 { s.wide = wide }
     if turned(s, .None) { Sys.keyboard(if s.open == .None { 0u32 } else { 1u32 }) }
-    let doing = doing_now(s)
-    if doing != s.doing {
-        Log.doing(std.bytes.of_str(doing))
-        s.doing = move doing
+    let dkey: u64 = (panel_code(s.open) << 16) | (s.home_tab << 8) | s.page
+    if dkey != s.doing_key {
+        s.doing_key = dkey
+        let doing = doing_now(s)
+        if doing != s.doing {
+            Log.doing(std.bytes.of_str(doing))
+            s.doing = move doing
+        }
     }
     s.was_open = s.open
 }
@@ -211,7 +327,6 @@ pub fn main() -> u8 {
             mut s,
             { s, mut sh =>
                 sh.window_with(.Bar, "Aorta", ui.app.WindowSpec { kind: .OverlayHud { size: ui.app.Size { w: first_wide, h: SHORT }, origin: .Some(ui.app.Point { x, y }) }, theme: theme_of(s), capacity: 128u64 })
-                sh.every("tick", std.time.millis(1000), .Tick)
                 if s.sys.playing != 0u32 && s.open == .Music { sh.every("song", std.time.millis(250), .Song) }
                 if telling(s) && (s.lit_until != 0 || !news_stays(s.news[0])) { sh.every("news", std.time.millis(200), .Tick) }
                 if Update.waiting() != 0u32 { sh.every("wait", std.time.millis(50), .Tick) }
@@ -226,10 +341,14 @@ pub fn main() -> u8 {
                 load(mut s)
                 load_town(mut s)
                 ask_sky(s)
+                Sys.start()
+                Sys.host(r.window_handle(.Bar))
             }
-            Sys.start()
-            Sys.host(r.window_handle(.Bar))
             let before = s.open
+            if s.open != s.was_open {
+                if s.open == .Ai || s.open == .T3 { s.ai_now = Ai.now() }
+                if s.open == .Home || s.open == .Answer { let _ = age_told(mut s) }
+            }
             follow(mut s, r.window_handle(.Bar))
             let front = Sys.front_rev()
             if front != s.front_rev {
@@ -276,9 +395,13 @@ pub fn main() -> u8 {
                 if voice == 0u32 && s.open == .Voice { s.open = .None }
                 r.invalidate(.Bar)
             }
-            if s.open == .Home && s.home_tab > 0 { s.quiet = Desk.quiet() }
+            if s.open == .Home && s.home_tab > 0 {
+                let q = Desk.quiet()
+                if q != s.quiet { s.quiet = q; r.invalidate(.Bar) }
+            }
             if s.open == .Home && s.home_tab == 2 {
-                s.replacing = Desk.replacing()
+                let rep = Desk.replacing()
+                if rep != s.replacing { s.replacing = rep; r.invalidate(.Bar) }
                 let there = Cli.there() != 0u32
                 if there != s.command { s.command = there; r.invalidate(.Bar) }
             }
@@ -289,6 +412,7 @@ pub fn main() -> u8 {
                 r.invalidate(.Bar)
             }
             let again = hear(mut s)
+            if tick_due(mut s) { again = true }
             r.with_window(.Bar, |mut sh| {
                 if show(mut s, mut sh) { again = true }
                 if signs_of(mut s, mut sh) { again = true }
@@ -297,6 +421,7 @@ pub fn main() -> u8 {
             if s.tidy_at != 0 && User32.ticks() > s.tidy_at && !s.tall && s.open == .None && s.hover == 0u32 && s.drag == 0u32 {
                 if slim(mut r, s.wide) { s.tidy_at = 0; Sys.tidy() }
             }
+            r.set_idle_wait_ms(next_wait_ms(s))
         }
         0u8
     }

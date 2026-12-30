@@ -344,12 +344,7 @@ void bar_ai_again(void) {
     if (g_wake) (void)SetEvent(g_wake);
 }
 int64_t bar_ai_now(void) { return bar_now_s(); }
-uint32_t bar_ai_rev(void) {
-    AcquireSRWLockShared(&g_mu);
-    uint32_t r = g_rev;
-    ReleaseSRWLockShared(&g_mu);
-    return r;
-}
+uint32_t bar_ai_rev(void) { return *(const volatile uint32_t *)&g_rev; }
 // Which of them are being asked right now.
 uint32_t bar_ai_read(uint32_t k, BarUsage *out) {
     AcquireSRWLockShared(&g_mu);

@@ -369,4 +369,11 @@ pub struct State {
     minute: i64 = -1
     /// Months from now that the calendar shows.
     month: i64 = 0
+    /// Next tick count for once-a-second checks, and the clock format last drawn.
+    next_slow: u64 = 0
+    clock_mode: u8 = 255u8
+    /// Keys for skipping unchanged `doing_now` and `*.want` calls in `follow` / `sync_hue`.
+    doing_key: u64 = 18446744073709551615u64
+    want_key: u64 = 18446744073709551615u64
+    hue_want: u8 = 255u8
 }

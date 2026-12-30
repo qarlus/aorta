@@ -568,12 +568,7 @@ void bar_far_vitals(BarVitals *out) {
     *out = g_vitals;
     ReleaseSRWLockShared(&g_mu);
 }
-uint32_t bar_far_rev(void) {
-    AcquireSRWLockShared(&g_mu);
-    uint32_t r = g_far.rev;
-    ReleaseSRWLockShared(&g_mu);
-    return r;
-}
+uint32_t bar_far_rev(void) { return *(const volatile uint32_t *)&g_far.rev; }
 void bar_far_read(BarFar *out) {
     AcquireSRWLockShared(&g_mu);
     *out = g_far;

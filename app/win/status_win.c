@@ -565,6 +565,7 @@ static bool g_hope;                               // What play or pause was pres
 static ULONGLONG g_hope_until;                    // and until when that is shown, whatever the program still says.
 static HANDLE g_press;
 static volatile LONG g_pressed;
+static bool g_buttons_started;
 
 static bool playing(Session *s) { return status_of(s) == GlobalSystemMediaTransportControlsSessionPlaybackStatus_Playing; }
 static bool took(HRESULT hr, __FIAsyncOperation_1_boolean *op) {
@@ -731,9 +732,7 @@ void bar_start(void) {
     g_ui_thread = GetCurrentThreadId();
     g_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
     if (!g_wake) return;
-    g_press = CreateEventW(NULL, FALSE, FALSE, NULL);
     thread(run);
-    if (g_press) thread(buttons);
     bar_front_start();
     bar_apps_start();
     bar_notes_start();
@@ -787,8 +786,11 @@ void bar_media(uint32_t button) {
         ReleaseSRWLockExclusive(&g_mu);
         bar_changed();
     }
+    // Start the media-buttons thread only when a button is actually pressed.
+    if (!g_press) g_press = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (g_press && !g_buttons_started) g_buttons_started = bar_spawn(buttons, NULL, 256);
     (void)InterlockedOr(&g_pressed, button == 0 ? PREV : button == 1 ? TOGGLE : NEXT);
-    (void)SetEvent(g_press);
+    if (g_press) (void)SetEvent(g_press);
 }
 void bar_want_apps(uint32_t on) { (void)InterlockedExchange(&g_want_apps, on != 0); todo(APPS | OUTS); if (on) bar_dial_look(); }
 uint32_t bar_app_at(size_t i, BarApp *out) {

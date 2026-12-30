@@ -186,9 +186,9 @@ void *bar_whole(const wchar_t *path, uint32_t most, DWORD *n) {
     HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
     *n = 0;
     if (f == INVALID_HANDLE_VALUE) return NULL;
-    DWORD size = GetFileSize(f, NULL);
-    uint8_t *b = size < most ? malloc((size_t)size + 1) : NULL;
-    if (b && !ReadFile(f, b, size, n, NULL)) { free(b); b = NULL; *n = 0; }
+    LARGE_INTEGER size;
+    uint8_t *b = GetFileSizeEx(f, &size) && size.QuadPart >= 0 && size.QuadPart < (LONGLONG)most ? malloc((size_t)size.QuadPart + 1) : NULL;
+    if (b && !ReadFile(f, b, (DWORD)size.QuadPart, n, NULL)) { free(b); b = NULL; *n = 0; }
     if (b) b[*n] = 0;
     (void)CloseHandle(f);
     return b;

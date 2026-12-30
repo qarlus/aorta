@@ -1,9 +1,9 @@
 diff --git a/pkg/ui/win/cpu_raster.h b/pkg/ui/win/cpu_raster.h
 new file mode 100644
-index 0000000..82b65e9
+index 0000000..6b75aa1
 --- /dev/null
 +++ b/pkg/ui/win/cpu_raster.h
-@@ -0,0 +1,1082 @@
+@@ -0,0 +1,1197 @@
 +// CPU renderer for slim overlay windows (bars, docks, HUD strips), and for the ordinary windows of
 +// a program that sets BLOOD_UI_PAINT_ON_CPU. Included by d3d12_win.c only.
 +// Draws the frame that ui_gpu_render has already partitioned, shaped and snapped, with the formulas
@@ -43,6 +43,12 @@ index 0000000..82b65e9
 +    float     plan_key[5];
 +    uint32_t  plan_text;    // ui_text_resets() then
 +    bool      plan_valid;   // false: something changed that no fingerprint tells, such as a picture
++    uint16_t *row_lo;       // Per-row drawn [lo, hi) bounds currently in the DIB
++    uint16_t *row_hi;
++    uint16_t *new_lo;       // Per-row [lo, hi) bounds drawn by the current raster pass
++    uint16_t *new_hi;
++    void     *img_tmp;      // Reusable row scratch for cpu_images
++    size_t    img_tmp_cap;
 +} UiCpu;
 +
 +typedef struct CpuDraw {
@@ -58,6 +64,8 @@ index 0000000..82b65e9
 +    RECT            ink;
 +    CpuPlan        *plan;       // Set: nothing is drawn, only written down
 +    const RECT     *only;       // Set: nothing outside is touched
++    uint16_t       *row_lo;     // Optional per-row drawn [lo, hi) tracker
++    uint16_t       *row_hi;
 +} CpuDraw;
 +
 +static inline float c_sat(float v) { return v > 0.0f ? (v < 1.0f ? v : 1.0f) : 0.0f; }
@@ -132,6 +140,10 @@ index 0000000..82b65e9
 +static void c_span(CpuDraw *d, int y, int x0, int x1, V4 s) {
 +    uint32_t *p = c_row(d, y);
 +    uint32_t last = 0u, out = c_blend(d->c, 0u, s);
++    if (s.a >= 1.0f) {
++        for (int x = x0; x < x1; x++) p[x] = out;
++        return;
++    }
 +    for (int x = x0; x < x1; x++) {
 +        if (p[x] != last) { last = p[x]; out = c_blend(d->c, last, s); }
 +        p[x] = out;
@@ -196,6 +208,13 @@ index 0000000..82b65e9
 +        if (r->left >= r->right || r->top >= r->bottom) return false;
 +    }
 +    c_ink(d, r);
++    if (d->row_lo) {
++        uint16_t l = (uint16_t)r->left, ri = (uint16_t)r->right;
++        for (LONG y = r->top; y < r->bottom; y++) {
++            if (l < d->row_lo[y]) d->row_lo[y] = l;
++            if (ri > d->row_hi[y]) d->row_hi[y] = ri;
++        }
++    }
 +    return true;
 +}
 +
@@ -419,6 +438,7 @@ index 0000000..82b65e9
 +        q.max_r = c_max(c_max(q.r[0], q.r[1]), c_max(q.r[2], q.r[3]));
 +        q.fill = c_v4(&s->fill); q.border = c_v4(&s->border); q.ink = c_v4(&s->second_ink); q.shadow = c_v4(&s->shadow);
 +        q.has_shadow = q.kind == 0u && q.shadow.r > 0.01f && q.shadow.a > 0.001f;
++        if (q.kind == 0u && !q.has_shadow && q.fill.a <= 0.0005f && (q.border.r <= 0.01f || q.ink.a <= 0.001f)) continue;
 +        float pad = q.has_shadow ? q.shadow.r * 2.4f + fabsf(q.shadow.g) + 2.0f : 1.5f;
 +        RECT b;
 +        if (!c_box(d, q.x - pad, q.y - pad, q.x + q.w + pad, q.y + q.h + pad, &b)) continue;
@@ -601,6 +621,9 @@ index 0000000..82b65e9
 +            && fabsf(ax - (float)au) < 0.01f && fabsf(ay - (float)av) < 0.01f && d->sx == 0.5f && d->sy == 0.5f && gc < 256 && gr < 256
 +            && sz[0] == (float)gc && sz[1] == (float)gr && au >= 1 && av >= 1 && au + gc < dim && av + gr < dim;
 +        bool between = fx > 0.0f || fy > 0.0f;
++        float *tab = c->lut[li].cov;
++        uint32_t last_dst = 0u, last_out = 0u;
++        float last_bc = -1.0f;
 +        for (int y = b.top; y < b.bottom; y++) {
 +            uint32_t *row = c_row(d, y);
 +            float py = ((float)y + d->sy) * d->pty, cy = py * d->scale - y0;
@@ -611,16 +634,16 @@ index 0000000..82b65e9
 +                low = v < gr ? atlas + (size_t)(av + v) * (size_t)dim + (size_t)au : NULL;
 +                up = between && v > 0 ? low ? low - dim : atlas + (size_t)(av + v - 1) * (size_t)dim + (size_t)au : NULL;
 +            }
++            int k0 = b.left, k1 = b.right;
++            if (soft) c_clear(d, soft, y, b.left, b.right, &k0, &k1);
++            float feath = (clip && feather != 0u) ? c_sat(c_min(py - clip->rect[1], clip->rect[1] + clip->rect[3] - py) * (64.0f / (float)feather)) : 1.0f;
++            if (feath <= 0.002f) continue;
 +            for (int x = b.left; x < b.right; x++) {
-+                float px = ((float)x + d->sx) * d->ptx, cx = px * d->scale - x0;
-+#define C_TEXEL(ox, oy) ({ int u_ = (int)floorf(ax + cx * tx) - (ox), v_ = (int)floorf(ay + cy * ty) - (oy); \
-+        (u_ >= 0 && v_ >= 0 && u_ < dim && v_ < dim) ? atlas[(size_t)v_ * (size_t)dim + (size_t)u_] : (uint8_t)0u; })
 +                float bc;
 +                if (one) {
 +                    int u = x - gx;
 +                    if (u < 0 || u > gc) continue;
 +                    uint8_t t00 = low && u < gc ? low[u] : 0u;
-+                    float *tab = c->lut[li].cov;
 +                    if (!between) {
 +                        if (t00 == 0u) continue;
 +                        if (tab[t00] < 0.0f) tab[t00] = c_text_cov((float)t00 / 255.0f, lum, pol);
@@ -636,28 +659,41 @@ index 0000000..82b65e9
 +                        if (tab[v1] < 0.0f) tab[v1] = c_text_cov((float)v1 / 255.0f, lum, pol);
 +                        bc = c_mix(tab[v0], tab[v1], at - (float)v0);
 +                    }
-+                } else if (between) {
-+                    float hx = cx <= sz[0] ? 1.0f : 0.0f, hy = cy <= sz[1] ? 1.0f : 0.0f, bx = cx >= 1.0f ? 1.0f : 0.0f, by = cy >= 1.0f ? 1.0f : 0.0f;
-+                    float a0 = c_mix((float)C_TEXEL(0, 0) * hx * hy, (float)C_TEXEL(1, 0) * bx * hy, fx);
-+                    float a1 = c_mix((float)C_TEXEL(0, 1) * hx * by, (float)C_TEXEL(1, 1) * bx * by, fx);
-+                    float cov = c_mix(a0, a1, fy) / 255.0f;
-+                    if (cov <= 0.002f) continue;
-+                    // Between two entries of the table: working it out takes four powf.
-+                    float at = c_min(cov, 1.0f) * 255.0f, *tab = c->lut[li].cov;
-+                    uint32_t v0 = (uint32_t)at, v1 = v0 < 255u ? v0 + 1u : 255u;
-+                    if (tab[v0] < 0.0f) tab[v0] = c_text_cov((float)v0 / 255.0f, lum, pol);
-+                    if (tab[v1] < 0.0f) tab[v1] = c_text_cov((float)v1 / 255.0f, lum, pol);
-+                    bc = c_mix(tab[v0], tab[v1], at - (float)v0);
 +                } else {
-+                    uint8_t v = C_TEXEL(0, 0);
-+                    if (v == 0u) continue;
-+                    if (c->lut[li].cov[v] < 0.0f) c->lut[li].cov[v] = c_text_cov((float)v / 255.0f, lum, pol);
-+                    bc = c->lut[li].cov[v];
-+                }
++                    float px = ((float)x + d->sx) * d->ptx, cx = px * d->scale - x0;
++#define C_TEXEL(ox, oy) ({ int u_ = (int)floorf(ax + cx * tx) - (ox), v_ = (int)floorf(ay + cy * ty) - (oy); \
++        (u_ >= 0 && v_ >= 0 && u_ < dim && v_ < dim) ? atlas[(size_t)v_ * (size_t)dim + (size_t)u_] : (uint8_t)0u; })
++                    if (between) {
++                        float hx = cx <= sz[0] ? 1.0f : 0.0f, hy = cy <= sz[1] ? 1.0f : 0.0f, bx = cx >= 1.0f ? 1.0f : 0.0f, by = cy >= 1.0f ? 1.0f : 0.0f;
++                        float a0 = c_mix((float)C_TEXEL(0, 0) * hx * hy, (float)C_TEXEL(1, 0) * bx * hy, fx);
++                        float a1 = c_mix((float)C_TEXEL(0, 1) * hx * by, (float)C_TEXEL(1, 1) * bx * by, fx);
++                        float cov = c_mix(a0, a1, fy) / 255.0f;
++                        if (cov <= 0.002f) continue;
++                        // Between two entries of the table: working it out takes four powf.
++                        float at = c_min(cov, 1.0f) * 255.0f;
++                        uint32_t v0 = (uint32_t)at, v1 = v0 < 255u ? v0 + 1u : 255u;
++                        if (tab[v0] < 0.0f) tab[v0] = c_text_cov((float)v0 / 255.0f, lum, pol);
++                        if (tab[v1] < 0.0f) tab[v1] = c_text_cov((float)v1 / 255.0f, lum, pol);
++                        bc = c_mix(tab[v0], tab[v1], at - (float)v0);
++                    } else {
++                        uint8_t v = C_TEXEL(0, 0);
++                        if (v == 0u) continue;
++                        if (tab[v] < 0.0f) tab[v] = c_text_cov((float)v / 255.0f, lum, pol);
++                        bc = tab[v];
++                    }
 +#undef C_TEXEL
-+                if (soft) bc *= c_clip(soft, px, py, d->aa);
-+                if (clip && feather != 0u) bc *= c_sat(c_min(py - clip->rect[1], clip->rect[1] + clip->rect[3] - py) * (64.0f / (float)feather));
-+                if (bc > 0.002f) row[x] = c_blend(c, row[x], c_mul(lin, bc));
++                }
++                if (x < k0 || x >= k1) bc *= c_clip(soft, ((float)x + d->sx) * d->ptx, py, d->aa);
++                bc *= feath;
++                if (bc > 0.002f) {
++                    uint32_t dst = row[x];
++                    if (dst != last_dst || bc != last_bc) {
++                        last_dst = dst;
++                        last_bc = bc;
++                        last_out = c_blend(c, dst, c_mul(lin, bc));
++                    }
++                    row[x] = last_out;
++                }
 +            }
 +        }
 +    }
@@ -811,8 +847,14 @@ index 0000000..82b65e9
 +        V4 tint = c_v4(&m->tint);
 +        int tw = (int)ts->w, th = (int)ts->h, n = b.right - b.left;
 +        // Bilinear in two steps: the two rows of the picture are mixed once, then sampled along x.
-+        float *mem = malloc(((size_t)tw * 4u + (size_t)n) * sizeof(float) + (size_t)n * sizeof(int));
-+        if (!mem) continue;
++        size_t need = ((size_t)tw * 4u + (size_t)n) * sizeof(float) + (size_t)n * sizeof(int);
++        if (need > d->c->img_tmp_cap) {
++            void *grown = realloc(d->c->img_tmp, need);
++            if (!grown) continue;
++            d->c->img_tmp = grown;
++            d->c->img_tmp_cap = need;
++        }
++        float *mem = (float *)d->c->img_tmp;
 +        float *mix = mem, *fxs = mem + (size_t)tw * 4u;
 +        int *us = (int *)(void *)(fxs + n), lo = tw, hi = -1;
 +        bool plain = tint.r == 1.0f && tint.g == 1.0f && tint.b == 1.0f && tint.a == 1.0f;
@@ -860,7 +902,6 @@ index 0000000..82b65e9
 +                if (o.a > 0.0005f) row[x] = c_blend(d->c, o.a >= 0.9999f ? 0u : row[x], o);
 +            }
 +        }
-+        free(mem);
 +    }
 +}
 +
@@ -914,12 +955,18 @@ index 0000000..82b65e9
 +    return d;
 +}
 +
-+static RECT cpu_raster(UiGpu *g, uint8_t *px, const RECT *only) {
++static RECT cpu_raster_spans(UiGpu *g, uint8_t *px, const RECT *only, uint16_t *row_lo, uint16_t *row_hi) {
 +    CpuDraw d = cpu_draw(g, px);
 +    d.only = only;
++    d.row_lo = row_lo;
++    d.row_hi = row_hi;
 +    cpu_layer(&d, &g->last_frame, false);
 +    cpu_layer(&d, &g->last_frame, true);
 +    return d.ink;
++}
++
++static RECT cpu_raster(UiGpu *g, uint8_t *px, const RECT *only) {
++    return cpu_raster_spans(g, px, only, NULL, NULL);
 +}
 +
 +static bool c_same(const CpuItem *a, const CpuItem *b) { return a->sum == b->sum && memcmp(&a->box, &b->box, sizeof(RECT)) == 0; }
@@ -964,31 +1011,39 @@ index 0000000..82b65e9
 +}
 +
 +// dcomp_fs(): sRGB of linear-premultiplied -> gamma-premultiplied, through one lazy row per alpha.
-+static void cpu_resolve(UiCpu *c, const RECT *r) {
-+    for (int y = r->top; y < r->bottom; y++) {
-+        uint8_t *p = c->dib + ((size_t)y * c->w + (size_t)r->left) * 4u;
-+        for (int x = r->left; x < r->right; x++, p += 4) {
-+            // Past what is solid or empty, sixteen at a time.
-+            for (; x + 16 < r->right; x += 16, p += 64) {
-+                uint32_t k[16], all = ~0u, any = 0u;
-+                memcpy(k, p, 64u);
-+                for (int i = 0; i < 16; i++) { all &= k[i]; any |= k[i]; }
-+                if (any != 0u && all < 0xff000000u) break;
-+            }
-+            uint32_t a = p[3];
-+            if (a == 255u) continue;
-+            if (a == 0u) { memset(p, 0, 4u); continue; }
-+            if (!c->row_ready[a]) {
-+                float af = (float)a / 255.0f;
-+                for (uint32_t i = 0u; i < 256u; i++) {
-+                    float v = c_min(c_encode(c_sat(c->dec[i] / af)) * af, af);
-+                    c->resolve[a][i] = (uint8_t)(v * 255.0f + 0.5f);
-+                }
-+                c->row_ready[a] = 1u;
-+            }
-+            const uint8_t *m = c->resolve[a];
-+            p[0] = m[p[0]]; p[1] = m[p[1]]; p[2] = m[p[2]];
++static void cpu_resolve_row(UiCpu *c, int y, int x0, int x1) {
++    uint8_t *p = c->dib + ((size_t)y * c->w + (size_t)x0) * 4u;
++    for (int x = x0; x < x1; x++, p += 4) {
++        // Past what is solid or empty, sixteen at a time.
++        for (; x + 16 < x1; x += 16, p += 64) {
++            uint32_t k[16], all = ~0u, any = 0u;
++            memcpy(k, p, 64u);
++            for (int i = 0; i < 16; i++) { all &= k[i]; any |= k[i]; }
++            if (any != 0u && all < 0xff000000u) break;
 +        }
++        uint32_t a = p[3];
++        if (a == 255u) continue;
++        if (a == 0u) { memset(p, 0, 4u); continue; }
++        if (!c->row_ready[a]) {
++            float af = (float)a / 255.0f;
++            for (uint32_t i = 0u; i < 256u; i++) {
++                float v = c_min(c_encode(c_sat(c->dec[i] / af)) * af, af);
++                c->resolve[a][i] = (uint8_t)(v * 255.0f + 0.5f);
++            }
++            c->row_ready[a] = 1u;
++        }
++        const uint8_t *m = c->resolve[a];
++        p[0] = m[p[0]]; p[1] = m[p[1]]; p[2] = m[p[2]];
++    }
++}
++
++static void cpu_resolve(UiCpu *c, const RECT *r) {
++    for (int y = r->top; y < r->bottom; y++) cpu_resolve_row(c, y, r->left, r->right);
++}
++
++static void cpu_resolve_spans(UiCpu *c, LONG y0, LONG y1, const uint16_t *lo, const uint16_t *hi) {
++    for (LONG y = y0; y < y1; y++) {
++        if (lo[y] < hi[y]) cpu_resolve_row(c, (int)y, (int)lo[y], (int)hi[y]);
 +    }
 +}
 +
@@ -1022,7 +1077,12 @@ index 0000000..82b65e9
 +    if (c->bmp) DeleteObject(c->bmp);
 +    if (c->dc) DeleteDC(c->dc);
 +    free(c->scene);
++    free(c->row_lo);
++    free(c->row_hi);
++    free(c->new_lo);
++    free(c->new_hi);
 +    c->dc = NULL; c->bmp = NULL; c->old_bmp = NULL; c->dib = NULL; c->scene = NULL;
++    c->row_lo = NULL; c->row_hi = NULL; c->new_lo = NULL; c->new_hi = NULL;
 +    c->scene_fresh = false;
 +    c->shown = false;
 +    c->w = c->h = 0u;
@@ -1038,6 +1098,18 @@ index 0000000..82b65e9
 +    c->bmp = c->dc ? CreateDIBSection(c->dc, &bi, DIB_RGB_COLORS, (void **)&c->dib, NULL, 0u) : NULL;
 +    if (!c->bmp || !c->dib) { cpu_drop_target(c); return false; }
 +    c->old_bmp = SelectObject(c->dc, c->bmp);
++    if (pw <= 65535u && ph > 0u) {
++        c->row_lo = malloc((size_t)ph * sizeof(uint16_t));
++        c->row_hi = malloc((size_t)ph * sizeof(uint16_t));
++        c->new_lo = malloc((size_t)ph * sizeof(uint16_t));
++        c->new_hi = malloc((size_t)ph * sizeof(uint16_t));
++        if (c->row_lo && c->row_hi && c->new_lo && c->new_hi) {
++            for (uint32_t y = 0u; y < ph; y++) { c->row_lo[y] = (uint16_t)pw; c->row_hi[y] = 0u; }
++        } else {
++            free(c->row_lo); free(c->row_hi); free(c->new_lo); free(c->new_hi);
++            c->row_lo = c->row_hi = c->new_lo = c->new_hi = NULL;
++        }
++    }
 +    c->w = g->px_w = pw;
 +    c->h = g->px_h = ph;
 +    c->ink = (RECT){ 0, 0, (LONG)pw, (LONG)ph }; // First present covers the whole window.
@@ -1060,19 +1132,62 @@ index 0000000..82b65e9
 +    if (cpu_differs(g, &part)) {
 +        if (part.left >= part.right || part.top >= part.bottom) return !c->move || cpu_present(g, NULL);
 +        GdiFlush();
-+        for (LONG y = part.top; y < part.bottom; y++) memset(c->dib + (size_t)y * bpr + (size_t)part.left * 4u, 0, (size_t)(part.right - part.left) * 4u);
 +        CpuDraw ink = { .ink = c->ink };
-+        RECT drawn = cpu_raster(g, c->dib, &part);
-+        cpu_resolve(c, &part);
-+        c_ink(&ink, &drawn);
++        if (c->row_lo) {
++            for (LONG y = part.top; y < part.bottom; y++) {
++                LONG ol = c->row_lo[y], oh = c->row_hi[y];
++                if (ol < oh) {
++                    LONG cl = ol > part.left ? ol : part.left;
++                    LONG ch = oh < part.right ? oh : part.right;
++                    if (cl < ch) memset(c->dib + (size_t)y * bpr + (size_t)cl * 4u, 0, (size_t)(ch - cl) * 4u);
++                    if (ol < part.left && oh > part.right) { /* spans both sides of part */ }
++                    else if (ol < part.left) { if (oh > part.left) oh = part.left; }
++                    else if (oh > part.right) { if (ol < part.right) ol = part.right; }
++                    else { ol = (LONG)c->w; oh = 0; }
++                    c->row_lo[y] = (uint16_t)ol;
++                    c->row_hi[y] = (uint16_t)oh;
++                }
++                c->new_lo[y] = (uint16_t)c->w;
++                c->new_hi[y] = 0u;
++            }
++            RECT drawn = cpu_raster_spans(g, c->dib, &part, c->new_lo, c->new_hi);
++            if (drawn.left < drawn.right && drawn.top < drawn.bottom) {
++                cpu_resolve_spans(c, drawn.top, drawn.bottom, c->new_lo, c->new_hi);
++                for (LONG y = drawn.top; y < drawn.bottom; y++) {
++                    if (c->new_lo[y] < c->row_lo[y]) c->row_lo[y] = c->new_lo[y];
++                    if (c->new_hi[y] > c->row_hi[y]) c->row_hi[y] = c->new_hi[y];
++                }
++            }
++            c_ink(&ink, &drawn);
++        } else {
++            for (LONG y = part.top; y < part.bottom; y++) memset(c->dib + (size_t)y * bpr + (size_t)part.left * 4u, 0, (size_t)(part.right - part.left) * 4u);
++            RECT drawn = cpu_raster(g, c->dib, &part);
++            cpu_resolve(c, &drawn);
++            c_ink(&ink, &drawn);
++        }
 +        c->ink = ink.ink;
 +        return c->plan_valid = cpu_present(g, &part);
 +    }
 +    GdiFlush();
 +    RECT was = c->ink;
-+    for (LONG y = was.top; y < was.bottom; y++) memset(c->dib + (size_t)y * bpr + (size_t)was.left * 4u, 0, (size_t)(was.right - was.left) * 4u);
-+    RECT now = cpu_raster(g, c->dib, NULL), dirty = was;
-+    cpu_resolve(c, &now);
++    RECT now;
++    if (c->row_lo) {
++        for (LONG y = 0; y < (LONG)c->h; y++) {
++            LONG ol = c->row_lo[y], oh = c->row_hi[y];
++            if (ol < oh) {
++                memset(c->dib + (size_t)y * bpr + (size_t)ol * 4u, 0, (size_t)(oh - ol) * 4u);
++                c->row_lo[y] = (uint16_t)c->w;
++                c->row_hi[y] = 0u;
++            }
++        }
++        now = cpu_raster_spans(g, c->dib, NULL, c->row_lo, c->row_hi);
++        if (now.left < now.right && now.top < now.bottom) cpu_resolve_spans(c, now.top, now.bottom, c->row_lo, c->row_hi);
++    } else {
++        for (LONG y = was.top; y < was.bottom; y++) memset(c->dib + (size_t)y * bpr + (size_t)was.left * 4u, 0, (size_t)(was.right - was.left) * 4u);
++        now = cpu_raster(g, c->dib, NULL);
++        cpu_resolve(c, &now);
++    }
++    RECT dirty = was;
 +    c->ink = now;
 +    if (now.left < now.right && was.left >= was.right) dirty = now;
 +    else if (now.left < now.right) {
@@ -1087,7 +1202,7 @@ index 0000000..82b65e9
 +    return false;
 +}
 diff --git a/pkg/ui/win/d3d12_win.c b/pkg/ui/win/d3d12_win.c
-index 5f54b87..2187d7d 100644
+index 5f54b87..1cac460 100644
 --- a/pkg/ui/win/d3d12_win.c
 +++ b/pkg/ui/win/d3d12_win.c
 @@ -50,6 +50,13 @@
@@ -1241,7 +1356,7 @@ index 5f54b87..2187d7d 100644
      for (uint32_t i = 0u; i < RING_COUNT; i++) {
          if (g->img_buf[i] && g->img_ptr[i]) {
              ID3D12Resource_Unmap(g->img_buf[i], 0u, NULL);
-@@ -1551,6 +1576,103 @@ static bool grow_image_ring_buf(UiGpu *g, uint32_t ri, uint32_t need) {
+@@ -1551,6 +1576,104 @@ static bool grow_image_ring_buf(UiGpu *g, uint32_t ri, uint32_t need) {
      return next >= need;
  }
  
@@ -1327,6 +1442,7 @@ index 5f54b87..2187d7d 100644
 +    g->cap_quads = nq; g->cap_tris = nt; g->cap_glyphs = ng; g->cap_clips = nc;
 +    g->cap_strokes = full ? MAX_STROKES : MIN_STROKES;
 +    g->prev_clip_count = 0u;
++    g->last_frame.valid = false;
 +    return true;
 +}
 +
@@ -1345,7 +1461,7 @@ index 5f54b87..2187d7d 100644
  static bool create_gpu_objects(UiGpu *g) {
      ID3D12Device *dev = g->shared->device;
      g->dev_gen = g->shared->generation;
-@@ -1589,41 +1711,17 @@ static bool create_gpu_objects(UiGpu *g) {
+@@ -1589,41 +1712,17 @@ static bool create_gpu_objects(UiGpu *g) {
      }
      (void)ID3D12GraphicsCommandList_Close(g->cmd);
  
@@ -1393,7 +1509,7 @@ index 5f54b87..2187d7d 100644
      // 5. Dummy 1x1 transparent RGBA8 texture (bound when no image slot is selected).
      static const uint8_t zero_px[4] = { 0u, 0u, 0u, 0u };
      if (!upload_rgba_to_tex(g, zero_px, 1u, 1u, 4u, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, &g->dummy_tex)) return false;
-@@ -1633,16 +1731,19 @@ static bool create_gpu_objects(UiGpu *g) {
+@@ -1633,16 +1732,19 @@ static bool create_gpu_objects(UiGpu *g) {
      // SRV_SLOT_DUMMY instead), so lazily writing it later cannot race in-flight command lists.
      write_tex_srv(dev, g->dummy_tex, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, srv_cpu(g, SRV_SLOT_ATLAS_CT));
  
@@ -1416,7 +1532,7 @@ index 5f54b87..2187d7d 100644
          D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, NULL
      );
      ID3D12Resource *up = tex
-@@ -1664,6 +1765,10 @@ static bool ensure_ct_atlas_gpu(UiGpu *g) {
+@@ -1664,6 +1766,10 @@ static bool ensure_ct_atlas_gpu(UiGpu *g) {
      return true;
  }
  
@@ -1427,7 +1543,7 @@ index 5f54b87..2187d7d 100644
  UiGpu *ui_gpu_create(const UiWinSurface *surf, uint32_t width_pt, uint32_t height_pt, float scale) {
      UiGpu *g = calloc(1, sizeof(UiGpu));
      if (!g) return NULL;
-@@ -1677,18 +1782,26 @@ UiGpu *ui_gpu_create(const UiWinSurface *surf, uint32_t width_pt, uint32_t heigh
+@@ -1677,18 +1783,26 @@ UiGpu *ui_gpu_create(const UiWinSurface *surf, uint32_t width_pt, uint32_t heigh
      g->height_pt = height_pt > 0u ? height_pt : 1u;
      g->scale = (isfinite(scale) && scale >= 0.5f) ? scale : 1.0f;
  
@@ -1461,7 +1577,7 @@ index 5f54b87..2187d7d 100644
          ui_gpu_destroy(g);
          return NULL;
      }
-@@ -1720,6 +1833,7 @@ void ui_gpu_destroy(UiGpu *g) {
+@@ -1720,6 +1834,7 @@ void ui_gpu_destroy(UiGpu *g) {
      }
  
      release_gpu_objects(g, false, false);
@@ -1469,7 +1585,30 @@ index 5f54b87..2187d7d 100644
      if (g->shared) {
          shared_release(g->shared, g->surf.prefer_warp);
          g->shared = NULL;
-@@ -1790,6 +1904,7 @@ static void note_recover_failed(UiGpu *g) {
+@@ -1742,6 +1857,8 @@ void ui_gpu_destroy(UiGpu *g) {
+     free(g);
+ }
+ 
++static void cpu_trim_plans(struct UiCpu *c);
++
+ bool ui_gpu_resize(UiGpu *g, uint32_t width_pt, uint32_t height_pt, float scale) {
+     if (!g) return false;
+     g->width_pt = width_pt > 0u ? width_pt : 1u;
+@@ -1750,7 +1867,12 @@ bool ui_gpu_resize(UiGpu *g, uint32_t width_pt, uint32_t height_pt, float scale)
+         g->scale = scale;
+         ui_text_set_scale(g->text, scale);
+     }
+-    return configure_targets(g);
++    if (!configure_targets(g)) return false;
++    if (g->cpu && (uint64_t)g->width_pt * (uint64_t)g->height_pt <= 3840uLL * 128uLL) {
++        if (g->cap_quads > MIN_QUADS) (void)alloc_staging(g, false);
++        cpu_trim_plans(g->cpu);
++    }
++    return true;
+ }
+ 
+ #define RECOVER_BACKOFF_MIN_US   50000uLL   // 50 ms
+@@ -1790,6 +1912,7 @@ static void note_recover_failed(UiGpu *g) {
  
  bool ui_gpu_recover_device_removed(UiGpu *g) {
      if (!g) return false;
@@ -1477,7 +1616,7 @@ index 5f54b87..2187d7d 100644
      g->device_removed_count++;
      g->healthy_presents = 0u;
      UiWinShared *old_shared = g->shared;
-@@ -1908,6 +2023,7 @@ bool ui_gpu_recover_device_removed(UiGpu *g) {
+@@ -1908,6 +2031,7 @@ bool ui_gpu_recover_device_removed(UiGpu *g) {
  
  static bool check_device_ok(UiGpu *g) {
      if (!g) return false;
@@ -1485,7 +1624,7 @@ index 5f54b87..2187d7d 100644
      bool need_recover = g->device_lost;
      if (!g->shared || !g->shared->device) {
          need_recover = true;
-@@ -2559,7 +2675,7 @@ static uint32_t collect_stroke_bands(
+@@ -2559,7 +2683,7 @@ static uint32_t collect_stroke_bands(
  }
  
  static uint32_t shape_layer_glyphs(
@@ -1494,7 +1633,7 @@ index 5f54b87..2187d7d 100644
      const TextRun *runs, uint32_t run_count,
      const uint8_t *text_bytes, uint64_t text_len,
      bool overlay, uint32_t max_band, const uint32_t run_mask[UI_BAND_MASK_WORDS],
-@@ -2571,16 +2687,16 @@ static uint32_t shape_layer_glyphs(
+@@ -2571,16 +2695,16 @@ static uint32_t shape_layer_glyphs(
      if (max_band == 0u) {
          return ui_text_shape(
              text, runs, run_count, text_bytes, text_len, overlay,
@@ -1514,7 +1653,7 @@ index 5f54b87..2187d7d 100644
          );
          if (n > 0u) {
              out_bands[bn++] = (UiGlyphBand){ .band = b, .first = cur, .count = n };
-@@ -3101,12 +3217,12 @@ static void widen_clip_axis(float *c_pos, float *c_len, float old0, float old1,
+@@ -3101,12 +3225,12 @@ static void widen_clip_axis(float *c_pos, float *c_len, float old0, float old1,
  static const TexSlot *lookup_image_slot(const UiGpu *g, uint32_t raw) {
      if ((raw & UI_IMAGE_EXTERNAL) != 0u) {
          uint32_t es = raw & ~UI_IMAGE_EXTERNAL;
@@ -1529,7 +1668,7 @@ index 5f54b87..2187d7d 100644
          return &g->images[raw - 1u];
      }
      return NULL;
-@@ -3184,6 +3300,95 @@ void ui_gpu_set_icon_run_prefix(UiGpu *g, uint32_t count) {
+@@ -3184,6 +3308,106 @@ void ui_gpu_set_icon_run_prefix(UiGpu *g, uint32_t count) {
      if (g) g->icon_run_prefix = count;
  }
  
@@ -1606,10 +1745,21 @@ index 5f54b87..2187d7d 100644
 +
 +// The next frame is painted as a whole: a picture has changed, and no fingerprint says so.
 +static void cpu_forget(struct UiCpu *c) { if (c) c->plan_valid = false; }
++static void cpu_trim_plans(struct UiCpu *c) {
++    if (!c) return;
++    for (int i = 0; i < 2; i++) {
++        if (c->plan[i].cap > 512u) {
++            free(c->plan[i].at);
++            c->plan[i] = (CpuPlan){ 0 };
++            c->plan_valid = false;
++        }
++    }
++}
 +static void cpu_free(struct UiCpu *c) {
 +    if (!c) return;
 +    free(c->plan[0].at);
 +    free(c->plan[1].at);
++    free(c->img_tmp);
 +    cpu_drop_target(c);
 +    free(c);
 +}
@@ -1625,7 +1775,7 @@ index 5f54b87..2187d7d 100644
  uint64_t ui_gpu_render(
      UiGpu *g,
      const QuadInst *quads, uint32_t quad_count,
-@@ -3197,6 +3402,8 @@ uint64_t ui_gpu_render(
+@@ -3197,6 +3421,8 @@ uint64_t ui_gpu_render(
      uint64_t flags
  ) {
      if (!g) return 0uLL;
@@ -1634,7 +1784,7 @@ index 5f54b87..2187d7d 100644
      uint32_t ic_prefix = g->icon_run_prefix;
      g->icon_run_prefix = 0u;
      if (ic_prefix > run_count) ic_prefix = run_count;
-@@ -3210,10 +3417,19 @@ uint64_t ui_gpu_render(
+@@ -3210,10 +3436,19 @@ uint64_t ui_gpu_render(
      lf->ct_ready = false;
      lf->ct_params = 0u;
  
@@ -1655,7 +1805,7 @@ index 5f54b87..2187d7d 100644
      if (opaque_sidebar && isfinite(sidebar_w_pt) && sidebar_w_pt > 0.0f) {
          QuadInst bg;
          memset(&bg, 0, sizeof(bg));
-@@ -3222,13 +3438,13 @@ uint64_t ui_gpu_render(
+@@ -3222,13 +3457,13 @@ uint64_t ui_gpu_render(
          g->quads[qn++] = bg;
      }
      // Copy frame clips into slots 0..fb_cn first (text shaping appends after fb_cn).
@@ -1671,7 +1821,7 @@ index 5f54b87..2187d7d 100644
      ui_partition_quads_banded(quads, quad_count, fb_cn, g->quads + qn, q_cap,
          &part_base_q, &base_q_max, base_mask, &ov_q, &ov_q_max, ov_mask);
      if (qn > 0u) ui_band_mask_set(base_mask, 0u);
-@@ -3248,7 +3464,7 @@ uint64_t ui_gpu_render(
+@@ -3248,7 +3483,7 @@ uint64_t ui_gpu_render(
  
      // 3. Partition triangles (base then overlay, band-sorted, dropping out-of-range clip slots).
      uint32_t base_t = 0u, base_t_max = 0u, ov_t = 0u, ov_t_max = 0u;
@@ -1680,7 +1830,7 @@ index 5f54b87..2187d7d 100644
          &base_t, &base_t_max, part_base_m, &ov_t, &ov_t_max, part_ov_m);
      ui_band_mask_or(base_mask, part_base_m);
      ui_band_mask_or(ov_mask, part_ov_m);
-@@ -3256,20 +3472,20 @@ uint64_t ui_gpu_render(
+@@ -3256,20 +3491,20 @@ uint64_t ui_gpu_render(
  
      // 4. Partition strokes (fast direct path when base-before-overlay, valid clip slots, and
      // non-decreasing bands; otherwise lazy CPU buffer via ui_partition_strokes_banded).
@@ -1705,7 +1855,7 @@ index 5f54b87..2187d7d 100644
                      &base_s, &base_s_max, part_base_m, &ov_s, &ov_s_max, part_ov_m);
                  ui_band_mask_or(base_mask, part_base_m);
                  ui_band_mask_or(ov_mask, part_ov_m);
-@@ -3325,9 +3541,9 @@ uint64_t ui_gpu_render(
+@@ -3325,9 +3560,9 @@ uint64_t ui_gpu_render(
      bool shader_allows_ct = (g->override_psos[UI_PSO_GLYPH] == NULL)
                           || (g->override_psos[UI_PSO_GLYPH_CT] != NULL);
      ReleaseSRWLockShared(&g->pso_mu);
@@ -1717,7 +1867,7 @@ index 5f54b87..2187d7d 100644
      bool ct_frame = false;
      if (!ct_allowed) {
          ui_text_set_cleartype(g->text, false);
-@@ -3342,11 +3558,11 @@ uint64_t ui_gpu_render(
+@@ -3342,11 +3577,11 @@ uint64_t ui_gpu_render(
      lf->ov_g_band_n = 0u;
      if (ct_frame) ui_text_set_ct_mask(g->text, g->glyph_ct_bits, MAX_GLYPHS);
      uint32_t base_g = shape_layer_glyphs(
@@ -1731,7 +1881,7 @@ index 5f54b87..2187d7d 100644
          g->glyphs, base_g, g->clips, &cn, fb_cn, lf->ov_g_bands, &lf->ov_g_band_n
      );
      if (ct_frame) ui_text_set_ct_mask(g->text, NULL, 0u);
-@@ -3355,15 +3571,32 @@ uint64_t ui_gpu_render(
+@@ -3355,15 +3590,32 @@ uint64_t ui_gpu_render(
      uint32_t base_ig = 0u, ov_ig = 0u;
      if (ic_prefix > 0u && runs) {
          base_ig = shape_layer_glyphs(
@@ -1766,7 +1916,7 @@ index 5f54b87..2187d7d 100644
      uint32_t upload_cn = cn;
      if (cn < g->prev_clip_count) {
          memset(g->clips + cn, 0, (size_t)(g->prev_clip_count - cn) * sizeof(ClipRect));
-@@ -3371,6 +3604,36 @@ uint64_t ui_gpu_render(
+@@ -3371,6 +3623,36 @@ uint64_t ui_gpu_render(
      }
      g->prev_clip_count = cn;
  
@@ -1803,7 +1953,7 @@ index 5f54b87..2187d7d 100644
      // 7. Acquire ring slot (wait for GPU to finish with this slot's previous submission).
      uint64_t t0 = now_us();
      uint32_t ri = g->ring_ix;
-@@ -3510,7 +3773,7 @@ uint64_t ui_gpu_render(
+@@ -3510,7 +3792,7 @@ uint64_t ui_gpu_render(
              need_ct = ui_text_take_dirty_rgba(g->text, &cy0, &cy1) && cy1 > cy0;
              if (!had_ct_tex) {
                  cy0 = 0u;
@@ -1812,7 +1962,7 @@ index 5f54b87..2187d7d 100644
                  need_ct = true;
              }
              ct_ready = true;
-@@ -3529,7 +3792,7 @@ uint64_t ui_gpu_render(
+@@ -3529,7 +3811,7 @@ uint64_t ui_gpu_render(
      }
      if (need_r8) {
          uint32_t rows = dy1 - dy0;
@@ -1821,7 +1971,7 @@ index 5f54b87..2187d7d 100644
          barrier_transition(g->cmd, g->atlas_tex, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
          D3D12_TEXTURE_COPY_LOCATION dst_loc = {
              .pResource = g->atlas_tex,
-@@ -3540,13 +3803,13 @@ uint64_t ui_gpu_render(
+@@ -3540,13 +3822,13 @@ uint64_t ui_gpu_render(
              .pResource = g->atlas_upload,
              .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
              .PlacedFootprint = {
@@ -1838,7 +1988,7 @@ index 5f54b87..2187d7d 100644
                  },
              },
          };
-@@ -3555,7 +3818,7 @@ uint64_t ui_gpu_render(
+@@ -3555,7 +3837,7 @@ uint64_t ui_gpu_render(
      }
      if (need_ct) {
          uint32_t rows = cy1 - cy0;
@@ -1847,7 +1997,7 @@ index 5f54b87..2187d7d 100644
          memcpy(g->atlas_ct_upload_ptr + (size_t)cy0 * pitch, ct_rgba + (size_t)cy0 * pitch, (size_t)rows * pitch);
          barrier_transition(g->cmd, g->atlas_ct_tex, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
          D3D12_TEXTURE_COPY_LOCATION dst_loc = {
-@@ -3570,7 +3833,7 @@ uint64_t ui_gpu_render(
+@@ -3570,7 +3852,7 @@ uint64_t ui_gpu_render(
                  .Offset = (uint64_t)cy0 * pitch,
                  .Footprint = {
                      .Format = DXGI_FORMAT_R8G8B8A8_UNORM,
@@ -1856,7 +2006,7 @@ index 5f54b87..2187d7d 100644
                      .Height = rows,
                      .Depth = 1u,
                      .RowPitch = pitch,
-@@ -3598,7 +3861,32 @@ uint64_t ui_gpu_render(
+@@ -3598,7 +3880,32 @@ uint64_t ui_gpu_render(
              ID3D12GraphicsCommandList_OMSetRenderTargets(g->cmd, 1u, &sc_rtv, FALSE, NULL);
              ID3D12GraphicsCommandList_SetPipelineState(g->cmd, g->shared->dcomp_pso);
              ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(g->cmd, 4u, srv_gpu(g, SRV_SLOT_TARGET));
@@ -1890,7 +2040,7 @@ index 5f54b87..2187d7d 100644
          }
  #ifdef UI_WIN_TEST
          if (g->test_capture_bb && sc_res) {
-@@ -3662,7 +3950,10 @@ uint64_t ui_gpu_render(
+@@ -3662,7 +3969,10 @@ uint64_t ui_gpu_render(
      }
  
      if (!use_offscreen && g->swapchain) {
@@ -1901,7 +2051,7 @@ index 5f54b87..2187d7d 100644
          if (phr == DXGI_ERROR_DEVICE_REMOVED || phr == DXGI_ERROR_DEVICE_RESET) {
              g->frame_latency_ready = false;
              g->device_lost = true;
-@@ -3739,7 +4030,7 @@ uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint
+@@ -3739,7 +4049,7 @@ uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint
      uint32_t slot = 0u;
      if (image == 0u) {
          for (uint32_t i = 0u; i < MAX_IMAGES; i++) {
@@ -1910,7 +2060,7 @@ index 5f54b87..2187d7d 100644
          }
          if (slot == 0u) return 0u;
      } else if (image <= MAX_IMAGES) {
-@@ -3748,6 +4039,17 @@ uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint
+@@ -3748,6 +4058,17 @@ uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint
          return 0u;
      }
  
@@ -1928,7 +2078,7 @@ index 5f54b87..2187d7d 100644
      ID3D12Resource *tex = NULL;
      if (!upload_rgba_to_tex(g, rgba, w, h, w * 4u, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, &tex)) return 0u;
      // upload_rgba_to_tex already synchronized the queue before returning.
-@@ -3779,6 +4081,7 @@ void ui_gpu_release_image(UiGpu *g, uint32_t image) {
+@@ -3779,6 +4100,7 @@ void ui_gpu_release_image(UiGpu *g, uint32_t image) {
      if (!g || image == 0u || image > MAX_IMAGES) return;
      (void)wait_gpu_idle(g);
      TexSlot *ts = &g->images[image - 1u];
@@ -1936,7 +2086,7 @@ index 5f54b87..2187d7d 100644
      COM_RELEASE(ts->tex);
      if (ts->shadow) {
          g->image_shadow_total -= (uint64_t)ts->shadow_bytes;
-@@ -3799,6 +4102,21 @@ bool ui_gpu_upload_external_pixels(
+@@ -3799,6 +4121,21 @@ bool ui_gpu_upload_external_pixels(
      uint64_t min_len = (uint64_t)(h - 1u) * (uint64_t)rb + (uint64_t)w * 4uLL;
      if (min_len > pixels_len) return false;
      if (!check_device_ok(g)) return false;
@@ -1958,7 +2108,7 @@ index 5f54b87..2187d7d 100644
      DXGI_FORMAT fmt = (order == PixelOrder_Bgra8) ? DXGI_FORMAT_B8G8R8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
      ID3D12Resource *tex = NULL;
      if (!upload_rgba_to_tex(g, pixels, w, h, rb, fmt, &tex)) return false;
-@@ -3812,7 +4130,9 @@ bool ui_gpu_upload_external_pixels(
+@@ -3812,7 +4149,9 @@ bool ui_gpu_upload_external_pixels(
  bool ui_gpu_clear_external_texture(UiGpu *g, uint32_t slot) {
      if (!g || slot == 0u || slot > UI_MAX_EXTERNAL) return false;
      (void)wait_gpu_idle(g);
@@ -1968,7 +2118,7 @@ index 5f54b87..2187d7d 100644
      memset(&g->externals[slot - 1u], 0, sizeof(g->externals[slot - 1u]));
      return true;
  }
-@@ -3893,6 +4213,14 @@ uint64_t ui_gpu_read_pixels(UiGpu *g, uint8_t *dst, uint64_t dst_cap) {
+@@ -3893,6 +4232,14 @@ uint64_t ui_gpu_read_pixels(UiGpu *g, uint8_t *dst, uint64_t dst_cap) {
      uint64_t tight_total = tight_bpr * (uint64_t)g->px_h;
      if (dst_cap < tight_total || tight_total > (uint64_t)SIZE_MAX) return 0uLL;
  
@@ -1983,7 +2133,7 @@ index 5f54b87..2187d7d 100644
      uint32_t aligned_bpr = (uint32_t)align_up(tight_bpr, (uint64_t)D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
      uint64_t stage_total = (uint64_t)aligned_bpr * (uint64_t)g->px_h;
      if (stage_total > (uint64_t)SIZE_MAX) return 0uLL;
-@@ -3984,6 +4312,10 @@ uint64_t ui_gpu_read_pixels(UiGpu *g, uint8_t *dst, uint64_t dst_cap) {
+@@ -3984,6 +4331,10 @@ uint64_t ui_gpu_read_pixels(UiGpu *g, uint8_t *dst, uint64_t dst_cap) {
  
  #ifdef UI_WIN_TEST
  uint64_t ui_gpu_test_read_backbuffer(UiGpu *g, uint8_t *dst, uint64_t dst_cap) {

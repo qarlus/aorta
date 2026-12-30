@@ -547,12 +547,7 @@ void bar_t3_want(uint32_t what) {
     start(&g_here, look_here);
     start(&g_far, look_far);
 }
-uint32_t bar_t3_rev(void) {
-    AcquireSRWLockShared(&g_mu);
-    uint32_t r = g_rev;
-    ReleaseSRWLockShared(&g_mu);
-    return r;
-}
+uint32_t bar_t3_rev(void) { return *(const volatile uint32_t *)&g_rev; }
 // 0 past the last one. An empty name is this PC.
 uint32_t bar_t3_site(uint32_t i, BarSite *out) {
     AcquireSRWLockShared(&g_mu);

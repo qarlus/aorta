@@ -552,12 +552,7 @@ void bar_net_want(uint32_t what) {
     }
     (void)SetEvent(g_wake);
 }
-uint32_t bar_net_rev(void) {
-    AcquireSRWLockShared(&g_mu);
-    uint32_t r = g_net.rev;
-    ReleaseSRWLockShared(&g_mu);
-    return r;
-}
+uint32_t bar_net_rev(void) { return *(const volatile uint32_t *)&g_net.rev; }
 void bar_net_read(BarNet *out) {
     AcquireSRWLockShared(&g_mu);
     *out = g_net;

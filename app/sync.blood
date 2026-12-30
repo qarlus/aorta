@@ -2,24 +2,43 @@ namespace aorta
 
 fn two(n: u64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
 
-fn look(mut s: State) needs { User32 } {
+fn look_tick(mut s: State) -> bool needs { User32 } {
+    let was = s.now
+    let was_loud = s.loud_until
+    let was_lit = s.lit_until
+    let was_news = s.news.len()
+    let was_left = s.left
+    let was_ends = s.ends
     User32.now(mut s.now)
-    let hour = if has(s, P_H12) { (s.now.hour + 11u16) % 12u16 + 1u16 } else { s.now.hour }
-    s.clock = "${hour}:${two(s.now.minute.to_u64())}"
-    if has(s, P_SECONDS) { s.clock.push(":${two(s.now.second.to_u64())}") }
-    if s.loud_until != 0 && User32.ticks() >= s.loud_until { s.loud_until = 0 }
+    let secs = has(s, P_SECONDS)
+    let mode: u8 = (if has(s, P_H12) { 1u8 } else { 0u8 }) | (if secs { 2u8 } else { 0u8 })
+    let clock_diff = s.clock.len() == 0 || mode != s.clock_mode || s.now.hour != was.hour || s.now.minute != was.minute || s.now.day != was.day || s.now.weekday != was.weekday || s.now.month != was.month || s.now.year != was.year || (secs && s.now.second != was.second)
+    if clock_diff {
+        s.clock_mode = mode
+        let hour = if has(s, P_H12) { (s.now.hour + 11u16) % 12u16 + 1u16 } else { s.now.hour }
+        s.clock = "${hour}:${two(s.now.minute.to_u64())}"
+        if secs { s.clock.push(":${two(s.now.second.to_u64())}") }
+    }
+    let ticks = User32.ticks()
+    if s.loud_until != 0 && ticks >= s.loud_until { s.loud_until = 0 }
     if telling(s) || s.lit_until != 0 { turn_news(mut s) }
+    let timer_diff = false
     if s.ends != 0 {
-        let t = User32.ticks()
-        s.left = if s.ends > t { s.ends - t } else { 0 }
+        s.left = if s.ends > ticks { s.ends - ticks } else { 0 }
         if s.left == 0 {
             s.ends = 0
             s.left = s.whole
             let _ = User32.beep(0x40u32)
             tell(mut s, News { kind: N_TIMER, title: "Time is up", body: if s.whole < 120000 { "A minute of focus" } else { "${s.whole / 60000} minutes of focus" } })
+            timer_diff = true
+        } else if (s.left + 999) / 1000 != (was_left + 999) / 1000 {
+            timer_diff = true
         }
     }
+    clock_diff || timer_diff || s.loud_until != was_loud || s.lit_until != was_lit || s.news.len() != was_news || s.ends != was_ends
 }
+
+fn look(mut s: State) needs { User32 } { let _ = look_tick(mut s) }
 
 /// What follows from the settings.
 fn use_prefs(mut s: State) {
@@ -133,21 +152,27 @@ fn sync_clips(mut s: State, mut sh: ui.Window) needs { Clips, ui.WindowHost } {
 }
 
 /// Once a minute: has an appointment come?
-fn look_ahead(mut s: State) needs { User32 } {
+fn look_ahead_changed(mut s: State) -> bool needs { User32 } {
+    let was_due = s.due.len()
     let minute = s.now.hour.to_i64() * 60 + s.now.minute.to_i64()
     if s.due.len() > 0 && User32.ticks() > s.due_until { s.due = "" }
-    if minute == s.minute { return }
+    if minute == s.minute { return s.due.len() != was_due }
     s.minute = minute
     let today = today_of(s)
+    let fired = false
     for i in 0..s.events.len() {
         if s.events[i].day == today && s.events[i].at == minute {
             s.due = s.events[i].text.clone()
             s.due_until = User32.ticks() + 600000
             tell(mut s, News { kind: N_DUE, key: s.due.clone(), title: s.due.clone(), body: "now" })
             let _ = User32.beep(0x40u32)
+            fired = true
         }
     }
+    fired || s.due.len() != was_due
 }
+
+fn look_ahead(mut s: State) needs { User32 } { let _ = look_ahead_changed(mut s) }
 
 fn words(which: u32) -> str needs { Sys } {
     let buf: [u8; 256] = [0u8; 256]
