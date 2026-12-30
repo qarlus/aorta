@@ -2144,6 +2144,35 @@ index 5f54b87..1cac460 100644
      if (!g || !dst || !g->test_bb_valid || !g->test_bb_readback || g->test_bb_w == 0u || g->test_bb_h == 0u) {
          return 0uLL;
      }
+diff --git a/pkg/ui/win/dwrite_c.h b/pkg/ui/win/dwrite_c.h
+index 7336c25..923ac16 100644
+--- a/pkg/ui/win/dwrite_c.h
++++ b/pkg/ui/win/dwrite_c.h
+@@ -409,7 +409,7 @@ typedef struct IDWriteTextAnalysisSinkVtbl {
+ } IDWriteTextAnalysisSinkVtbl;
+ struct IDWriteTextAnalysisSink { const IDWriteTextAnalysisSinkVtbl *lpVtbl; };
+ 
+-// IDWriteTextAnalyzer (AnalyzeScript=3, GetGlyphs=7, GetGlyphPlacements=8).
++// IDWriteTextAnalyzer (AnalyzeScript=3, GetGlyphs=7, GetGlyphPlacements=8, GetGdiCompatibleGlyphPlacements=9).
+ typedef struct IDWriteTextAnalyzerVtbl {
+     DW_IUNKNOWN_VTBL(IDWriteTextAnalyzer);
+     HRESULT (STDMETHODCALLTYPE *AnalyzeScript)(IDWriteTextAnalyzer *This, IDWriteTextAnalysisSource *src, UINT32 pos, UINT32 len, IDWriteTextAnalysisSink *sink); // 3
+@@ -431,6 +431,15 @@ typedef struct IDWriteTextAnalyzerVtbl {
+         const WCHAR *locale, const void **features, const UINT32 *feat_lens, UINT32 feat_ranges,
+         FLOAT *glyph_advances, DWRITE_GLYPH_OFFSET *glyph_offsets
+     );                                                                                                 // 8
++    HRESULT (STDMETHODCALLTYPE *GetGdiCompatibleGlyphPlacements)(
++        IDWriteTextAnalyzer *This, const WCHAR *text, const UINT16 *cluster_map,
++        DWRITE_SHAPING_TEXT_PROPERTIES *text_props, UINT32 text_len, const UINT16 *glyph_indices,
++        const DWRITE_SHAPING_GLYPH_PROPERTIES *glyph_props, UINT32 glyph_count, IDWriteFontFace *face,
++        FLOAT font_em_size, FLOAT pixels_per_dip, const DWRITE_MATRIX *transform, BOOL use_gdi_natural,
++        BOOL is_sideways, BOOL is_rtl, const DWRITE_SCRIPT_ANALYSIS *sa,
++        const WCHAR *locale, const void **features, const UINT32 *feat_lens, UINT32 feat_ranges,
++        FLOAT *glyph_advances, DWRITE_GLYPH_OFFSET *glyph_offsets
++    );                                                                                                 // 9
+ } IDWriteTextAnalyzerVtbl;
+ struct IDWriteTextAnalyzer { const IDWriteTextAnalyzerVtbl *lpVtbl; };
+ 
 diff --git a/pkg/ui/win/shell_win.c b/pkg/ui/win/shell_win.c
 index a3c1740..bc43ba9 100644
 --- a/pkg/ui/win/shell_win.c
@@ -2494,7 +2523,7 @@ index 8e5ca54..e228f09 100644
                                      }
                                  }
 diff --git a/pkg/ui/win/text_win.c b/pkg/ui/win/text_win.c
-index 4e6658b..8e6c035 100644
+index 4e6658b..473de33 100644
 --- a/pkg/ui/win/text_win.c
 +++ b/pkg/ui/win/text_win.c
 @@ -33,8 +33,7 @@
@@ -2519,7 +2548,22 @@ index 4e6658b..8e6c035 100644
  #define SHAPE_CACHE_TEXT_CAP   524288u
  #define SHAPE_CACHE_PROBES     16u
  
-@@ -148,13 +147,17 @@ struct UiText {
+@@ -67,9 +66,13 @@ typedef enum UiOpszBucket {
+     UI_OPSZ_SMALL   = 0u, // < 12.0 pt    -> opsz = 8.0
+     UI_OPSZ_TEXT    = 1u, // 12..<20.0 pt -> opsz = 10.5 (slot->face)
+     UI_OPSZ_DISPLAY = 2u, // >= 20.0 pt   -> opsz = 36.0
+-    UI_OPSZ_COUNT   = 3u,
++    UI_OPSZ_CRISP   = 3u, // Small text on a screen of ordinary density -> Segoe UI, hinted, on whole pixels
++    UI_OPSZ_COUNT   = 4u,
+ } UiOpszBucket;
+ 
++// Marks the id of a face that is drawn on whole pixels.
++#define UI_FACE_CRISP 0x8000u
++
+ typedef struct FaceSlot {
+     WCHAR                  family[FAMILY_CAP];
+     DWRITE_FONT_WEIGHT     weight;
+@@ -148,13 +151,17 @@ struct UiText {
      FaceCacheEntry         face_cache[FACE_ID_CAP];
      uint32_t               face_cache_n;
      uint16_t               next_face_id;
@@ -2538,7 +2582,15 @@ index 4e6658b..8e6c035 100644
      uint32_t               ct_dirty_y0, ct_dirty_y1;
      uint32_t              *ct_mask;
      uint32_t               ct_mask_cap;
-@@ -473,23 +476,53 @@ static uint16_t intern_face(UiText *t, IDWriteFontFace *face, DWRITE_FONT_METRIC
+@@ -468,28 +475,61 @@ static uint16_t intern_face(UiText *t, IDWriteFontFace *face, DWRITE_FONT_METRIC
+     face->lpVtbl->GetMetrics(face, &fm);
+     uint16_t id = t->next_face_id++;
+     if (id == 0u) id = t->next_face_id++;
++    for (uint32_t i = 0u; i < UI_FACE_SLOTS; i++) {
++        if (t->slots[i].set && t->slots[i].opsz_face[UI_OPSZ_CRISP] == face) { id |= UI_FACE_CRISP; break; }
++    }
+     t->face_cache[t->face_cache_n++] = (FaceCacheEntry){ .face = face, .metrics = fm, .id = id };
+     if (out_metrics) *out_metrics = fm;
      return id;
  }
  
@@ -2598,7 +2650,51 @@ index 4e6658b..8e6c035 100644
      t->atlas_full = false;
      clear_face_cache(t);
      for (uint32_t i = 0u; i < UI_FACE_SLOTS; i++) {
-@@ -939,13 +972,18 @@ static bool init_default_sans_slot(UiText *t, uint32_t slot, DWRITE_FONT_WEIGHT
+@@ -642,20 +682,40 @@ static IDWriteFontFace *apply_variable_weight(
+     return var_face;
+ }
+ 
+-static uint32_t slot_opsz_bucket(const FaceSlot *slot, float size_pt) {
++static uint32_t slot_opsz_bucket(const FaceSlot *slot, float size_pt, float scale) {
+     if (!slot || !slot->has_opsz || !isfinite(size_pt)) return UI_OPSZ_TEXT;
++    // A stem is about a pixel wide there. Anywhere but on a pixel it is two grey ones, and looks blurred.
++    if (scale < 1.5f && size_pt * scale < 20.0f && slot->weight >= DWRITE_FONT_WEIGHT_NORMAL) return UI_OPSZ_CRISP;
+     if (size_pt < 12.0f) return UI_OPSZ_SMALL;
+     if (size_pt < 20.0f) return UI_OPSZ_TEXT;
+     return UI_OPSZ_DISPLAY;
+ }
+ 
+-static IDWriteFontFace *slot_face_for_bucket(FaceSlot *slot, uint32_t bucket) {
++// The static Segoe UI, whose hints are made for whole pixels. It has no weight between regular and semibold.
++static IDWriteFontFace *crisp_face(UiText *t, DWRITE_FONT_WEIGHT weight) {
++    static const DWRITE_FONT_WEIGHT k_weights[] = { DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_WEIGHT_BOLD };
++    UINT32 ix = 0u;
++    BOOL there = FALSE;
++    IDWriteFontFamily *family = NULL;
++    IDWriteFont *font = NULL;
++    IDWriteFontFace *face = NULL;
++    DWRITE_FONT_WEIGHT want = k_weights[weight < 500 ? 0 : weight < 700 ? 1 : 2];
++    if (SUCCEEDED(t->sys_col->lpVtbl->FindFamilyName(t->sys_col, L"Segoe UI", &ix, &there)) && there
++        && SUCCEEDED(t->sys_col->lpVtbl->GetFontFamily(t->sys_col, ix, &family))
++        && SUCCEEDED(family->lpVtbl->GetFirstMatchingFont(family, want, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &font))
++        && FAILED(font->lpVtbl->CreateFontFace(font, &face))) face = NULL;
++    DW_RELEASE(font);
++    DW_RELEASE(family);
++    return face;
++}
++
++static IDWriteFontFace *slot_face_for_bucket(UiText *t, FaceSlot *slot, uint32_t bucket) {
+     if (!slot || !slot->face) return NULL;
+     if (!slot->has_opsz || bucket == UI_OPSZ_TEXT || bucket >= UI_OPSZ_COUNT) return slot->face;
+     if (!slot->opsz_tried[bucket]) {
+         slot->opsz_tried[bucket] = true;
+         FLOAT target = (bucket == UI_OPSZ_SMALL) ? 8.0f : 36.0f;
+-        slot->opsz_face[bucket] = create_variable_axis_face(
++        slot->opsz_face[bucket] = bucket == UI_OPSZ_CRISP ? crisp_face(t, slot->weight) : create_variable_axis_face(
+             slot->face, DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE, target, 0.05f
+         );
+     }
+@@ -939,13 +999,18 @@ static bool init_default_sans_slot(UiText *t, uint32_t slot, DWRITE_FONT_WEIGHT
      return init_default_slot(t, slot, L"Segoe UI", L"Arial", weight);
  }
  
@@ -2620,7 +2716,7 @@ index 4e6658b..8e6c035 100644
          ui_text_destroy(t);
          return NULL;
      }
-@@ -1034,6 +1072,7 @@ void ui_text_destroy(UiText *t) {
+@@ -1034,6 +1099,7 @@ void ui_text_destroy(UiText *t) {
      DW_RELEASE(t->analyzer);
      DW_RELEASE(t->sys_col);
      DW_RELEASE(t->factory);
@@ -2628,7 +2724,7 @@ index 4e6658b..8e6c035 100644
      free(t->sc_text);
      free(t->sc_glyphs);
      free(t->sc_entries);
-@@ -1059,6 +1098,9 @@ void ui_text_set_scale(UiText *t, float scale) {
+@@ -1059,6 +1125,9 @@ void ui_text_set_scale(UiText *t, float scale) {
      t->atlas_full = true;
  }
  
@@ -2638,7 +2734,7 @@ index 4e6658b..8e6c035 100644
  void ui_text_begin_frame(UiText *t) {
      if (t && t->atlas_full) forget_glyphs(t);
  }
-@@ -1145,7 +1187,7 @@ bool ui_text_register_face(UiText *t, uint32_t face, const uint8_t *spec, uint64
+@@ -1145,7 +1214,7 @@ bool ui_text_register_face(UiText *t, uint32_t face, const uint8_t *spec, uint64
  static bool ensure_ct_atlas(UiText *t) {
      if (!t) return false;
      if (t->atlas_rgba && t->scratch_rgb) return true;
@@ -2647,7 +2743,7 @@ index 4e6658b..8e6c035 100644
      size_t scratch_bytes = (size_t)GLYPH_MAX_PX * GLYPH_MAX_PX * 3u;
      uint8_t *rgba = t->atlas_rgba ? t->atlas_rgba : calloc(atlas_bytes, 1u);
      uint8_t *scr = t->scratch_rgb ? t->scratch_rgb : malloc(scratch_bytes);
-@@ -1161,8 +1203,8 @@ static bool ensure_ct_atlas(UiText *t) {
+@@ -1161,8 +1230,8 @@ static bool ensure_ct_atlas(UiText *t) {
          // Backfill any already-cached grayscale-only (icon/PUA) rows as neutral R == G == B.
          if (t->shelf_x > 1u || t->shelf_y > 1u || t->shelf_h > 0u) {
              uint32_t used_y = t->shelf_y + t->shelf_h;
@@ -2658,7 +2754,7 @@ index 4e6658b..8e6c035 100644
              for (size_t i = 0u; i < npx; i++) {
                  uint8_t v = t->atlas[i];
                  if (v != 0u) {
-@@ -1174,7 +1216,7 @@ static bool ensure_ct_atlas(UiText *t) {
+@@ -1174,7 +1243,7 @@ static bool ensure_ct_atlas(UiText *t) {
              }
          }
          t->ct_dirty_y0 = 0u;
@@ -2667,7 +2763,7 @@ index 4e6658b..8e6c035 100644
      }
      return true;
  }
-@@ -1188,15 +1230,17 @@ static const GlyphEntry *raster_glyph(
+@@ -1188,15 +1257,17 @@ static const GlyphEntry *raster_glyph(
      uint64_t key = ((uint64_t)(is_icon ? 1u : 0u) << 50) | ((uint64_t)face_id << 34) |
                     ((uint64_t)(em_q4 & 0xFFFFu) << 18) |
                     ((uint64_t)gid << 2) | (uint64_t)(subbin & 3u);
@@ -2689,7 +2785,23 @@ index 4e6658b..8e6c035 100644
          return NULL;
      }
      GlyphEntry *e = &t->glyphs[ix];
-@@ -1311,21 +1355,23 @@ static const GlyphEntry *raster_glyph(
+@@ -1217,12 +1288,13 @@ static const GlyphEntry *raster_glyph(
+     };
+ 
+     IDWriteGlyphRunAnalysis *analysis = NULL;
++    const bool crisp = (face_id & UI_FACE_CRISP) != 0u;
+     HRESULT hr = t->factory->lpVtbl->CreateGlyphRunAnalysis(
+         t->factory,
+         &gr,
+         NULL,
+-        DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
+-        DWRITE_MEASURING_MODE_NATURAL,
++        crisp ? DWRITE_RENDERING_MODE1_GDI_CLASSIC : DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
++        crisp ? DWRITE_MEASURING_MODE_GDI_CLASSIC : DWRITE_MEASURING_MODE_NATURAL,
+         DWRITE_GRID_FIT_MODE_ENABLED,
+         DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+         (FLOAT)(subbin & 3u) * 0.25f,
+@@ -1311,21 +1383,23 @@ static const GlyphEntry *raster_glyph(
      }
      uint32_t uw = (uint32_t)(u_right - u_left);
      uint32_t uh = (uint32_t)(u_bottom - u_top);
@@ -2716,7 +2828,7 @@ index 4e6658b..8e6c035 100644
          if (uw != gw || uh != gh) memset(dst_g, 0, uw);
          if (r >= dy_g && r - dy_g < gh) {
              memcpy(dst_g + dx_g, t->scratch + (size_t)(r - dy_g) * gw, gw);
-@@ -1333,7 +1379,7 @@ static const GlyphEntry *raster_glyph(
+@@ -1333,7 +1407,7 @@ static const GlyphEntry *raster_glyph(
      }
      if (t->atlas_rgba) {
          for (uint32_t r = 0u; r < uh; r++) {
@@ -2725,7 +2837,7 @@ index 4e6658b..8e6c035 100644
              memset(dst_c, 0, (size_t)uw * 4u);
          }
          if (has_ct) {
-@@ -1341,7 +1387,7 @@ static const GlyphEntry *raster_glyph(
+@@ -1341,7 +1415,7 @@ static const GlyphEntry *raster_glyph(
              uint32_t dy_c = (uint32_t)(ct_bounds.top - u_top);
              for (uint32_t r = 0u; r < ch; r++) {
                  const uint8_t *src_c = t->scratch_rgb + (size_t)r * cw * 3u;
@@ -2734,7 +2846,7 @@ index 4e6658b..8e6c035 100644
                  for (uint32_t c = 0u; c < cw; c++) {
                      dst_c[c * 4u + 0u] = src_c[c * 3u + 0u];
                      dst_c[c * 4u + 1u] = src_c[c * 3u + 1u];
-@@ -1352,7 +1398,7 @@ static const GlyphEntry *raster_glyph(
+@@ -1352,7 +1426,7 @@ static const GlyphEntry *raster_glyph(
          } else {
              for (uint32_t r = 0u; r < gh; r++) {
                  const uint8_t *src_g = t->scratch + (size_t)r * gw;
@@ -2743,8 +2855,57 @@ index 4e6658b..8e6c035 100644
                  for (uint32_t c = 0u; c < gw; c++) {
                      uint8_t cov = src_g[c];
                      dst_c[c * 4u + 0u] = cov;
-@@ -1771,7 +1817,7 @@ static void emit_glyph(
-     uint32_t subbin = (uint32_t)floorf((gx - fl) * 4.0f) & 3u;
+@@ -1495,7 +1569,8 @@ static uint32_t shape_utf16(
+ 
+         uint16_t run_face_id = intern_faces ? intern_face(t, run_face, NULL) : 0u;
+         if (intern_faces && run_face_id == 0u) all_interned = false;
+-        float run_em = base_em_px * (isfinite(mapped_scale) && mapped_scale > 0.1f ? mapped_scale : 1.0f);
++        const bool crisp = run_face == slot->opsz_face[UI_OPSZ_CRISP] && slot->opsz_face[UI_OPSZ_CRISP] != NULL;
++        float run_em = (crisp ? roundf(base_em_px) : base_em_px) * (isfinite(mapped_scale) && mapped_scale > 0.1f ? mapped_scale : 1.0f);
+         uint32_t run_em_q4 = quantize_em_q4(run_em);
+         float run_em_quant = (float)run_em_q4 * 0.25f;
+ 
+@@ -1572,7 +1647,12 @@ static uint32_t shape_utf16(
+                     if (FAILED(hrg)) { complete = false; continue; }
+                     if (actual == 0u) continue;
+ 
+-                    HRESULT hrp = t->analyzer->lpVtbl->GetGlyphPlacements(
++                    HRESULT hrp = crisp ? t->analyzer->lpVtbl->GetGdiCompatibleGlyphPlacements(
++                        t->analyzer, wstr + rstart, t->sh_cmap, t->sh_tprops, rlen,
++                        t->sh_gids, t->sh_gprops, actual, run_face, run_em_quant, 1.0f, NULL, FALSE,
++                        FALSE, FALSE, &sink.runs[si].sa, L"", NULL, NULL, 0u,
++                        t->sh_advs, t->sh_offs
++                    ) : t->analyzer->lpVtbl->GetGlyphPlacements(
+                         t->analyzer, wstr + rstart, t->sh_cmap, t->sh_tprops, rlen,
+                         t->sh_gids, t->sh_gprops, actual, run_face, run_em_quant,
+                         FALSE, FALSE, &sink.runs[si].sa, L"", NULL, NULL, 0u,
+@@ -1693,7 +1773,7 @@ static uint32_t shape_cached_opsz(
+     uint32_t wlen = 0u;
+     if (!utf8_to_utf16_buf(utf8, utf8_len, t->u16_buf, t->u16_cap, &wlen) || wlen == 0u) return 0u;
+ 
+-    IDWriteFontFace *primary_face = slot_face_for_bucket(&t->slots[face_slot], bucket);
++    IDWriteFontFace *primary_face = slot_face_for_bucket(t, &t->slots[face_slot], bucket);
+     float tw = 0.0f;
+     bool all_interned = false;
+     bool complete = false;
+@@ -1747,7 +1827,7 @@ static uint32_t shape_cached(
+     uint32_t bucket = UI_OPSZ_TEXT;
+     if (t && face_slot < UI_FACE_SLOTS && t->slots[face_slot].set && t->scale > 0.0f) {
+         float pt = roundf((em_px / t->scale) * 16.0f) / 16.0f;
+-        bucket = slot_opsz_bucket(&t->slots[face_slot], pt);
++        bucket = slot_opsz_bucket(&t->slots[face_slot], pt, t->scale);
+     }
+     return shape_cached_opsz(t, face_slot, utf8, utf8_len, em_px, bucket, out_glyphs, out_width_px);
+ }
+@@ -1767,11 +1847,12 @@ static void emit_glyph(
+     uint32_t em_q4, uint16_t gid, float gx, float base_px, float dy, bool is_icon
+ ) {
+     if (em->n >= em->cap || !isfinite(gx) || !isfinite(base_px) || !isfinite(dy)) return;
+-    float fl = floorf(gx);
+-    uint32_t subbin = (uint32_t)floorf((gx - fl) * 4.0f) & 3u;
++    const bool crisp = (face_id & UI_FACE_CRISP) != 0u;
++    float fl = crisp ? roundf(gx) : floorf(gx);
++    uint32_t subbin = crisp ? 0u : (uint32_t)floorf((gx - fl) * 4.0f) & 3u;
      const GlyphEntry *e = raster_glyph(t, face, face_id, em_q4, gid, subbin, is_icon);
      if (!e || e->w == 0u || e->h == 0u) return;
 -    float inv = 1.0f / (float)UI_ATLAS_DIM;
@@ -2752,7 +2913,42 @@ index 4e6658b..8e6c035 100644
      uint32_t out_ix = em->n++;
      GlyphInst *g = &em->out[out_ix];
      float snap_y = roundf(base_px - dy);
-@@ -2070,8 +2116,8 @@ static uint32_t text_shape_impl(
+@@ -1823,7 +1904,7 @@ static void emit_line(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *utf
+     float sc = t->scale;
+     float size_pt = (float)tr->size_milli / 16.0f;
+     if (size_pt < 6.0f) size_pt = 6.0f;
+-    uint32_t bucket = slot_opsz_bucket(slot, size_pt);
++    uint32_t bucket = slot_opsz_bucket(slot, size_pt, sc);
+     float box_x = tr->rect[0] * sc, box_w = tr->rect[2] * sc;
+     float tw = 0.0f;
+     const ShapedGlyph *glyphs = NULL;
+@@ -1833,7 +1914,7 @@ static void emit_line(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *utf
+     float ell_adv = 0.0f;
+     IDWriteFontFace *ell_face = slot->face;
+     if (tw > (tr->rect[2] + 1.0f) * sc && tr->rect[2] > 20.0f) {
+-        ell_face = slot_face_for_bucket(slot, bucket);
++        ell_face = slot_face_for_bucket(t, slot, bucket);
+         UINT32 cp = 0x2026u;
+         if (SUCCEEDED(ell_face->lpVtbl->GetGlyphIndices(ell_face, &cp, 1u, &ell_gid)) && ell_gid != 0u) {
+             DWRITE_GLYPH_METRICS gm;
+@@ -1841,6 +1922,7 @@ static void emit_line(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *utf
+             if (SUCCEEDED(ell_face->lpVtbl->GetDesignGlyphMetrics(ell_face, &ell_gid, 1u, &gm, FALSE))) {
+                 float du = slot->metrics.designUnitsPerEm > 0u ? (float)slot->metrics.designUnitsPerEm : 2048.0f;
+                 ell_adv = (float)gm.advanceWidth * em_px / du;
++                if (bucket == UI_OPSZ_CRISP) ell_adv = ceilf(ell_adv);
+             }
+         }
+         float w = 0.0f;
+@@ -1865,7 +1947,7 @@ static void emit_line(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *utf
+         float pen = ox;
+         for (uint32_t i = 0u; i < keep; i++) pen += glyphs[i].adv;
+         uint16_t ell_fid = (ell_face == slot->face) ? slot->face_id : intern_face(t, ell_face, NULL);
+-        emit_glyph(t, em, ell_face, ell_fid, quantize_em_q4(em_px), ell_gid, pen, base, 0.0f, em->is_icon);
++        emit_glyph(t, em, ell_face, ell_fid, quantize_em_q4((ell_fid & UI_FACE_CRISP) ? roundf(em_px) : em_px), ell_gid, pen, base, 0.0f, em->is_icon);
+     }
+ }
+ 
+@@ -2070,8 +2152,8 @@ static uint32_t text_shape_impl(
  bool ui_text_take_dirty(UiText *t, uint32_t *y0, uint32_t *y1) {
      if (!t || t->dirty_y1 <= t->dirty_y0) return false;
      *y0 = t->dirty_y0;
@@ -2763,7 +2959,7 @@ index 4e6658b..8e6c035 100644
      t->dirty_y1 = 0u;
      return true;
  }
-@@ -2080,19 +2126,21 @@ const uint8_t *ui_text_atlas(const UiText *t) {
+@@ -2080,19 +2162,21 @@ const uint8_t *ui_text_atlas(const UiText *t) {
      return t ? t->atlas : NULL;
  }
  
@@ -2788,7 +2984,7 @@ index 4e6658b..8e6c035 100644
      if (y0 < t->dirty_y0) t->dirty_y0 = y0;
      if (y1 > t->dirty_y1) t->dirty_y1 = y1;
  }
-@@ -2105,7 +2153,7 @@ void ui_text_set_cleartype(UiText *t, bool enabled) {
+@@ -2105,7 +2189,7 @@ void ui_text_set_cleartype(UiText *t, bool enabled) {
          t->atlas_rgba = NULL;
          free(t->scratch_rgb);
          t->scratch_rgb = NULL;
@@ -2797,7 +2993,7 @@ index 4e6658b..8e6c035 100644
          t->ct_dirty_y1 = 0u;
      }
      // Re-rasterize cached glyphs when the atlas is non-empty so no entry keeps an empty
-@@ -2122,15 +2170,15 @@ const uint8_t *ui_text_atlas_rgba(const UiText *t) {
+@@ -2122,15 +2206,15 @@ const uint8_t *ui_text_atlas_rgba(const UiText *t) {
  bool ui_text_take_dirty_rgba(UiText *t, uint32_t *y0, uint32_t *y1) {
      if (!t || !t->atlas_rgba || t->ct_dirty_y1 <= t->ct_dirty_y0) return false;
      *y0 = t->ct_dirty_y0;
@@ -2816,6 +3012,24 @@ index 4e6658b..8e6c035 100644
      if (y0 < t->ct_dirty_y0) t->ct_dirty_y0 = y0;
      if (y1 > t->ct_dirty_y1) t->ct_dirty_y1 = y1;
  }
+@@ -2181,7 +2265,7 @@ float ui_text_measure(
+     float width_px = 0.0f;
+     if (!release_temp) {
+         const ShapedGlyph *glyphs = NULL;
+-        uint32_t bucket = slot_opsz_bucket(&t->slots[fslot], pt);
++        uint32_t bucket = slot_opsz_bucket(&t->slots[fslot], pt, sc);
+         (void)shape_cached_opsz(t, fslot, text, (uint32_t)text_len, em_px, bucket, &glyphs, &width_px);
+     } else {
+         if (ensure_u16_scratch(t, (uint32_t)text_len + 1u)) {
+@@ -2284,7 +2368,7 @@ uint64_t ui_text_field_offsets(
+     uint32_t fslot = (face < UI_FACE_SLOTS && t->slots[face].set) ? face : 0u;
+     if (!t->slots[fslot].set || !t->slots[fslot].face) return 0uLL;
+ 
+-    uint32_t bucket = slot_opsz_bucket(&t->slots[fslot], pt);
++    uint32_t bucket = slot_opsz_bucket(&t->slots[fslot], pt, sc);
+     const ShapedGlyph *glyphs = NULL;
+     float width_px = 0.0f;
+     uint32_t n = shape_cached_opsz(t, fslot, text, (uint32_t)text_len, em_px, bucket, &glyphs, &width_px);
 diff --git a/pkg/ui/win/ui_win.h b/pkg/ui/win/ui_win.h
 index 3c27340..12380ad 100644
 --- a/pkg/ui/win/ui_win.h

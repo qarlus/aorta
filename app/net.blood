@@ -162,12 +162,13 @@ fn blue_row(mut v: ui.View<Msg>, s: State, i: u64) -> bool {
 fn pass_field(mut v: ui.View<Msg>, s: State, hint: str, w: f32) {
     let empty = s.pass.len() == 0
     let hide = !empty && !s.pass_shown
+    // Hidden, every letter is as wide as any other: the dots stand evenly, and don't tell an i from a W.
+    let font = if hide { ui.Font.sized(12.0, ui.FACE_MONO) } else { ui.Font.sized(12.5, 0u8) }
     v.stack("box", ui.Box { w: .Fixed(w), h: .Fixed(34.0) }) { mut v =>
-        let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(tone(s, 30u8)), hover_bg: .Some(tone(s, 38u8)), pressed_bg: .Some(tone(s, 38u8)), color: .Some(if hide { ui.Color.clear() } else { pen(s, if empty { 0.5 } else { 0.97 }) }), caret_ink: .Some(pen(s, 1.0)), font: ui.Font.sized(12.5, 0u8), pad: ui.Insets.xy(INSET, 8.0) })
+        let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(tone(s, 30u8)), hover_bg: .Some(tone(s, 38u8)), pressed_bg: .Some(tone(s, 38u8)), color: .Some(if hide { ui.Color.clear() } else { pen(s, if empty { 0.5 } else { 0.97 }) }), caret_ink: .Some(pen(s, 1.0)), font, pad: ui.Insets.xy(INSET, 8.0) })
         v.field("pass", hint, s.pass, ui.FieldSpec { w: .Fixed(w), h: .Fixed(34.0), style: look }) { move text => .Pass { text: move text } }
         v.on_key(.Enter, ui.Mods {}, .PassGo)
         if hide {
-            let font = ui.Font.sized(13.0, 0u8)
             let at: u64 = 0
             let from: f32 = 0.0
             let bytes = std.bytes.of_str(s.pass)
@@ -176,7 +177,7 @@ fn pass_field(mut v: ui.View<Msg>, s: State, hint: str, w: f32) {
                 // To the end of the letter.
                 while at < bytes.len() && (bytes[at] & 192u8) == 128u8 { at += 1 }
                 let to = v.measure_text(s.pass[0..at], font)
-                let x = INSET + (from + to) / 2.0 - 2.5
+                let x = std.f32.round(INSET + (from + to) / 2.0 - 2.5)
                 from = to
                 if x > w - 16.0 { break }
                 v.col_ix(at, ui.Box { w: .Fixed(w), h: .Fixed(34.0), justify: .Center, pad: ui.Insets { left: x, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v => v.rect("d", ui.Box { w: .Fixed(5.0), h: .Fixed(5.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(pen(s, 0.95)) }) }) }
