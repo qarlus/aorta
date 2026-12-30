@@ -69,8 +69,11 @@ float bar_frame(uint64_t host, uint32_t tall) {
 
 // An open panel takes the keyboard; a closed one gives it back to whoever had it.
 void bar_keyboard(uint32_t on) {
-    if (!g_me || g_open == (on != 0)) return;
+    if (!g_me) return;
     LONG_PTR ex = GetWindowLongPtrW(g_me, GWL_EXSTYLE);
+    // `fronted` may have closed it already. Even then a click on the bar must not take the keyboard from the window in use.
+    if (!on && !(ex & WS_EX_NOACTIVATE)) (void)SetWindowLongPtrW(g_me, GWL_EXSTYLE, ex |= WS_EX_NOACTIVATE);
+    if (g_open == (on != 0)) return;
     g_open = on != 0;
     g_left = 0;
     if (on) {
@@ -84,7 +87,6 @@ void bar_keyboard(uint32_t on) {
         (void)SetForegroundWindow(g_me);
         (void)SetFocus(g_me);
     } else {
-        (void)SetWindowLongPtrW(g_me, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE);
         if (GetForegroundWindow() == g_me && g_before && g_before != g_me && IsWindow(g_before)) (void)SetForegroundWindow(g_before);
     }
 }

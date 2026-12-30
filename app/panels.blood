@@ -257,12 +257,12 @@ fn tray(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape) {
             }
         }
         // The icons belong to their programs; the arrow is where this pill can be held.
-        let look = v.style(ui.Style { opacity: 0.8, corners: .Circle, hover_bg: .Some(pen(s, 0.16)), pressed_bg: .Some(pen(s, 0.26)) })
+        let look = v.style(ui.Style { corners: .Circle, hover_bg: .Some(pen(s, 0.16)), pressed_bg: .Some(pen(s, 0.26)) })
         v.row("more", ui.Box { w: .Fixed(even(s, 26.0)), h: .Fixed(even(s, 26.0)), align: .Center, justify: .Center, style: look }) { mut v =>
             v.on_click(.Show { panel: .Tray })
             grab(mut v, s, p, .Show { panel: .Tray })
             v.describe_click_label("All icons")
-            sign(mut v, "i", if s.bottom { "chevron.up" } else { "chevron.down" }, even(s, 10.0), pen(s, 1.0))
+            sign(mut v, "i", if s.bottom { "chevron.up" } else { "chevron.down" }, even(s, 10.0), pen(s, 0.5))
         }
     }, { mut v, q => tray_panel(mut v, s, q) })
 }

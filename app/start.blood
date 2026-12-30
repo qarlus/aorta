@@ -311,15 +311,16 @@ fn task_button(mut v: ui.View<Msg>, s: State, i: u64) {
     let id = t.id
     let on = t.active != 0u32
     let w = task_wide(s)
-    let h = even(s, 36.0)
+    // As wide as it is high, and as round as the end of the pill it is in.
+    let h = w
     let icon = even(s, 26.0)
     let middle = if has(s, P_MIDDLE) { 3u32 } else { 1u32 }
-    let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(if on { pen(s, 0.12) } else { ui.Color.clear() }), hover_bg: .Some(pen(s, 0.17)), pressed_bg: .Some(pen(s, 0.26)) })
+    let look = v.style(ui.Style { radius: z(s, 13.0), corners: .Squircle, bg: .Some(if on { tone(s, 36u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, if on { 50u8 } else { 42u8 })), pressed_bg: .Some(tone(s, 62u8)) })
     // The mark: none for a pin that isn't running, a dot for an open app, a line for the one in use.
     let mark = v.spring("mark.${id}", if on { 14.0 } else if t.windows > 1u32 { 10.0 } else if t.windows > 0u32 { 4.0 } else { 0.0 }, motion.REFLOW)
     v.stack_at("task", id.to_u64(), ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
         v.row("b", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center }) { mut v =>
-            v.row("in", ui.Box { w: .Fixed(w - 3.0), h: .Fixed(h), justify: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: z(s, 4.0), bottom: 0.0 }, style: look }) { mut v =>
+            v.row("in", ui.Box { w: .Fixed(w), h: .Fixed(h), justify: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: z(s, 4.0), bottom: 0.0 }, style: look }) { mut v =>
                 v.on_click(.Task { id, what: 0u32, ix: 0 })
                 v.on_drag { ev =>
                     match ev.kind {
@@ -347,7 +348,7 @@ fn task_button(mut v: ui.View<Msg>, s: State, i: u64) {
             }
         }
         v.col("m", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .End, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: 1.0 } }) { mut v =>
-            v.rect("d", ui.Box { w: .Fixed(mark), h: .Fixed(3.0), style: v.style(ui.Style { radius: 1.5, bg: .Some(if t.asks != 0u32 { orange(s) } else if on { pen(s, 0.95) } else { pen(s, 0.5) }) }) })
+            v.rect("d", ui.Box { w: .Fixed(mark), h: .Fixed(3.0), style: v.style(ui.Style { radius: 1.5, bg: .Some(if t.asks != 0u32 { orange(s) } else if on { accent(s) } else { pen(s, 0.45) }) }) })
         }
     }
 }

@@ -46,7 +46,7 @@ fn rest_of(mut v: ui.View<Msg>, s: State, k: u64) -> f32 {
     }
     if k == B_MUSIC {
         let (title, artist, art) = song_widths(mut v, s)
-        return art + title + artist + z(s, 8.0) + even(s, 26.0) + 2.0 * z(s, if art > 0.0 { 10.0 } else { 14.0 })
+        return (if art > 0.0 { art } else { z(s, 14.0) }) + title + artist + z(s, 6.0) + disc(s) + 2.0 * DISC_IN
     }
     if k == B_TRAY {
         let few = few_icons(s)
@@ -170,12 +170,13 @@ fn pill(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape) {
     if p.pill == B_START {
         island(mut v, s, p, sh, base(s), { mut v => squares(mut v, s, z(s, 7.0)) }, { mut v, q => start_panel(mut v, s, q) })
     } else if p.pill == B_APPS { tasks(mut v, s, sh.w) } else if p.pill == B_MUSIC {
-        let (title, artist, _art) = song_widths(mut v, s)
+        let (title, artist, art) = song_widths(mut v, s)
+        let lead = if art > 0.0 { 0.0 } else { z(s, 14.0) }
         island(mut v, s, p, sh, if s.open == .Music { tint(s, s.sys.accent, 0.3) } else { base(s) }, { mut v =>
-            if !s.cover.is_none() { v.image_styled("cover", ui.Size { w: even(s, 26.0), h: even(s, 26.0) }, s.cover, v.style(ui.Style { radius: 8.0 })) }
-            v.row("title", ui.Box { w: .Fixed(title) }) { mut v => line(mut v, "t", s.title, type_pt(s), ui.FACE_SEMIBOLD, pen(s, 0.95)) }
-            if s.artist.len() > 0 { v.row("artist", ui.Box { w: .Fixed(artist - z(s, 8.0)) }) { mut v => line(mut v, "t", s.artist, type_pt(s), 0u8, pen(s, 0.55)) } }
-            glyph(mut v, s, "play", if s.sys.playing != 0u32 { "pause.fill" } else { "play.fill" }, "Play or pause", even(s, 26.0), even(s, 13.0), 1.0, .Media { button: 1u32 })
+            if !s.cover.is_none() { v.row("cover", ui.Box { w: .Fixed(disc(s)), h: .Fixed(disc(s)), style: v.style(ui.Style { corners: .Circle, clip_children: true }) }) { mut v => v.image("i", ui.Size { w: disc(s), h: disc(s) }, s.cover) } }
+            v.row("title", ui.Box { w: .Fixed(title + lead), pad: ui.Insets { left: lead, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v => line(mut v, "t", s.title, type_pt(s), ui.FACE_SEMIBOLD, pen(s, 0.95)) }
+            if artist > 0.0 { v.row("artist", ui.Box { w: .Fixed(artist - z(s, 8.0)) }) { mut v => line(mut v, "t", s.artist, type_pt(s), 0u8, pen(s, 0.55)) } }
+            glyph(mut v, s, "play", if s.sys.playing != 0u32 { "pause.fill" } else { "play.fill" }, "Play or pause", disc(s), even(s, 13.0), 0.95, .Media { button: 1u32 })
         }, { mut v, q => music_panel(mut v, s, q) })
     } else if p.pill == B_AI { island(mut v, s, p, sh, base(s), { mut v => ai_pill(mut v, s) }, { mut v, q => ai_panel(mut v, s, q) }) } else if p.pill == B_T3 { island(mut v, s, p, sh, base(s), { mut v => t3_pill(mut v, s) }, { mut v, q => t3_panel(mut v, s, q) }) } else if p.pill == B_TALK { island(mut v, s, p, sh, base(s), { mut v =>
         let w = voice_parts(mut v, s)
@@ -187,7 +188,7 @@ fn pill(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape) {
                     if far_sign(s) { door(mut v, s, p, "far", "Servers", .Open { to: .Far }) { mut v => rack(mut v, even(s, 16.0), far_color(s)) } }
                     door(mut v, s, p, "net", "Network", .Open { to: .Wifi }) { mut v => sign(mut v, "i", net_icon(s), even(s, 16.0), pen(s, 0.95)) }
                     if s.sys.has_sound != 0u32 { door(mut v, s, p, "vol", "Sound", .Open { to: .Sound }) { mut v => sign(mut v, "i", speaker(s.sys), even(s, 16.0), pen(s, 0.95)) } }
-                    door(mut v, s, p, "more", "All controls", .Show { panel: .Controls }) { mut v => sign(mut v, "i", if s.bottom { "chevron.up" } else { "chevron.down" }, even(s, 10.0), pen(s, 0.8)) }
+                    door(mut v, s, p, "more", "All controls", .Show { panel: .Controls }) { mut v => sign(mut v, "i", if s.bottom { "chevron.up" } else { "chevron.down" }, even(s, 10.0), pen(s, 0.5)) }
                 }
             }
             if sky_width(mut v, s) > 0.0 { sky_door(mut v, s, p) }
@@ -274,9 +275,15 @@ fn clock_widths(mut v: ui.View<Msg>, s: State) -> (f32, f32) {
     let date: f32 = if has(s, P_DATE) || due { wide(mut v, s, date_text(s), if due { 200.0 } else { 90.0 }) } else { -z(s, 8.0) }
     (wide_time(mut v, s, s.clock, 90.0), date)
 }
+const TITLE_MOST: f32 = 180.0
+/// The cover and the button at the ends of the song's pill, as round as it is and as far from its edge all around.
+const DISC_IN: f32 = 4.0
+fn disc(s: State) -> f32 { pill_high(s) - 2.0 * DISC_IN }
 fn song_widths(mut v: ui.View<Msg>, s: State) -> (f32, f32, f32) {
-    let artist: f32 = if s.artist.len() > 0 { wide(mut v, s, s.artist, 130.0) + z(s, 8.0) } else { 0.0 }
-    (wide(mut v, s, s.title, 190.0), artist, if s.cover.is_none() { 0.0 } else { even(s, 26.0) + z(s, 8.0) })
+    let title = wide(mut v, s, s.title, TITLE_MOST)
+    // A long title is enough to know it by. Who made it is in the panel.
+    let artist: f32 = if s.artist.len() > 0 && title < TITLE_MOST { wide(mut v, s, s.artist, 100.0) + z(s, 8.0) } else { 0.0 }
+    (title, artist, if s.cover.is_none() { 0.0 } else { disc(s) + z(s, 8.0) })
 }
 
 // ---- The order ----

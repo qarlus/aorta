@@ -1995,7 +1995,7 @@ index 5f54b87..2187d7d 100644
          return 0uLL;
      }
 diff --git a/pkg/ui/win/shell_win.c b/pkg/ui/win/shell_win.c
-index a3c1740..d8b855a 100644
+index a3c1740..bc43ba9 100644
 --- a/pkg/ui/win/shell_win.c
 +++ b/pkg/ui/win/shell_win.c
 @@ -512,6 +512,7 @@ typedef struct WinShell {
@@ -2187,6 +2187,17 @@ index a3c1740..d8b855a 100644
      }
      return drain_inbox(s, ev_buf, ev_cap);
  }
+@@ -4471,8 +4532,8 @@ static const WinIconMap k_win_icon_map[] = {
+     { "bubble.left.fill",           "\xEE\xA2\xBD", "\xE2\x80\xA2", true }, // E8BD Message / •
+     { "info.circle",                "\xEE\xA5\x86", "i", true },               // E946 Info / i
+     { "exclamationmark.triangle",   "\xEE\x9E\xBA", "!", true },               // E7BA Warning / !
+-    { "play.fill",                  "\xEE\x9D\xA8", "\xE2\x96\xB8", true }, // E768 Play / ▸
+-    { "pause.fill",                 "\xEE\x9D\xA9", "=", true },               // E769 Pause / =
++    { "play.fill",                  "\xEF\x96\xB0", "\xE2\x96\xB8", true }, // F5B0 PlaySolid / ▸
++    { "pause.fill",                 "\xEF\xA2\xAE", "=", true },               // F8AE PauseBold / =
+     { "stop.fill",                  "\xEE\x9C\x9A", "\xE2\x96\xA0", true }, // E71A Stop / ■
+     { "ellipsis",                   "\xEE\x9C\x92", "\xE2\x80\xA6", true }, // E712 More / …
+     { "line.3.horizontal",          "\xEE\x9C\x80", "=", true },               // E700 GlobalNavButton / =
 @@ -4543,6 +4604,12 @@ static const WinIconMap k_win_icon_map[] = {
      { "memorychip",                               "\xEE\xBA\xA1", "#",            true }, // EEA1 CPU (Fluent) / #
      { "circle.lefthalf.filled",                   "\xEE\x9E\xA1", "\xE2\x97\x90", true }, // E7A1 Contrast (Fluent) / ◐
@@ -2210,8 +2221,8 @@ index a3c1740..d8b855a 100644
 +    { "speaker",                                  "\xEE\xA6\x92", ")",            true }, // E992 Volume0 / )
 +    { "speaker.wave.1",                           "\xEE\xA6\x93", ")",            true }, // E993 Volume1 / )
 +    { "speaker.wave.3",                           "\xEE\xA6\x95", ")",            true }, // E995 Volume3 / )
-+    { "backward.fill",                            "\xEE\xA2\x92", "<",            true }, // E892 Previous / <
-+    { "forward.fill",                             "\xEE\xA2\x93", ">",            true }, // E893 Next / >
++    { "backward.fill",                            "\xEF\xA2\xAC", "<",            true }, // F8AC PreviousSolid / <
++    { "forward.fill",                             "\xEF\xA2\xAD", ">",            true }, // F8AD NextSolid / >
 +    { "music.note",                               "\xEE\xB1\x8F", "*",            true }, // EC4F MusicNote / *
 +    { "headphones",                               "\xEE\x9F\xB6", "*",            true }, // E7F6 Headphone / *
  };
