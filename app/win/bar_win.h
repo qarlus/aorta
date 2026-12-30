@@ -244,7 +244,7 @@ uint32_t aorta_ai_ended(uint32_t k, const uint8_t *text, size_t text_n, int32_t 
 uint32_t aorta_ai_tokens(const uint8_t *text, size_t text_n, int64_t now, BarUsage *u);
 size_t aorta_ai_key(const uint8_t *text, size_t text_n, uint8_t *out, size_t cap);
 // Same layout as `aorta.Agent` and `aorta.Site`, see agents.blood: a thread of T3 Code, and a computer that has some.
-typedef struct BarAgent { int64_t since; uint32_t site, phase, fresh, helpers; uint32_t maker; char id[96], title[120], project[48], model[40]; } BarAgent;
+typedef struct BarAgent { int64_t since; uint32_t site, phase, fresh, helpers, maker, depth; char id[96], title[120], project[48], model[40]; } BarAgent;
 typedef struct BarSite { uint32_t state, n; char id[64], name[48]; } BarSite;
 size_t aorta_t3_ask(uint8_t *out, size_t cap);
 // Same layout as `aorta.TaskSource` and `aorta.Result`, see tasks.blood: whose to-do list it is, and a thread whose work is over.

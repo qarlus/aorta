@@ -5,9 +5,10 @@ namespace aorta
 
 /// Same layout as `BarAgent` in `win/bar_win.h`. `since`: when its work began, or was over, in seconds since 1970. `site`: 0 for
 /// this PC, or one more than its place among the servers. `fresh`: it has ended and nobody has looked since.
-/// `maker`: whose model it is, by its place in `LOGOS`.
+/// `maker`: whose model it is, by its place in `LOGOS`. `depth`: 0 for a thread of the user's; a helper at work, or one that
+/// waits, comes after its thread and has 1, and one of its own 2.
 @repr(C) @derive(Copy, Eq)
-pub struct Agent { since: i64 = 0, site: u32 = 0, phase: u32 = 0, fresh: u32 = 0, helpers: u32 = 0, maker: u32 = 0, id: [u8; 96] = [0u8; 96], title: [u8; 120] = [0u8; 120], project: [u8; 48] = [0u8; 48], model: [u8; 40] = [0u8; 40] }
+pub struct Agent { since: i64 = 0, site: u32 = 0, phase: u32 = 0, fresh: u32 = 0, helpers: u32 = 0, maker: u32 = 0, depth: u32 = 0, id: [u8; 96] = [0u8; 96], title: [u8; 120] = [0u8; 120], project: [u8; 48] = [0u8; 48], model: [u8; 40] = [0u8; 40] }
 /// Same layout as `BarSite`: a computer with T3 Code.
 @repr(C) @derive(Copy)
 pub struct Site { state: u32 = 0, n: u32 = 0, id: [u8; 64] = [0u8; 64], name: [u8; 48] = [0u8; 48] }
@@ -39,6 +40,8 @@ const T3_ASK: str = "SELECT json_object('projects', json('[]'), 'threads', json_
  'modelSelection', json(json_extract(t.payload_json, '$.modelSelection')), 'updatedAt', t.updated_at, 'settledAt', json_extract(t.payload_json, '$.settledAt'), 'snoozedUntil', json_extract(t.payload_json, '$.snoozedUntil'),
  'lastResultAt', json_extract(t.payload_json, '$.lastResultAt'), 'lastVisitedAt', json_extract(t.payload_json, '$.lastVisitedAt'),
  'lineage', json_object('parentThreadId', json_extract(t.payload_json, '$.lineage.parentThreadId'), 'relationshipToParent', json_extract(t.payload_json, '$.lineage.relationshipToParent')),
+ 'activityRunStatus', CASE WHEN json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent' THEN (SELECT CASE n.status WHEN 'pending' THEN 'starting' ELSE n.status END FROM orchestration_v2_projection_nodes n WHERE n.thread_id = t.thread_id AND n.status IN ('pending', 'starting', 'running', 'waiting') AND n.kind = 'root_turn' AND n.run_id IS NULL ORDER BY n.started_at DESC LIMIT 1) END,
+ 'activityRunStartedAt', (SELECT s.started_at FROM orchestration_v2_projection_subagents s WHERE s.child_thread_id = t.thread_id AND s.status IN ('pending', 'starting', 'running', 'waiting') ORDER BY s.started_at DESC LIMIT 1),
  'status', r.status, 'latestRunRequestedAt', r.requested_at, 'latestRunCompletedAt', r.completed_at,
  'queued', json(CASE WHEN EXISTS (SELECT 1 FROM orchestration_v2_projection_runs q WHERE q.thread_id = t.thread_id AND q.status = 'queued') THEN 'true' ELSE 'false' END),
  'pendingRuntimeRequest', json_object('kind', (SELECT q.kind FROM orchestration_v2_projection_runtime_requests q WHERE q.thread_id = t.thread_id AND q.status = 'pending' ORDER BY q.created_at DESC LIMIT 1)),
@@ -99,7 +102,22 @@ fn model_name(model: str) -> str {
 
 fn one_line(t: str) -> str { t.replace("\r", " ").replace("\n", " ").trim().clone() }
 
-/// The threads the user has started, those that wait first. When a helper of one waits, the thread does. Nothing: this isn't a list of threads.
+/// Whether somebody is at it, or would be if the user answered.
+fn g_busy(p: u32) -> bool { g_waits(p) || p == G_WORKING }
+/// The helpers of thread `id` that are, and theirs. One that is over itself is left out, not what it has started. `left`: against circles.
+fn helpers_of(all: Vec<Thread>, id: str, depth: u32, left: u32, mut out: Vec<Agent>) {
+    if left == 0u32 { return }
+    let found: Vec<Agent> = []
+    for t in all { if t.parent == id && t.id != id { found.push(t.a) } }
+    g_sort(mut found)
+    for a in found {
+        let busy = g_busy(a.phase)
+        if busy { let b = a; b.depth = depth; out.push(b) }
+        helpers_of(all, name_of(a.id), if busy { depth + 1u32 } else { depth }, left - 1u32, mut out)
+    }
+}
+
+/// The threads the user has started, those that wait first, each with its helpers after it. When a helper of one waits, the thread does. Nothing: this isn't a list of threads.
 fn threads_in(text: [u8], now: i64) -> Option<Vec<Agent>> {
     let c = std.json.Cursor.new(text)
     let names: Vec<(str, str)> = []
@@ -142,7 +160,7 @@ fn threads_in(text: [u8], now: i64) -> Option<Vec<Agent>> {
         all.push(Thread { a, id: id.clone(), parent: move parent, settled: text_in(t, "settledAt").len() > 0, snoozed: time_in(t, "snoozedUntil") > now, moved })
     }
     for i in 0..all.len() {
-        if all[i].parent.len() == 0 || (!g_waits(all[i].a.phase) && all[i].a.phase != G_WORKING) { continue }
+        if all[i].parent.len() == 0 || !g_busy(all[i].a.phase) { continue }
         let top = i
         // Helpers can have helpers. Not more often than there are threads, whatever is written there.
         for _turn in 0..all.len() {
@@ -156,13 +174,22 @@ fn threads_in(text: [u8], now: i64) -> Option<Vec<Agent>> {
             if g_waits(all[i].a.phase) { all[top].a.phase = all[i].a.phase; all[top].a.since = all[i].a.since } else { all[top].a.helpers += 1u32 }
         }
     }
-    let out: Vec<Agent> = []
+    let heads: Vec<Agent> = []
     for t in all {
         if t.parent.len() > 0 || t.a.phase == 0u32 { continue }
-        if g_waits(t.a.phase) { if now - t.moved > G_WAITED { continue } } else if now - t.moved > G_KEPT || t.snoozed || (t.settled && t.a.phase > G_WORKING) { continue }
-        out.push(t.a)
+        if g_waits(t.a.phase) { if now - t.moved > G_WAITED { continue } } else if now - t.moved > G_KEPT || t.snoozed || (t.settled && t.a.phase > G_WORKING) {
+            let busy: Vec<Agent> = []
+            helpers_of(all, t.id, 1u32, 8u32, mut busy)
+            if busy.len() == 0 { continue }
+        }
+        heads.push(t.a)
     }
-    g_sort(mut out)
+    g_sort(mut heads)
+    let out: Vec<Agent> = []
+    for a in heads {
+        out.push(a)
+        helpers_of(all, name_of(a.id), 1u32, 8u32, mut out)
+    }
     .Some(out)
 }
 
@@ -173,6 +200,22 @@ fn g_sort(mut v: Vec<Agent>) {
         let k = i
         while k > 0 && (g_rank(v[k]) < g_rank(v[k - 1]) || (g_rank(v[k]) == g_rank(v[k - 1]) && v[k].since > v[k - 1].since)) { v.swap(k, k - 1); k -= 1 }
     }
+}
+
+/// Lists of several computers as one: the threads as `g_sort` has them, each with its helpers.
+fn g_merged(all: Vec<Agent>) -> Vec<Agent> {
+    let heads: Vec<Agent> = []
+    for a in all { if a.depth == 0u32 { heads.push(a) } }
+    g_sort(mut heads)
+    let out: Vec<Agent> = []
+    for h in heads {
+        out.push(h)
+        let mine = false
+        for a in all {
+            if a.depth == 0u32 { mine = a.site == h.site && a.id == h.id } else if mine { out.push(a) }
+        }
+    }
+    out
 }
 
 /// `t` for the inside of an address.
@@ -429,9 +472,21 @@ test "a helper speaks through its thread" {
     let under = ",\"lineage\":{\"parentThreadId\":\"a\",\"relationshipToParent\":\"subagent\"}"
     let deep = ",\"lineage\":{\"parentThreadId\":\"b\",\"relationshipToParent\":\"subagent\"},\"pendingRuntimeRequest\":{\"kind\":\"command\"}"
     let v = some_threads([a_thread("a", ",\"status\":\"running\""), a_thread("b", ",\"status\":\"running\"${under}"), a_thread("c", ",\"status\":\"running\"${deep}")])
-    assert v.len() == 1 && v[0].phase == G_APPROVAL && name_of(v[0].project) == "Shop"
+    assert ids(v) == "abc" && v[0].phase == G_APPROVAL && name_of(v[0].project) == "Shop" && v[1].phase == G_WORKING && v[1].depth == 1u32 && v[2].phase == G_APPROVAL && v[2].depth == 2u32
     let w = some_threads([a_thread("a", ",\"status\":\"running\""), a_thread("b", ",\"status\":\"running\"${under}")])
-    assert w.len() == 1 && w[0].helpers == 1u32
+    assert w.len() == 2 && w[0].helpers == 1u32 && w[0].depth == 0u32
+    // One that is over goes, but not what it has left at work; and that keeps the thread in the list.
+    let over = some_threads([a_thread("a", ",\"status\":\"completed\",\"settledAt\":\"2026-12-26T10:00:00Z\""), a_thread("b", ",\"status\":\"completed\"${under}"), a_thread("c", ",\"status\":\"running\"${under.replace("\"a\"", "\"b\"")}"), a_thread("d", ",\"status\":null,\"activityRunStatus\":\"running\"${under}")])
+    assert ids(over) == "adc" || ids(over) == "acd"
+    assert over[1].depth == 1u32 && over[2].depth == 1u32
+    // From two computers, with the same names on both.
+    let there = over[0]
+    there.site = 1u32
+    there.phase = G_QUESTION
+    let hers = over[1]
+    hers.site = 1u32
+    let both = g_merged([over[0], over[1], over[2], there, hers])
+    assert both.len() == 5 && both[0].site == 1u32 && both[1].site == 1u32 && both[1].depth == 1u32 && both[2].site == 0u32 && both[2].depth == 0u32 && both[4].site == 0u32
     // One that goes in circles, and a fork, which is a thread of its own.
     assert some_threads([a_thread("a", ",\"status\":\"running\"${under}")]).len() == 0
     assert some_threads([a_thread("a", ",\"status\":\"running\""), a_thread("f", ",\"status\":\"running\",\"lineage\":{\"parentThreadId\":\"a\",\"relationshipToParent\":\"fork\"}")]).len() == 2

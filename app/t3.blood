@@ -35,6 +35,8 @@ fn agent_news(mut s: State, now: Vec<Agent>) needs { User32, Desk } {
     for t in s.tasks { if t.info.active != 0u32 && t.name.starts_with("T3 Code") { watching = true } }
     let quiet = watching || !may_tell(s)
     for a in now {
+        // A helper speaks through its thread.
+        if a.depth > 0u32 { continue }
         let was: u32 = 0
         for o in s.agents { if o.site == a.site && o.id == a.id { was = o.phase } }
         let key = name_of(a.id)
@@ -57,7 +59,7 @@ fn sync_t3(mut s: State) needs { T3, Sys, User32, Desk } {
         while T3.at(sites.len().to_u32(), i, mut a) != 0u32 { all.push(a); i += 1u32 }
         sites.push(c)
     }
-    g_sort(mut all)
+    all = g_merged(all)
     agent_news(mut s, all)
     s.sites = move sites
     s.agents = move all
@@ -77,7 +79,7 @@ fn sync_t3(mut s: State) needs { T3, Sys, User32, Desk } {
 /// How many wait for the user, work, and have ended since the user looked.
 fn t3_counts(s: State) -> [u64; 3] {
     let n: [u64; 3] = [0; 3]
-    for a in s.agents { let k = g_rank(a).to_u64(); if k < 3 { n[k] += 1 } }
+    for a in s.agents { let k = g_rank(a).to_u64(); if k < 3 && a.depth == 0u32 { n[k] += 1 } }
     n
 }
 fn t3_color(s: State, k: u64) -> ui.Color { if k == 0 { orange(s) } else if k == 1 { accent(s) } else { green(s) } }
@@ -112,6 +114,10 @@ fn t3_pill(mut v: ui.View<Msg>, s: State) {
 // ---- The panel ----
 
 const T3_ROW: f32 = 32.0
+const T3_SUB: f32 = 28.0
+/// How far a helper stands under what started it.
+const T3_STEP: f32 = 26.0
+fn agent_high(g: Agent) -> f32 { if g.depth > 0u32 { T3_SUB } else { T3_ROW } }
 const T3_NOTE: f32 = 28.0
 fn site_ill(c: Site) -> bool { c.state == T_NEW || c.state == T_SILENT || c.state == T_ENDED }
 /// What is the matter with a computer, and what helps.
@@ -123,7 +129,8 @@ fn site_name(c: Site) -> str { let n = name_of(c.name); if n.len() > 0 { n } els
 fn t3_list_height(s: State) -> f32 {
     let ills: f32 = 0.0
     for c in s.sites { if site_ill(c) { ills += T3_NOTE } }
-    ills + (if s.agents.len() == 0 { 96.0 } else { s.agents.len().to_f32() * T3_ROW })
+    for a in s.agents { ills += agent_high(a) }
+    ills + (if s.agents.len() == 0 { 96.0 } else { 0.0 })
 }
 const T3_REST: f32 = 2.0 * BRIM + LINE + 28.0
 fn t3_height(s: State) -> f32 { std.num.min<f32>(T3_REST + t3_list_height(s), 640.0) }
@@ -135,15 +142,21 @@ fn agent_row(mut v: ui.View<Msg>, s: State, i: u64, a: f32) -> bool {
     let failed = g.phase == G_FAILED
     let color = if failed { ill_red(s) } else if k < 3 { t3_color(s, k) } else { pen(s, 0.45) }
     // Only what waits for the user has a colour of its own.
-    let look = if k == 0 { v.style(ui.Style { opacity: a, radius: 12.0, corners: .Squircle, bg: .Some(ui.Color.mix_srgb(base(s), color, 0.15)), hover_bg: .Some(ui.Color.mix_srgb(base(s), color, 0.25)), pressed_bg: .Some(ui.Color.mix_srgb(base(s), color, 0.34)) }) } else { line_look(mut v, s, a, false) }
+    let under = g.depth > 0u32
+    let step = std.num.min<u32>(g.depth, 3u32).to_f32() * T3_STEP
+    let look = if k == 0 && !under { v.style(ui.Style { opacity: a, radius: 12.0, corners: .Squircle, bg: .Some(ui.Color.mix_srgb(base(s), color, 0.15)), hover_bg: .Some(ui.Color.mix_srgb(base(s), color, 0.25)), pressed_bg: .Some(ui.Color.mix_srgb(base(s), color, 0.34)) }) } else { line_look(mut v, s, a, false) }
     let over = v.hover_within(v.id_at("agent", i))
-    v.row_at("agent", i, ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(T3_ROW), gap: 10.0, align: .Center, pad: ui.Insets.xy(INSET, 0.0), style: look }) { mut v =>
+    v.row_at("agent", i, ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(agent_high(g)), gap: 10.0, align: .Center, pad: ui.Insets.xy(INSET, 0.0), style: look }) { mut v =>
         v.on_click(.Thread { ix: i })
         v.describe_click_label("${name_of(g.title)}: ${agent_text(g, s.ai_now)}")
-        logo(mut v, s, std.num.min<u64>(g.maker.to_u64(), LOGO_ANY), 16.0, if k < 3 { 0.95 } else { 0.5 })
+        if under {
+            // Down from the logo of what started it
+            v.row("rail", ui.Box { w: .Fixed(step - 10.0), h: .Fixed(T3_SUB), justify: .End, pad: ui.Insets { left: 0.0, right: 7.0, top: 0.0, bottom: 0.0 } }) { mut v => v.rect("l", ui.Box { w: .Fixed(1.0), h: .Fixed(T3_SUB), style: v.style(ui.Style { bg: .Some(tone(s, 60u8)) }) }) }
+        }
+        logo(mut v, s, std.num.min<u64>(g.maker.to_u64(), LOGO_ANY), if under { 14.0 } else { 16.0 }, if under { 0.75 } else if k < 3 { 0.95 } else { 0.5 })
         let state = agent_brief(g, s.ai_now)
         let end = std.f32.ceil(v.measure_text(state, ui.Font.sized(11.5, ui.FACE_MEDIUM))) + 3.0
-        v.row("n", ui.Box { w: .Fixed(SLIM_IN - 2.0 * INSET - 36.0 - end) }) { mut v => line(mut v, "l", name_of(g.title), 12.5, if k < 3 { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, pen(s, if k < 3 { 0.97 } else { 0.8 })) }
+        v.row("n", ui.Box { w: .Fixed(SLIM_IN - 2.0 * INSET - (if under { 34.0 } else { 36.0 }) - end - step) }) { mut v => line(mut v, "l", name_of(g.title), if under { 12.0 } else { 12.5 }, if k < 3 && !under { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, pen(s, if k < 3 && !under { 0.97 } else { 0.8 })) }
         v.row("s", ui.Box { w: .Fixed(end), justify: .End }) { mut v => line(mut v, "l", state, 11.5, if k < 3 || failed { ui.FACE_MEDIUM } else { 0u8 }, color) }
     }
     over
@@ -205,7 +218,9 @@ fn t3_page(mut v: ui.View<Msg>, s: State) {
     toggle(mut v, s, "command", "Let agents use your to-do list", "Adds the aorta command to this PC, for terminals too", s.command, .Command)
     for i in 0..s.sites.len() {
         let c = s.sites[i]
-        let does = if !has(s, P_T3) { "Not asked" } else if c.state == T_TOLD { if c.n == 0u32 { "Nobody is at work" } else { "${c.n} thread${if c.n == 1u32 { "" } else { "s" }} of the last days" } } else if c.state == T_MISSING { "T3 Code isn't on this PC" } else if c.state == T_SILENT { "Doesn't answer" } else if c.state == T_ENDED { "Has ended the session. Connect it again" } else if c.state == T_NEW { "Its version isn't understood here" } else { "Asking…" }
+        let own: u32 = 0
+        for a in s.agents { if a.depth == 0u32 && a.site.to_u64() == i { own += 1u32 } }
+        let does = if !has(s, P_T3) { "Not asked" } else if c.state == T_TOLD { if own == 0u32 { "Nobody is at work" } else { "${own} thread${if own == 1u32 { "" } else { "s" }} of the last days" } } else if c.state == T_MISSING { "T3 Code isn't on this PC" } else if c.state == T_SILENT { "Doesn't answer" } else if c.state == T_ENDED { "Has ended the session. Connect it again" } else if c.state == T_NEW { "Its version isn't understood here" } else { "Asking…" }
         v.row_at("site", i, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(44.0), gap: 11.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
             sign(mut v, "i", if i == 0 { "display" } else { "globe" }, 15.0, if site_ill(c) { orange(s) } else { pen(s, 0.7) })
             about(mut v, s, site_name(c), does, 330.0)
