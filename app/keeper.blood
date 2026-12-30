@@ -113,11 +113,17 @@ fn vault_words(k: u64, what: u32, key: str) -> str {
 fn vault_deed(k: u64, state: u32) -> str {
     if state == VA_MISSING { "Install" } else if state == VA_OUT { "Sign in" } else if state == VA_LOCKED && k == VA_PROTON { "Unlock" } else { "" }
 }
+/// Bitwarden has a server in America and one in Europe, and an account is only on one of them. Its tool takes the first unless it is
+/// told before signing in, so whoever signs in is asked. What is typed only goes on if it looks like an address.
+const BIT_WHERE: str = "$$at = ''; Write-Host 'Where is your Bitwarden account?'; Write-Host '  1  bitwarden.com (US)'; Write-Host '  2  bitwarden.eu (EU)'; Write-Host '  or type the address of your own server'; while ($$at -notmatch '^https?://[\\w-]+[.:][\\w.:/-]+$$') { $$at = (Read-Host '1, 2 or address').Trim(); if ($$at -eq '1') { $$at = 'https://vault.bitwarden.com' } elseif ($$at -eq '2') { $$at = 'https://vault.bitwarden.eu' } elseif ($$at -and $$at -notmatch '://') { $$at = 'https://' + $$at } }"
 /// The script for that terminal. It rings `bell` when it is done, so that the tool is asked again at once.
 fn vault_fix_line(k: u64, state: u32, exe: str, bell: str) -> Option<str> {
     let deed = vault_deed(k, state)
     if deed.len() == 0 { return .None }
-    let go = if state == VA_MISSING { "winget install --id ${if k == VA_BIT { "Bitwarden.CLI" } else { "Proton.ProtonPass.CLI" }} --exact --source winget" } else { "& ${quote(exe) ?? return .None} ${if state == VA_LOCKED { "session unlock" } else { "login" }}" }
+    let go = if state == VA_MISSING { "winget install --id ${if k == VA_BIT { "Bitwarden.CLI" } else { "Proton.ProtonPass.CLI" }} --exact --source winget" } else {
+        let tool = "& ${quote(exe) ?? return .None}"
+        if k == VA_BIT { "${BIT_WHERE}; ${tool} config server $$at; if ($$LASTEXITCODE -eq 0) { ${tool} login }" } else { "${tool} ${if state == VA_LOCKED { "session unlock" } else { "login" }}" }
+    }
     .Some("Set-Location ~; ${go}; $$code = $$LASTEXITCODE; try { [void][Threading.EventWaitHandle]::OpenExisting(${quote(bell) ?? return .None}).Set() } catch {}; if ($$code -ne 0) { pause }")
 }
 
@@ -187,7 +193,7 @@ test "what goes into a command line" {
     assert vault_words(VA_PROTON, VQ_CODE, "s-1/i_1==") == "item view pass://s-1/i_1==/totp"
     assert vault_words(VA_PROTON, VQ_LIST, "s-1").contains("--share-id=s-1 ")
     let line = vault_fix_line(VA_BIT, VA_OUT, "C:\\it's\\bw.exe", "Local\\Bell") ?? ""
-    assert line.contains("& 'C:\\it''s\\bw.exe' login;") && !line.contains("\"")
+    assert line.contains("& 'C:\\it''s\\bw.exe' config server $$at;") && line.contains("{ & 'C:\\it''s\\bw.exe' login }") && line.contains("vault.bitwarden.eu") && !line.contains("\"")
     assert vault_fix_line(VA_BIT, VA_LOCKED, "x", "y").is_none() && (vault_fix_line(VA_PROTON, VA_MISSING, "", "b") ?? "").contains("winget install --id Proton.ProtonPass.CLI")
 }
 test "searching logins" {

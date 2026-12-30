@@ -391,9 +391,9 @@ static DWORD WINAPI fix(void *arg) {
     static const wchar_t *const k_title[N] = { L"Bitwarden", L"Proton Pass" };
     int k = (int)((uintptr_t)arg & 15);
     uint32_t state = (uint32_t)((uintptr_t)arg >> 4);
-    wchar_t exe[MAX_PATH] = L"", bell[40], wide[1600];
+    wchar_t exe[MAX_PATH] = L"", bell[40], wide[2300];
     char path[MAX_PATH * 3], name[80];
-    uint8_t script[1600];
+    uint8_t script[2300];
     bell_name(bell);
     size_t n = (program(k, exe) || state == VA_MISSING) && WideCharToMultiByte(CP_UTF8, 0, exe, -1, path, sizeof path, NULL, NULL) && WideCharToMultiByte(CP_UTF8, 0, bell, -1, name, sizeof name, NULL, NULL)
         ? aorta_vault_fix_line((uint32_t)k, state, (const uint8_t *)path, strlen(path), (const uint8_t *)name, strlen(name), script, sizeof script) : 0;
