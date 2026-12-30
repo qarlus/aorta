@@ -1,6 +1,6 @@
 namespace aorta
 
-@derive(Copy, Eq) pub enum Win { Bar, Man }
+@derive(Copy, Eq) pub enum Win { Bar, Man, Safe }
 /// The island that is open as a panel, if any.
 @derive(Copy, Eq) pub enum Panel { None, Answer, Voice, Start, Menu, Controls, Music, Home, Days, Tray, Ai, T3, Weather, Shot, Vault }
 pub enum Msg {
@@ -75,6 +75,15 @@ pub enum Msg {
     VaultTake { ix: u64, what: u32 }
     VaultFix { which: u64 }
     VaultAgain, VaultLock, VaultTokenDrop
+    /// Opens or closes a shelf in the panel.
+    VaultFold { rack: u64 }
+    /// In the window of the passwords, `safe.blood`, and from the panel: opens it.
+    SafeOpen, SafeClose, SafeRun, SafeFocus, SafeOff, SafeLook
+    SafeFind { text: str }
+    SafePick { key: str }
+    SafeStep { by: i64 }
+    SafeWheel { by: i64 }
+    SafeSide { by: i64 }
     /// Opens a thread of T3 Code. Forgets a server.
     Thread { ix: u64 }
     T3Drop { site: u32 }
@@ -326,13 +335,35 @@ pub struct State {
     sites: Vec<Site> = []
     t3_rev: u32 = 0
     pairing: u32 = 0
-    /// The managers, their logins while the panel is open, those that are found, the first on screen, the chosen one, and the one that waits for the
+    /// The managers, their logins while the panel or the window is open, the lines of the panel, the first on screen, the chosen one, and the one that waits for the
     /// master password, with what of it is to be copied.
     vault: VaultInfo = VaultInfo {}
     kept: Vec<Kept> = []
     vault_open: bool = false
     vault_query: str = ""
-    vault_hits: Vec<u64> = []
+    vault_lines: Vec<KeptLine> = []
+    /// What the logins are sorted into, for each the name of its shelf, and the shelves in the panel that aren't as they were at first.
+    racks: Vec<Rack> = []
+    kept_on: Vec<str> = []
+    vault_turned: Vec<str> = []
+    /// The window: whether it is open, where it is and where it opened, and what is in it.
+    safe: bool = false
+    safe_was: bool = false
+    safe_place: [f32; 4] = [0.0, 0.0, 860.0, 560.0]
+    safe_placed: bool = false
+    safe_start: [f32; 4] = [0.0, 0.0, 860.0, 560.0]
+    safe_query: str = ""
+    safe_pick: str = ""
+    safe_side: Vec<SideLine> = []
+    safe_side_first: u64 = 0
+    safe_lines: Vec<KeptLine> = []
+    safe_first: u64 = 0
+    safe_at: u64 = 0
+    safe_logos: [ui.ImageId; 2] = [ui.ImageId.none(); 2]
+    safe_light: bool = false
+    /// It has to be drawn again, and for how many turns yet its field is given the keyboard.
+    safe_stale: bool = false
+    safe_focus: u32 = 0
     vault_first: u64 = 0
     vault_at: u64 = 0
     vault_ask: Option<Kept> = .None

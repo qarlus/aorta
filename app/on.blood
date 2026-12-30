@@ -240,11 +240,37 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky
             s.vault_query = move text
             s.vault_first = 0
             s.vault_at = 0
-            s.vault_hits = kept_found(s.kept, s.vault_query)
+            vault_sort(mut s)
         }
+        .VaultFold { rack } => vault_fold(mut s, rack)
+        // With the pill switched off nobody asks the managers.
+        .SafeOpen => if has(s, P_VAULT) { safe_open(mut s) } else { c.send(.SetUp { page: PAGE_VAULT }) }
+        .SafeClose => safe_close(mut s)
+        .SafeFocus => c.focus(safe_id(s))
+        .SafeLook => { s.vault_ask = .None; s.safe_focus = 4u32 }
+        .SafeOff => if s.vault_ask.is_some() { s.vault_ask = .None; s.pass = ""; s.safe_focus = 4u32 } else { s.safe_query = ""; safe_sort(mut s) }
+        .SafeFind { text } => {
+            Vault.used()
+            s.safe_query = move text
+            s.safe_first = 0
+            s.safe_at = 0
+            safe_sort(mut s)
+        }
+        .SafePick { key } => {
+            Vault.used()
+            s.safe_pick = move key
+            s.safe_focus = 4u32
+            s.safe_first = 0
+            s.safe_at = 0
+            safe_sort(mut s)
+        }
+        .SafeStep { by } => { Vault.used(); safe_step(mut s, by) }
+        .SafeWheel { by } => { Vault.used(); safe_wheel(mut s, by) }
+        .SafeSide { by } => { Vault.used(); safe_side_wheel(mut s, by) }
+        .SafeRun => if s.safe_at < s.safe_lines.len() && !s.safe_lines[s.safe_at].head { vault_take(mut s, s.safe_lines[s.safe_at].ix, 1u32) }
         .VaultStep { by } => vault_step(mut s, by)
         .VaultWheel { by } => vault_wheel(mut s, by)
-        .VaultRun => if s.vault_at < s.vault_hits.len() { vault_take(mut s, s.vault_hits[s.vault_at], 1u32) }
+        .VaultRun => vault_run(mut s)
         .VaultTake { ix, what } => vault_take(mut s, ix, what)
         .VaultFix { which } => {
             let state = s.vault.state[which]
@@ -256,7 +282,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky
         .VaultAgain => Vault.again()
         .VaultTokenDrop => Vault.token([])
         .VaultLock => { Vault.lock(); s.open = .None }
-        .PassGo => if s.open == .Vault { vault_go(mut s) } else if s.open == .Home && s.page == PAGE_TALK { talk_go(mut s) } else if s.open == .Home && s.page == PAGE_T3 {
+        .PassGo => if s.open == .Vault || (s.open == .None && s.safe) { vault_go(mut s) } else if s.open == .Home && s.page == PAGE_TALK { talk_go(mut s) } else if s.open == .Home && s.page == PAGE_T3 {
             if T3.pair(std.bytes.of_str(s.pass.trim())) != 0u32 { s.pass = ""; s.pairing = PAIR_BUSY } else if s.pass.trim().len() > 0 { s.pairing = PAIR_NONSENSE }
         } else if s.open == .Home && s.page == PAGE_VAULT {
             if good_token(s.pass.trim()) { Vault.token(std.bytes.of_str(s.pass.trim())); s.pass = "" }

@@ -170,6 +170,7 @@ static void name_of(IShellItem2 *it, SIGDN how, wchar_t *out, size_t cap) {
 // Straight from the file the icon is in when possible: the usual way leaves every icon it touches in a list of the
 // shell's, at 256 pixels and for as long as the program lives.
 static uint8_t *item_icon(const wchar_t *key, int side) {
+    if (same(key, SAFE_APP)) return bar_safe_icon((uint32_t)side);
     IShellItem2 *it = item(key);
     uint8_t *px = NULL;
     if (!it) return NULL;
@@ -250,6 +251,8 @@ static void learn(Owner *o) {
         if (in) (void)GetWindowThreadProcessId(in, &pid);
     }
     o->id[0] = o->exe[0] = 0;
+    // The only one of ours that has a button.
+    if (pid == GetCurrentProcessId()) { (void)wcscpy_s(o->id, KEY, SAFE_APP); return; }
     IPropertyStore *s = NULL;
     if (SUCCEEDED(SHGetPropertyStoreForWindow(o->h, &k_store, (void **)&s)) && s) {
         PROPVARIANT v;
@@ -336,7 +339,7 @@ static bool make_task(Task *t, const wchar_t *key, HWND h, const wchar_t *exe) {
     t->pub.id = g_next_id++;
     t->pub.side = g_icon;
     (void)wcsncpy_s(t->key, KEY, key, _TRUNCATE);
-    IShellItem2 *it = item(key);
+    IShellItem2 *it = same(key, SAFE_APP) ? NULL : item(key);
     if (it) {
         wchar_t name[256], args[8];
         name_of(it, SIGDN_NORMALDISPLAY, name, 256);
@@ -347,6 +350,9 @@ static bool make_task(Task *t, const wchar_t *key, HWND h, const wchar_t *exe) {
         bar_drop(it);
         if (is_path(key)) program_name(key, t->pub.name);
         else bar_utf8(name, t->pub.name, NAME);
+        t->px = item_icon(key, (int)g_icon);
+    } else if (same(key, SAFE_APP)) {
+        (void)strcpy_s(t->pub.name, NAME, "Passwords");
         t->px = item_icon(key, (int)g_icon);
     } else if (!h) {
         return false;                             // Uninstalled
@@ -856,6 +862,7 @@ static DWORD WINAPI launch(void *arg) {
 }
 // Opens a link, or starts an app by its id or path, as administrator if asked to.
 static void open_as(const wchar_t *key, bool link, bool admin) {
+    if (!link && same(key, SAFE_APP)) { bar_safe_ask(); return; }
     Start *s = malloc(sizeof *s);
     if (!s) return;
     s->link = link;

@@ -1,7 +1,7 @@
 namespace aorta
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.15.0"
+const VERSION: str = "0.16.0"
 const WIDE: f32 = 2900.0
 /// Rows that fit in Start.
 const ROWS: u64 = 10
@@ -178,6 +178,7 @@ fn follow(mut s: State, host: u64) needs { Dimmer, Sys, Apps, Net, Far, Files, A
 /// Fetches what has other news since the last turn and has no pictures. Says whether that shows.
 fn hear(mut s: State) -> bool needs { Looks, Update, Net, Far, Ai, Dimmer, Sky, Zones, T3, Sys, User32, Desk, Vault } {
     let again = sync_hue(mut s)
+    if again { s.safe_stale = true }
     if Update.rev() != s.update.rev { Update.read(mut s.update); again = true }
     if Net.rev() != s.net.rev { sync_net(mut s); again = true }
     if Far.rev() != s.info.rev { sync_far(mut s); again = true }
@@ -185,7 +186,7 @@ fn hear(mut s: State) -> bool needs { Looks, Update, Net, Far, Ai, Dimmer, Sky, 
     if Sky.rev() != s.sky_rev { sync_sky(mut s); again = true }
     if Zones.rev() != s.zones_rev { sync_zones(mut s); again = true }
     if T3.rev() != s.t3_rev { sync_t3(mut s); again = true }
-    if Vault.rev() != s.vault.rev || (s.open == .Vault) != (s.vault_open) { sync_vault(mut s); again = true }
+    if Vault.rev() != s.vault.rev || (s.open == .Vault) != s.vault_open || s.safe != s.safe_was { sync_vault(mut s); again = true }
     if Dimmer.rev() != s.quick_rev {
         s.quick_rev = Dimmer.rev()
         Dimmer.read(mut s.quick)
@@ -295,6 +296,20 @@ fn slim(mut r: ui.app.Runner<Win, Msg>, wide: f32) -> bool {
     false
 }
 
+/// Once a turn while the passwords have a window.
+fn safe_follow(mut s: State, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost, Vault, Shots, Dimmer, Sky, Zones, User32, Sys, Apps, Desk, Clips, Net, Far, Files, Update, Ai, T3, Talk, Log, Cli, Tasks } {
+    if !has(s, P_VAULT) { safe_close(mut s); return }
+    let was = (s.safe_place[2], s.safe_place[3])
+    if Vault.place(mut s.safe_place) != 0u32 { s.safe_placed = true }
+    if was.0 != s.safe_place[2] || was.1 != s.safe_place[3] {
+        safe_wheel(mut s, 0)
+        safe_side_wheel(mut s, 0)
+        s.safe_stale = true
+    }
+    // Its field may only be there after the next turn.
+    if s.safe_focus > 0u32 { s.safe_focus -= 1u32; let _ = r.send(mut s, .Safe, .SafeFocus, on) }
+}
+
 pub fn main() -> u8 {
     provide { Looks, Shots, Dimmer, Sky, Zones, ui.WindowHost, User32, Sys, Apps, Desk, Clips, Net, Far, Order, Files, Update, Ai, T3, Talk, Log, Cli, Tasks, Vault } {
         let asked = Tasks.asked()
@@ -332,6 +347,11 @@ pub fn main() -> u8 {
             mut s,
             { s, mut sh =>
                 sh.window_with(.Bar, "Aorta", ui.app.WindowSpec { kind: .OverlayHud { size: ui.app.Size { w: first_wide, h: SHORT }, origin: .Some(ui.app.Point { x, y }) }, theme: theme_of(s), capacity: 128u64 })
+                if s.safe {
+                    let at = s.safe_start
+                    sh.window_with(.Safe, "Passwords", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: at[2], h: at[3] }, initial_origin: if s.safe_placed && Tasks.fits(at[0], at[1]) != 0u32 { .Some(ui.app.Point { x: at[0], y: at[1] }) } else { .None }, min: .Some(ui.app.Size { w: SAFE_LEAST_W, h: SAFE_LEAST_H }) }, theme: theme_of(s), capacity: 512u64 })
+                    sh.on_close(.SafeClose)
+                }
                 if s.sys.playing != 0u32 && s.open == .Music { sh.every("song", std.time.millis(250), .Song) }
                 if telling(s) && (s.lit_until != 0 || !news_stays(s.news[0])) { sh.every("news", std.time.millis(200), .Tick) }
                 if Update.waiting() != 0u32 { sh.every("wait", std.time.millis(50), .Tick) }
@@ -350,6 +370,9 @@ pub fn main() -> u8 {
                 Sys.start()
                 Sys.host(r.window_handle(.Bar))
             }
+            Vault.host(if s.safe { r.window_handle(.Safe) } else { 0 })
+            if Vault.asked() != 0u32 { let _ = r.send(mut s, .Bar, .SafeOpen, on) }
+            if s.safe { safe_follow(mut s, mut r) }
             let before = s.open
             if s.open != s.was_open {
                 if s.open == .Ai || s.open == .T3 { s.ai_now = Ai.now() }
@@ -424,6 +447,11 @@ pub fn main() -> u8 {
                 if signs_of(mut s, mut sh) { again = true }
             })
             if again { r.invalidate(.Bar) }
+            if s.safe {
+                r.with_window(.Safe, |mut sh| { if safe_pictures(mut s, mut sh) { s.safe_stale = true } })
+                if s.safe_stale { r.invalidate(.Safe) }
+            }
+            s.safe_stale = false
             if s.tidy_at != 0 && User32.ticks() > s.tidy_at && !s.tall && s.open == .None && s.hover == 0u32 && s.drag == 0u32 {
                 if slim(mut r, s.wide) { s.tidy_at = 0; Sys.tidy() }
             }

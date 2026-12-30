@@ -13,19 +13,22 @@
 
 enum { BIT, PROTON, SECRETS, N };                                                             // In keeper.blood
 enum { VA_NEW, VA_MISSING, VA_OUT, VA_LOCKED, VA_OPEN, VA_SILENT };                   // In keeper.blood
-enum { VQ_STATE, VQ_LIST, VQ_VAULTS, VQ_UNLOCK, VQ_SYNC, VQ_USER, VQ_PASS, VQ_CODE, VQ_MAIL, VQ_ALL }; // In keeper.blood
+enum { VQ_STATE, VQ_LIST, VQ_VAULTS, VQ_UNLOCK, VQ_SYNC, VQ_USER, VQ_PASS, VQ_CODE, VQ_MAIL, VQ_ALL, VQ_SHELVES }; // In keeper.blood
 // What the panel says at its foot. In vault.blood.
 enum { SAY_NOTHING, SAY_COPYING, SAY_USER, SAY_PASS, SAY_CODE, SAY_WRONG, SAY_NONE, SAY_FAILED, SAY_NO_HELLO, SAY_HELLO };
 enum { KIND_LOGIN = 1 };                          // In keeper.blood
 enum { HOW_WORD, HOW_HELLO, HOW_FREE };           // What opens Bitwarden again
-// `g_want`: a bit for each manager, whether what they keep is on screen, when to lock, one of HOW_, and whether that is the panel.
-enum { WANT_ALL = 7, WANT_PANEL = 8, WANT_TIME = 16, WANT_HOW = 64, WANT_HELLO = 256 };
-enum { MOST = 5000, BIGGEST = 64 * 1024 * 1024, WORD_MOST = 512, KEY = 256, FRESH_MS = 10 * 60000, LOOK_MS = 5000 };
+// `g_want`: a bit for each manager, whether what they keep is on screen, when to lock, one of HOW_, whether that is the panel, and
+// whether they have a window. That may stay open all day, so it doesn't count as being used.
+enum { WANT_ALL = 7, WANT_PANEL = 8, WANT_TIME = 16, WANT_HOW = 64, WANT_HELLO = 256, WANT_SAFE = 512 };
+enum { MOST = 5000, SHELVES = 500, BIGGEST = 64 * 1024 * 1024, WORD_MOST = 512, KEY = 256, FRESH_MS = 10 * 60000, LOOK_MS = 5000 };
 
 static SRWLOCK g_mu = SRWLOCK_INIT;
 static BarVault g_now;                            // Like all here that isn't said otherwise, under g_mu
 static BarKept *g_all[N];
 static uint32_t g_n[N];
+static BarShelf *g_shelf[N];                      // What the logins are sorted into
+static uint32_t g_shelf_n[N];
 static wchar_t g_word[WORD_MOST];                      // The master password, from the panel to the tool
 static char g_take_key[200];                      // What is to be copied, or nothing
 static uint32_t g_take_site, g_take_what;
@@ -35,7 +38,7 @@ static bool g_has_key;
 static int g_kept_how;                            // How the key was saved, or 0: it isn't
 static char g_server[256];                        // Where Bitwarden's tool is signed in, once `g_asked_server`
 static bool g_asked_server;
-static volatile LONG g_want, g_opened, g_shut, g_again, g_fixing, g_used;
+static volatile LONG g_want, g_opened, g_shut, g_again, g_fixing, g_used, g_ask;
 static HANDLE g_wake, g_bell;                     // g_bell: rung from a terminal, which finds it by name
 
 // ---- Where the tools are ----
@@ -241,10 +244,32 @@ static void set(int k, uint32_t state, BarKept *all, uint32_t n) {
     g_all[k] = all;
     g_n[k] = n;
     g_now.state[k] = state;
+    if (state != VA_OPEN) { free(g_shelf[k]); g_shelf[k] = NULL; g_shelf_n[k] = 0; }
     news();
     ReleaseSRWLockExclusive(&g_mu);
     if (old) { SecureZeroMemory(old, had * sizeof *old); free(old); }
     bar_changed();
+}
+// The names of what they are sorted into. Without a name they are still kept apart.
+static void sort_out(int k, const Said *s) {
+    BarShelf *rows = s->n ? calloc(SHELVES, sizeof *rows) : NULL, *fit = NULL;
+    size_t n = rows ? aorta_vault_shelves((uint32_t)k, s->t, s->n, rows, SHELVES) : 0;
+    if (n && (fit = malloc(n * sizeof *fit))) memcpy(fit, rows, n * sizeof *fit);
+    free(rows);
+    if (!fit) return;
+    AcquireSRWLockExclusive(&g_mu);
+    free(g_shelf[k]);
+    g_shelf[k] = fit;
+    g_shelf_n[k] = (uint32_t)n;
+    news();
+    ReleaseSRWLockExclusive(&g_mu);
+    bar_changed();
+}
+static void ask_shelves(int k) {
+    Said out, ill;
+    if (ask(k, VQ_SHELVES, "", NULL, 20000, &out, &ill) == 0) sort_out(k, &out);
+    drop(&out);
+    drop(&ill);
 }
 static void lose_key(void) { SecureZeroMemory(g_key, sizeof g_key); g_has_key = false; }
 static void note_saved(void) {
@@ -315,6 +340,7 @@ static uint32_t list(int k, BarKept *rows, uint32_t *n) {
     else if (k == BIT) state = code == 0 && add(k, &out, "", rows, n) ? VA_OPEN : VA_SILENT;
     else if ((state = told(k, code, &out, &ill)) == VA_OPEN) {
         char shares[8192], *next = NULL;
+        sort_out(k, &out);
         size_t m = aorta_vault_shares(out.t, out.n, (uint8_t *)shares, sizeof shares - 1);
         shares[m] = 0;
         for (char *one = strtok_s(shares, "\n", &next); one && state == VA_OPEN; one = strtok_s(NULL, "\n", &next)) {
@@ -355,11 +381,16 @@ static void look_at(int k) {
         drop(&ill);
     }
     if (state != VA_OPEN) { SecureZeroMemory(rows, n * sizeof *rows); n = 0; }
+    bool sorted = false;
+    for (uint32_t i = 0; k != PROTON && i < n && !sorted; i++) sorted = rows[i].of[0] != 0;
+    // Its tool is quick, and without the names of the projects the list would jump. Bitwarden's takes a second for anything.
+    if (sorted && k == SECRETS) ask_shelves(k);
     BarKept *fit = n ? malloc(n * sizeof *fit) : NULL;
     if (fit) memcpy(fit, rows, n * sizeof *fit); else n = 0;
     SecureZeroMemory(rows, MOST * sizeof *rows);
     free(rows);
     set(k, state, fit, n);
+    if (sorted && k == BIT) ask_shelves(k);
     if (state >= VA_LOCKED && state <= VA_OPEN) (void)InterlockedAnd(&g_fixing, ~(1 << k));
     busy(k, false);
 }
@@ -401,6 +432,9 @@ static int hello(void) {
     ReadyOp *ready = NULL;
     AskOp *op = NULL;
     int got = -1;
+    // In front of whichever of the two was clicked
+    HWND at = GetForegroundWindow();
+    if (!at || at != bar_safe_window()) at = bar_window();
     HRESULT in = RoInitialize(RO_INIT_MULTITHREADED);
     if (SUCCEEDED(WindowsCreateStringReference(k_class, ARRAYSIZE(k_class) - 1, &h, &class)) && SUCCEEDED(WindowsCreateStringReference(k_why, ARRAYSIZE(k_why) - 1, &h2, &why))
         && SUCCEEDED(RoGetActivationFactory(class, &k_statics, (void **)&all)) && SUCCEEDED(RoGetActivationFactory(class, &k_interop, (void **)&with))
@@ -410,7 +444,7 @@ static int hello(void) {
             __x_ABI_CWindows_CSecurity_CCredentials_CUI_CUserConsentVerificationResult is = UserConsentVerificationResult_Canceled;
             got = 0;
             bar_hold(true);
-            if (SUCCEEDED(with->lpVtbl->RequestVerificationForWindowAsync(with, bar_window(), why, &k_op, (void **)&op)) && bar_waited(op, 90000, true) == Completed && SUCCEEDED(op->lpVtbl->GetResults(op, &is))) got = is == UserConsentVerificationResult_Verified;
+            if (SUCCEEDED(with->lpVtbl->RequestVerificationForWindowAsync(with, at, why, &k_op, (void **)&op)) && bar_waited(op, 90000, true) == Completed && SUCCEEDED(op->lpVtbl->GetResults(op, &is))) got = is == UserConsentVerificationResult_Verified;
             Sleep(150); // Its window is on its way out, and we come to the front again.
             bar_hold(false);
         }
@@ -515,7 +549,7 @@ static DWORD WINAPI look(void *arg) {
     for (;;) {
         HANDLE any[2] = { g_bell, g_wake };
         DWORD got = WaitForMultipleObjects(g_bell ? 2 : 1, g_bell ? any : any + 1, FALSE, open_any() ? LOOK_MS : INFINITE);
-        LONG want = g_want, on = g_opened, again = InterlockedExchange(&g_again, 0);
+        LONG want = g_want, on = g_opened, again = InterlockedExchange(&g_again, 0), asks = InterlockedExchange(&g_ask, 0);
         if (want & WANT_PANEL) (void)InterlockedExchange(&g_used, (LONG)GetTickCount());
         int how = want & 1 ? (want / WANT_HOW) & 3 : HOW_WORD;
         DWORD most = k_minutes[(want / WANT_TIME) & 3] * 60000;
@@ -547,11 +581,11 @@ static DWORD WINAPI look(void *arg) {
             if (!(want & 1 << k)) { if (state_of(k) != VA_NEW) { if (k == BIT) lose_key(); set(k, VA_NEW, NULL, 0); } continue; }
             bool old = state_of(k) != VA_OPEN || GetTickCount64() - listed[k] > FRESH_MS, late = false;
             // What was saved opens it as soon as somebody wants to see it. Windows Hello only asks for the panel, not in the settings.
-            if (k == BIT && !g_has_key && on != opened && (how == HOW_FREE ? want & WANT_PANEL : how == HOW_HELLO && want & WANT_HELLO) && open_kept(how)) old = late = true;
+            if (k == BIT && !g_has_key && on != opened && (how == HOW_FREE ? want & (WANT_PANEL | WANT_SAFE) : how == HOW_HELLO && asks) && open_kept(how)) old = late = true;
             // Secrets Manager has no lock, so it has Bitwarden's.
             if (k == SECRETS && want & 1 && state_of(BIT) == VA_LOCKED) { if (state_of(k) != VA_LOCKED) set(k, VA_LOCKED, NULL, 0); continue; }
             if (k == SECRETS && state_of(k) == VA_LOCKED) late = true;
-            if (late || again & 1 << k || (on != opened && old && want & WANT_PANEL)) { look_at(k); listed[k] = GetTickCount64(); }
+            if (late || again & 1 << k || (on != opened && old && want & (WANT_PANEL | WANT_SAFE))) { look_at(k); listed[k] = GetTickCount64(); }
             // The tool has its own copy of the vault. It is shown at once, and then again as it is by now.
             if (k == BIT && state_of(k) == VA_OPEN && (again & 1 || synced == 0 || GetTickCount64() - synced > FRESH_MS * 3)) {
                 Said out, ill;
@@ -596,7 +630,10 @@ void bar_vault_fix(uint32_t k, uint32_t state) {
 }
 void bar_vault_want(uint32_t what) {
     LONG was = InterlockedExchange(&g_want, (LONG)what);
-    if ((what & WANT_PANEL && !(was & WANT_PANEL)) || (what & WANT_HELLO && !(was & WANT_HELLO))) (void)InterlockedIncrement(&g_opened);
+    uint32_t new = what & ~(uint32_t)was;
+    if (new & WANT_SAFE) (void)InterlockedExchange(&g_used, (LONG)GetTickCount());
+    if (new & (WANT_HELLO | WANT_SAFE)) (void)InterlockedExchange(&g_ask, 1);
+    if (new & (WANT_PANEL | WANT_HELLO | WANT_SAFE)) (void)InterlockedIncrement(&g_opened);
     if (g_wake) { if ((uint32_t)was != what) (void)SetEvent(g_wake); return; }
     if (!(what & WANT_ALL)) return;
     wchar_t name[40];
@@ -639,6 +676,7 @@ void bar_vault_take(uint32_t site, uint32_t what, const uint8_t *key, size_t key
     (void)InterlockedExchange(&g_used, (LONG)GetTickCount());
     if (g_wake) (void)SetEvent(g_wake);
 }
+void bar_vault_used(void) { (void)InterlockedExchange(&g_used, (LONG)GetTickCount()); }
 void bar_vault_again(void) {
     (void)InterlockedExchange(&g_again, (1 << N) - 1);
     if (g_wake) (void)SetEvent(g_wake);
@@ -667,6 +705,16 @@ uint32_t bar_vault_at(uint64_t i, BarKept *out) {
     AcquireSRWLockShared(&g_mu);
     for (uint32_t k = 0; k < N && !ok; k++) {
         if (i < g_n[k]) { *out = g_all[k][i]; ok = true; } else i -= g_n[k];
+    }
+    ReleaseSRWLockShared(&g_mu);
+    return ok;
+}
+// What they are sorted into, in the same way.
+uint32_t bar_vault_shelf_at(uint64_t i, BarShelf *out) {
+    bool ok = false;
+    AcquireSRWLockShared(&g_mu);
+    for (uint32_t k = 0; k < N && !ok; k++) {
+        if (i < g_shelf_n[k]) { *out = g_shelf[k][i]; ok = true; } else i -= g_shelf_n[k];
     }
     ReleaseSRWLockShared(&g_mu);
     return ok;

@@ -38,9 +38,12 @@ const VA_SILENT: u32 = 5
 
 /// A login or something else that is kept, without what is secret about it. Same layout as `BarKept` in `win/bar_win.h`. `code`: 1 there is something for the second
 /// small button, 2 nobody knows.
-/// `again`: its owner wants the master password asked for each time. `key`: what the tool calls it.
+/// `again`: its owner wants the master password asked for each time. `key`: what the tool calls it. `of`: the shelf it is on.
 @repr(C) @derive(Copy)
-pub struct Kept { id: u32 = 0, site: u32 = 0, code: u32 = 0, again: u32 = 0, kind: u32 = KIND_LOGIN, name: [u8; 96] = [0u8; 96], user: [u8; 96] = [0u8; 96], key: [u8; 200] = [0u8; 200] }
+pub struct Kept { id: u32 = 0, site: u32 = 0, code: u32 = 0, again: u32 = 0, kind: u32 = KIND_LOGIN, name: [u8; 96] = [0u8; 96], user: [u8; 96] = [0u8; 96], key: [u8; 200] = [0u8; 200], of: [u8; 96] = [0u8; 96] }
+/// What they are sorted into: a project of Secrets Manager, a folder of Bitwarden, a vault of Proton Pass. Same layout as `BarShelf`.
+@repr(C) @derive(Copy)
+pub struct Shelf { site: u32 = 0, key: [u8; 96] = [0u8; 96], name: [u8; 96] = [0u8; 96] }
 
 /// What a tool calls something. It goes into a command line, so it is made of these letters or it is nothing.
 fn plain_key(k: str) -> bool {
@@ -65,6 +68,7 @@ fn kept_in(k: u64, text: [u8], share: str) -> Option<Vec<Kept>> {
             if kind < KIND_LOGIN || kind > KIND_SSH || text_in(e, "deletedDate").len() > 0 { continue }
             l.kind = kind
             put(mut l.key, id)
+            put(mut l.of, text_in(e, "folderId"))
             if part_of(e, ["", "login", "secureNote", "card", "identity", "sshKey"][kind.to_u64()]) is .Some(i) {
                 let user = if kind == KIND_LOGIN { text_in(i, "username") } else if kind == KIND_CARD { card_line(i) } else if kind == KIND_WHO { joined([text_in(i, "firstName"), text_in(i, "lastName")], " ") } else if kind == KIND_SSH { text_in(i, "keyFingerprint") } else { "" }
                 put(mut l.user, one_line(user))
@@ -73,12 +77,14 @@ fn kept_in(k: u64, text: [u8], share: str) -> Option<Vec<Kept>> {
             l.again = if (number_in(e, "reprompt") ?? 0.0) > 0.0 { 1u32 } else { 0u32 }
         } else if k == VA_SECRETS {
             put(mut l.key, id)
+            put(mut l.of, text_in(e, "projectId"))
             l.kind = KIND_SECRET
         } else {
             let of = text_in(e, "share_id")
             if of.len() == 0 { of = share.clone() }
             if !plain_key(of) || text_in(e, "state") == "Trashed" { continue }
             put(mut l.key, "${of}/${id}")
+            put(mut l.of, of)
             l.code = 2u32
         }
         put(mut l.name, if name.len() > 0 { name } else { "Untitled" })
@@ -194,6 +200,121 @@ fn shares_in(text: [u8]) -> str {
     out
 }
 
+/// The shelves in what `k`'s tool says about them.
+fn shelves_in(k: u64, text: [u8]) -> Vec<Shelf> {
+    let c = std.json.Cursor.new(text)
+    let all = if k == VA_PROTON { part_of(c, "vaults") ?? c } else { c }
+    let out: Vec<Shelf> = []
+    loop {
+        let e = (all.next_elem() catch { _ => .None }) ?? break
+        let id = text_in(e, if k == VA_PROTON { "share_id" } else { "id" })
+        // Bitwarden calls no folder a folder too.
+        if id.len() == 0 { continue }
+        let f = Shelf { site: k.to_u32() }
+        put(mut f.key, id)
+        put(mut f.name, one_line(text_in(e, "name")))
+        out.push(f)
+    }
+    out
+}
+
+/// A shelf with what is on it: the first of a manager's own, and last what is on none. `key`: `2/p-1`, and `2/` for that last one.
+pub struct Rack { site: u64 = 0, key: str = "", name: str = "", loose: bool = false, all: Vec<u64> = [] }
+/// What is kept, by shelf. Projects first, because whoever has some wants those; then folders and vaults, and at last what lies loose.
+/// The only vault of Proton Pass isn't worth a shelf: everybody has that one.
+fn racks_of(all: Vec<Kept>, shelves: Vec<Shelf>) -> Vec<Rack> {
+    let out: Vec<Rack> = []
+    let vaults: u64 = 0
+    for f in shelves { if f.site.to_u64() == VA_PROTON { vaults += 1 } }
+    for i in 0..all.len() {
+        let site = all[i].site.to_u64()
+        let of = if site == VA_PROTON && vaults < 2 { "" } else { name_of(all[i].of) }
+        let key = "${site}/${of}"
+        let at = out.len()
+        for k in 0..out.len() { if out[k].key == key { at = k; break } }
+        if at == out.len() {
+            let r = Rack { site, key: key.clone(), loose: of.len() == 0 }
+            if of.len() > 0 { r.name = ["Folder", "Vault", "Project"][site].clone() }
+            for f in shelves { if of.len() > 0 && f.site.to_u64() == site && f.name[0] != 0u8 && name_of(f.key) == of { r.name = name_of(f.name); break } }
+            out.push(move r)
+        }
+        out[at].all.push(i)
+    }
+    out.sort_by({ (a: Rack, b: Rack) -> Ordering => std.bytes.cmp(std.bytes.of_str(rack_rank(a)), std.bytes.of_str(rack_rank(b))) })
+    out
+}
+fn rack_rank(r: Rack) -> str { "${if r.loose { "b" } else { "a" }}${if r.site == VA_SECRETS { "a" } else if r.site == VA_BIT { "b" } else { "c" }}${std.text.lower(r.name)} ${r.key}" }
+/// What stands over it.
+fn rack_name(r: Rack) -> str { if r.loose { VAULT_NAMES[r.site].clone() } else { r.name.clone() } }
+/// For each that is kept the name of its shelf, or nothing.
+fn within(all: Vec<Kept>, racks: Vec<Rack>) -> Vec<str> {
+    let out: Vec<str> = Vec.filled(all.len(), "")
+    for r in racks { if !r.loose { for i in r.all { out[i] = r.name.clone() } } }
+    out
+}
+/// A line of a list: the name of shelf `rack`, or number `ix` of what is kept.
+@derive(Copy)
+pub struct KeptLine { head: bool = false, rack: u64 = 0, ix: u64 = 0 }
+/// The panel has little room, so all shelves are closed there until one is chosen; `turned` are those that aren't as they were at first.
+/// What is on no shelf is simply there. A search is one list, best first.
+fn panel_lines(racks: Vec<Rack>, turned: Vec<str>, hits: Vec<u64>, searching: bool) -> Vec<KeptLine> {
+    if searching { return hits.map({ ix => KeptLine { ix } }) }
+    let out: Vec<KeptLine> = []
+    for r in 0..racks.len() {
+        if !racks[r].loose { out.push(KeptLine { head: true, rack: r }) }
+        if racks[r].loose || rack_open(racks, turned, r) { for ix in racks[r].all { out.push(KeptLine { rack: r, ix }) } }
+    }
+    out
+}
+/// The only one there is stands open.
+fn rack_open(racks: Vec<Rack>, turned: Vec<str>, r: u64) -> bool { (racks.len() == 1) != turned.any({ k => k == racks[r].key }) }
+/// The window shows all shelves (`""`), those of one manager (`2`) or one of them (`2/p-1`), and of these what was found.
+fn window_lines(racks: Vec<Rack>, pick: str, hits: Vec<u64>, many: u64) -> Vec<KeptLine> {
+    let found: Vec<bool> = Vec.filled(many, false)
+    for i in hits { if i < many { found[i] = true } }
+    let mine: Vec<u64> = []
+    for r in 0..racks.len() { if pick.len() == 0 || racks[r].key == pick || "${racks[r].site}" == pick { mine.push(r) } }
+    let out: Vec<KeptLine> = []
+    for r in mine {
+        let first = true
+        for ix in racks[r].all {
+            if ix >= many || !found[ix] { continue }
+            if first && mine.len() > 1 { out.push(KeptLine { head: true, rack: r }) }
+            first = false
+            out.push(KeptLine { rack: r, ix })
+        }
+    }
+    out
+}
+/// A line at the left of the window.
+pub struct SideLine { key: str = "", name: str = "", site: u64 = 0, n: u64 = 0, deep: bool = false }
+fn side_lines(racks: Vec<Rack>) -> Vec<SideLine> {
+    let out: Vec<SideLine> = []
+    let n: u64 = 0
+    for r in racks { n += r.all.len() }
+    out.push(SideLine { name: "Everything", site: VAULTS, n })
+    for site in [VA_SECRETS, VA_BIT, VA_PROTON] {
+        let sum: u64 = 0
+        let sorted = false
+        for r in racks { if r.site == site { sum += r.all.len(); if !r.loose { sorted = true } } }
+        if sum == 0 { continue }
+        out.push(SideLine { key: "${site}", name: VAULT_NAMES[site].clone(), site, n: sum })
+        if !sorted { continue }
+        for r in racks { if r.site == site { out.push(SideLine { key: r.key.clone(), name: if r.loose { ["No folder", "No vault", "No project"][site].clone() } else { r.name.clone() }, site, n: r.all.len(), deep: true }) } }
+    }
+    out
+}
+/// The next line for the arrows, over the names of shelves.
+fn next_kept(lines: Vec<KeptLine>, at: u64, by: i64) -> u64 {
+    let n = lines.len().to_i64()
+    if n == 0 { return 0 }
+    let to = std.num.clamp<i64>(at.to_i64() + by, 0i64, n - 1)
+    let way: i64 = if by < 0 { -1 } else { 1 }
+    while to >= 0 && to < n && lines[to.to_u64()].head { to += way }
+    if to < 0 { to = 1 }
+    std.num.min<i64>(to, n - 1).to_u64()
+}
+
 /// How a manager is, from what its tool said when it was asked, and with which code it ended.
 fn vault_state(k: u64, code: i32, said: str, ill: str) -> u32 {
     if k == VA_BIT {
@@ -218,16 +339,18 @@ const VQ_CODE: u32 = 7
 const VQ_MAIL: u32 = 8
 /// All about one thing.
 const VQ_ALL: u32 = 9
+/// The names of its shelves.
+const VQ_SHELVES: u32 = 10
 fn vault_words(k: u64, what: u32, key: str) -> str {
     if k == VA_BIT {
-        let go = if what == VQ_STATE { "status" } else if what == VQ_LIST { "list items" } else if what == VQ_UNLOCK { "unlock --passwordenv AORTA_VAULT_WORD" } else if what == VQ_SYNC { "sync" } else {
+        let go = if what == VQ_STATE { "status" } else if what == VQ_LIST { "list items" } else if what == VQ_SHELVES { "list folders" } else if what == VQ_UNLOCK { "unlock --passwordenv AORTA_VAULT_WORD" } else if what == VQ_SYNC { "sync" } else {
             if !plain_key(key) { return "" }
             let part = if what == VQ_USER { "username" } else if what == VQ_PASS { "password" } else if what == VQ_CODE { "totp" } else if what == VQ_ALL { "item" } else { return "" }
             return "--nointeraction --raw get ${part} ${key}"
         }
         return "--nointeraction --raw ${go}"
     }
-    if k == VA_SECRETS { return if what == VQ_LIST { "--color no --output json secret list" } else if what == VQ_ALL && plain_key(key) { "--color no --output json secret get ${key}" } else { "" } }
+    if k == VA_SECRETS { return if what == VQ_LIST { "--color no --output json secret list" } else if what == VQ_SHELVES { "--color no --output json project list" } else if what == VQ_ALL && plain_key(key) { "--color no --output json secret get ${key}" } else { "" } }
     if what == VQ_VAULTS { return "vault list --output json" }
     if what == VQ_LIST { return if plain_key(key) { "item list --share-id=${key} --filter-type login --filter-state active --output json" } else { "" } }
     let (share, item) = cut(key, "/")
@@ -253,15 +376,15 @@ fn vault_fix_line(k: u64, state: u32, exe: str, bell: str) -> Option<str> {
     .Some("Set-Location ~; ${go}; $$code = $$LASTEXITCODE; try { [void][Threading.EventWaitHandle]::OpenExisting(${quote(bell) ?? return .None}).Set() } catch {}; if ($$code -ne 0) { pause }")
 }
 
-/// Which of `all` have every word of `query` in their name, user name or kind: first those whose name begins with it.
-fn kept_found(all: Vec<Kept>, query: str) -> Vec<u64> {
+/// Which of `all` have every word of `query` in their name, user name, kind or shelf (`on`): first those whose name begins with it.
+fn kept_found(all: Vec<Kept>, on: Vec<str>, query: str) -> Vec<u64> {
     let q = std.text.lower(query.trim())
     let first: Vec<u64> = []
     let rest: Vec<u64> = []
     for i in 0..all.len() {
         if q.len() == 0 { first.push(i); continue }
         let name = std.text.lower(name_of(all[i].name))
-        let user = "${std.text.lower(name_of(all[i].user))} ${KIND_NAMES[all[i].kind.to_u64() % 7]}"
+        let user = "${std.text.lower(name_of(all[i].user))} ${KIND_NAMES[all[i].kind.to_u64() % 7]}${if i < on.len() && on[i].len() > 0 { " ${std.text.lower(on[i])}" } else { "" }}"
         let fits = true
         for w in q.split(" ") { if w.len() > 0 && !name.contains(w) && !user.contains(w) { fits = false } }
         if fits { if name.starts_with(q) { first.push(i) } else { rest.push(i) } }
@@ -279,6 +402,13 @@ fn kept_sort(mut all: Vec<Kept>) {
 @export("aorta_vault_logins")
 pub fn aorta_vault_logins(k: u32, text: [u8], share: [u8], mut rows: [Kept]) -> u64 {
     let all = kept_in(k.to_u64(), text, std.text.from_utf8_lossy(share)) ?? return rows.len() + 1
+    let n = std.num.min<u64>(all.len(), rows.len())
+    for i in 0..n { rows[i] = all[i] }
+    n
+}
+@export("aorta_vault_shelves")
+pub fn aorta_vault_shelves(k: u32, text: [u8], mut rows: [Shelf]) -> u64 {
+    let all = shelves_in(k.to_u64(), text)
     let n = std.num.min<u64>(all.len(), rows.len())
     for i in 0..n { rows[i] = all[i] }
     n
@@ -310,7 +440,7 @@ test "what else is in Bitwarden" {
     let note = "{\"id\":\"n\",\"type\":2,\"name\":\"Note\",\"notes\":\"a \\\"b\\\" \\u00e9 \\ud83d\\ude00\",\"secureNote\":{}}"
     let all = kept_in(VA_BIT, std.bytes.of_str("[${card},${who},${ssh},${note}]"), "") ?? []
     assert all.len() == 4 && name_of(all[0].user) == "Visa, ends in 4242" && all[0].code == 1u32 && name_of(all[1].user) == "Sam" && all[1].code == 1u32 && name_of(all[2].user) == "SHA256:q" && all[3].kind == KIND_NOTE
-    assert kept_found(all, "card") == [0] && kept_found(all, "ssh") == [2]
+    assert kept_found(all, [], "card") == [0] && kept_found(all, [], "ssh") == [2]
     assert part_said(KIND_CARD, 1u32, card) == "4242424242424242" && part_said(KIND_CARD, 2u32, card) == "123" && part_said(KIND_CARD, 0u32, card) == "04/2030"
     assert part_said(KIND_WHO, 2u32, who) == "1 Road\r\n123 Town" && part_said(KIND_WHO, 1u32, who) == "sam@example.com" && part_said(KIND_WHO, 0u32, who) == ""
     assert part_said(KIND_SSH, 1u32, ssh) == "-----A\nb\n" && part_said(KIND_SSH, 0u32, ssh) == "ssh-x"
@@ -358,7 +488,52 @@ test "what goes into a command line" {
 test "searching logins" {
     let all: Vec<Kept> = []
     for (n, u) in [("web shop", "ann"), ("Shop", "bob@example.com"), ("Bank", "ann")] { let l = Kept {}; put(mut l.name, n); put(mut l.user, u); all.push(l) }
-    assert kept_found(all, "shop") == [1, 0] && kept_found(all, "ann ba") == [2] && kept_found(all, " ").len() == 3 && kept_found(all, "zzz").len() == 0
+    assert kept_found(all, [], "shop") == [1, 0] && kept_found(all, [], "ann ba") == [2] && kept_found(all, [], " ").len() == 3 && kept_found(all, [], "zzz").len() == 0
+    assert kept_found(all, ["", "", "Money"], "money") == [2]
     kept_sort(mut all)
     assert name_of(all[0].name) == "Bank" && name_of(all[2].name) == "web shop"
+}
+fn kept_on(site: u64, name: str, of: str) -> Kept {
+    let l = Kept { site: site.to_u32() }
+    put(mut l.name, name)
+    put(mut l.of, of)
+    l
+}
+fn shelf_on(site: u64, key: str, name: str) -> Shelf {
+    let f = Shelf { site: site.to_u32() }
+    put(mut f.key, key)
+    put(mut f.name, name)
+    f
+}
+test "what the tools say about shelves" {
+    let said = shelves_in(VA_SECRETS, std.bytes.of_str("[{\"id\":\"p-1\",\"organizationId\":\"o\",\"name\":\"Web \\u00e9\"},{\"id\":\"p-2\",\"name\":\"Api\"}]"))
+    assert said.len() == 2 && name_of(said[0].key) == "p-1" && name_of(said[0].name) == "Web é" && said[1].site == 2u32
+    assert shelves_in(VA_BIT, std.bytes.of_str("[{\"id\":\"f\",\"name\":\"Work\"},{\"id\":null,\"name\":\"No Folder\"}]")).len() == 1 && shelves_in(VA_BIT, std.bytes.of_str("You are not logged in.")).len() == 0
+    let vaults = shelves_in(VA_PROTON, std.bytes.of_str("{\"vaults\":[{\"name\":\"Personal\",\"vault_id\":\"v\",\"share_id\":\"s-1\"}]}"))
+    assert vaults.len() == 1 && name_of(vaults[0].key) == "s-1" && name_of(vaults[0].name) == "Personal"
+    let all = kept_in(VA_SECRETS, std.bytes.of_str("[{\"id\":\"a\",\"projectId\":\"p-1\",\"key\":\"K\"}]"), "") ?? []
+    assert all.len() == 1 && name_of(all[0].of) == "p-1"
+    assert vault_words(VA_SECRETS, VQ_SHELVES, "").ends_with("project list") && vault_words(VA_BIT, VQ_SHELVES, "").ends_with("list folders")
+}
+test "secrets by project" {
+    let all: Vec<Kept> = [kept_on(VA_BIT, "Bank", ""), kept_on(VA_SECRETS, "KEY", "p-2"), kept_on(VA_PROTON, "Mail", "s-1"), kept_on(VA_SECRETS, "OLD", ""), kept_on(VA_BIT, "Shop", "f"), kept_on(VA_SECRETS, "URL", "p-1"), kept_on(VA_SECRETS, "ZED", "p-2")]
+    let shelves: Vec<Shelf> = [shelf_on(VA_SECRETS, "p-1", "web"), shelf_on(VA_SECRETS, "p-2", "Api"), shelf_on(VA_PROTON, "s-1", "Personal")]
+    let racks = racks_of(all, shelves)
+    // A folder nobody told the name of is still one.
+    assert racks.len() == 6 && racks[0].name == "Api" && racks[0].all == [1, 6] && racks[1].name == "web" && racks[2].name == "Folder" && racks[2].all == [4]
+    assert racks[3].key == "2/" && racks[3].loose && rack_name(racks[3]) == "Bitwarden Secrets" && racks[4].key == "0/" && racks[5].key == "1/" && racks[5].loose
+    let on = within(all, racks)
+    assert on[1] == "Api" && on[0] == "" && on[2] == "" && kept_found(all, on, "api z") == [6]
+    // Closed until they are opened, and what lies loose below them.
+    let shut = panel_lines(racks, [], [], false)
+    assert shut.len() == 6 && shut[0].head && shut[2].head && !shut[3].head && shut[3].ix == 3 && shut[5].ix == 2
+    let open = panel_lines(racks, ["2/p-2"], [], false)
+    assert open.len() == 8 && open[1].ix == 1 && open[2].ix == 6 && open[3].head
+    assert panel_lines(racks, [], [6, 1], true).len() == 2 && panel_lines([Rack { key: "2/p", name: "One", all: [0] }], [], [], false).len() == 2
+    let every: Vec<u64> = [0, 1, 2, 3, 4, 5, 6]
+    assert window_lines(racks, "", every, 7).len() == 13 && window_lines(racks, "2", every, 7).len() == 7 && window_lines(racks, "2/p-2", every, 7).len() == 2 && window_lines(racks, "2", [5], 7).len() == 2 && window_lines(racks, "9", every, 7).len() == 0
+    let side = side_lines(racks)
+    assert side.len() == 9 && side[0].n == 7 && side[1].key == "2" && side[1].n == 4 && side[2].name == "Api" && side[4].name == "No project" && side[5].key == "0" && side[6].name == "Folder" && side[7].name == "No folder" && side[8].key == "1" && !side[8].deep
+    let lines = window_lines(racks, "2", every, 7)
+    assert lines[0].head && next_kept(lines, 0, 0) == 1 && next_kept(lines, 2, 1) == 4 && next_kept(lines, 4, -1) == 2 && next_kept(lines, 1, -1) == 1 && next_kept([], 0, 1) == 0
 }

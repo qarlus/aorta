@@ -188,9 +188,17 @@ void bar_secret_gone(void);
 void bar_secret_end(void);
 // Password managers, see vault_win.c. Same layout as `aorta.VaultInfo` and `aorta.Kept`.
 typedef struct BarVault { uint32_t state[3], there, busy, say, rev, saved; } BarVault;
-typedef struct BarKept { uint32_t id, site, code, again, kind; char name[96], user[96], key[200]; } BarKept;
+typedef struct BarKept { uint32_t id, site, code, again, kind; char name[96], user[96], key[200], of[96]; } BarKept;
+// A project of Secrets Manager, a folder of Bitwarden or a vault of Proton Pass. Same layout as `aorta.Shelf`.
+typedef struct BarShelf { uint32_t site; char key[96], name[96]; } BarShelf;
+// Its window, see safe_win.c.
+#define SAFE_APP L"Aorta.Passwords"
+HWND bar_safe_window(void);
+uint8_t *bar_safe_icon(uint32_t side);            // Straight RGBA, to be freed
+void bar_safe_ask(void);
 void bar_vault_gone(void);
 size_t aorta_vault_logins(uint32_t k, const uint8_t *text, size_t text_n, const uint8_t *share, size_t share_n, BarKept *rows, size_t rows_n);
+size_t aorta_vault_shelves(uint32_t k, const uint8_t *text, size_t text_n, BarShelf *rows, size_t rows_n);
 size_t aorta_vault_part(uint32_t kind, uint32_t what, const uint8_t *text, size_t text_n, uint8_t *out, size_t cap);
 size_t aorta_vault_server(const uint8_t *text, size_t text_n, uint8_t *out, size_t cap);
 size_t aorta_vault_shares(const uint8_t *text, size_t text_n, uint8_t *out, size_t cap);

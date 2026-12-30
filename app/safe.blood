@@ -1,0 +1,244 @@
+/// The passwords in a window of their own: a real one, with a button among the apps, that can be put away, made larger and closed. On
+/// the left what they are sorted into, on the right what is in there. It shows what the panel shows and asks the same managers.
+namespace aorta
+
+const SAFE_SIDE: f32 = 240.0
+const SAFE_ROW: f32 = 40.0
+const SAFE_LINE: f32 = 32.0
+const SAFE_FOOT: f32 = 34.0
+fn safe_w(s: State) -> f32 { s.safe_place[2] - SAFE_SIDE - 2.0 * EDGE }
+/// The master password for one login while the rest is there, or for Bitwarden while another manager is open.
+fn safe_strip(s: State) -> bool { vault_opened(s) && vault_asks(s) }
+fn safe_fit(s: State) -> u64 { std.num.max<f32>(std.f32.floor((s.safe_place[3] - TOP_H - SAFE_FOOT - (if safe_strip(s) { VAULT_FIELD } else { 0.0 })) / SAFE_ROW), 1.0).to_u64() }
+fn safe_shuts(s: State) -> u64 { let n: u64 = 0; for k in 0..VAULTS { if vault_shut(s, k) { n += 1 } }; n }
+fn safe_side_fit(s: State) -> u64 { std.num.max<f32>(std.f32.floor((s.safe_place[3] - 24.0 - safe_shuts(s).to_f32() * SAFE_LINE) / SAFE_LINE), 1.0).to_u64() }
+
+/// What is shown again, after another search, another shelf or other news.
+fn safe_sort(mut s: State) {
+    s.safe_side = if s.safe && s.kept.len() > 0 { side_lines(s.racks) } else { [] }
+    if s.safe_pick.len() > 0 && s.kept.len() > 0 && !s.safe_side.any({ l => l.key == s.safe_pick }) { s.safe_pick = "" }
+    s.safe_lines = if s.safe { window_lines(s.racks, s.safe_pick, kept_found(s.kept, s.kept_on, s.safe_query), s.kept.len()) } else { [] }
+    s.safe_at = next_kept(s.safe_lines, s.safe_at, 0)
+    safe_wheel(mut s, 0)
+    safe_side_wheel(mut s, 0)
+}
+fn rolled(first: u64, by: i64, n: u64, fit: u64) -> u64 { std.num.clamp<i64>(first.to_i64() + by, 0i64, if n > fit { (n - fit).to_i64() } else { 0i64 }).to_u64() }
+fn safe_wheel(mut s: State, by: i64) { s.safe_first = rolled(s.safe_first, by, s.safe_lines.len(), safe_fit(s)) }
+fn safe_side_wheel(mut s: State, by: i64) { s.safe_side_first = rolled(s.safe_side_first, by, s.safe_side.len(), safe_side_fit(s)) }
+fn safe_step(mut s: State, by: i64) {
+    let n = safe_fit(s)
+    s.safe_at = next_kept(s.safe_lines, s.safe_at, by)
+    // With the name of its shelf, if that is right above.
+    if s.safe_at < s.safe_first + 1 { s.safe_first = if s.safe_at > 0 { s.safe_at - 1 } else { 0 } } else if s.safe_at >= s.safe_first + n { s.safe_first = s.safe_at + 1 - n }
+    safe_wheel(mut s, 0)
+}
+
+/// Where it was when it was last closed: left, top, width and height.
+fn safe_read(mut s: State, text: str) {
+    let i: u64 = 0
+    let at: [f32; 4] = [0.0; 4]
+    for w in text.trim().split(" ") {
+        if i >= 4 || w.len() == 0 { return }
+        let minus = w[0..1] == "-"
+        let (n, end) = digits(std.bytes.of_str(w), if minus { 1 } else { 0 })
+        if end != w.len() || n < 0 || n > 20000 { return }
+        at[i] = if minus { -(n.to_f32()) } else { n.to_f32() }
+        i += 1
+    }
+    if i == 4 && at[2] >= SAFE_LEAST_W && at[3] >= SAFE_LEAST_H { s.safe_place = at; s.safe_placed = true }
+}
+const SAFE_LEAST_W: f32 = 700.0
+const SAFE_LEAST_H: f32 = 360.0
+fn safe_open(mut s: State) needs { Vault, Sys, User32 } {
+    s.open = .None
+    Vault.open()
+    if s.safe { return }
+    let buf: [u8; 100] = [0u8; 100]
+    let n = Sys.load(7u32, mut buf)
+    safe_read(mut s, std.text.from_utf8_lossy(buf[0..n]))
+    s.safe_start = s.safe_place
+    s.safe = true
+    s.safe_query = ""
+    s.safe_first = 0
+    s.safe_at = 0
+    s.safe_focus = 4u32
+}
+fn safe_close(mut s: State) needs { Sys } {
+    if !s.safe { return }
+    s.safe = false
+    s.vault_ask = .None
+    s.safe_logos = [ui.ImageId.none(); 2]
+    if s.safe_placed {
+        let out = ""
+        for x in s.safe_place { out.push("${std.f32.round(x).to_i64()} ") }
+        Sys.save(7u32, std.bytes.of_str(out.trim()))
+    }
+}
+/// Its two signs that are pictures. They belong to the window and go with it.
+fn safe_pictures(mut s: State, mut sh: ui.Window) -> bool needs { ui.WindowHost } {
+    let light = is_light(s)
+    if !s.safe_logos[0].is_none() && s.safe_light == light { return false }
+    s.safe_light = light
+    for k in 0..2u64 { s.safe_logos[k] = sh.replace_image(s.safe_logos[k], dyed(logo_pixels(LOGO_VAULT + k), light), LOGO_SIDE, LOGO_SIDE) }
+    true
+}
+fn safe_logo(mut v: ui.View<Msg>, s: State, k: u64, size: f32, a: f32) {
+    let i = s.safe_logos[if k == VA_PROTON { 1 } else { 0 }]
+    if !i.is_none() { v.image_styled("logo", ui.Size { w: size, h: size }, i, v.style(ui.Style { opacity: a })) }
+}
+
+/// The field that has the keyboard first.
+fn safe_id(s: State) -> ui.Id {
+    let main = ui.Id.root().child("root").child("all").child("main")
+    if !vault_opened(s) { main.child("none").child("line").child("box").child("pass") } else if s.vault_ask.is_some() { main.child("line").child("box").child("pass") } else { main.child("top").child("seek") }
+}
+
+fn safe_draw(mut v: ui.View<Msg>, s: State) {
+    let none = ui.Mods {}
+    v.key(.Escape, none, .SafeOff)
+    v.key(.Char { ch: 102u32 }, ui.Mods { ctrl: true }, .SafeLook)
+    v.key(.F { n: 5u8 }, none, .VaultAgain)
+    v.key(.Up, none, .SafeStep { by: -1 })
+    v.key(.Down, none, .SafeStep { by: 1 })
+    v.key(.PageUp, none, .SafeStep { by: -(safe_fit(s).to_i64()) })
+    v.key(.PageDown, none, .SafeStep { by: safe_fit(s).to_i64() })
+    let w = s.safe_place[2]
+    let h = s.safe_place[3]
+    v.stack("root", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { bg: .Some(paper(s)), color: .Some(pen(s, 1.0)) }) }) { mut v =>
+        v.row("all", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+            safe_side(mut v, s, h)
+            v.rect("edge", ui.Box { w: .Fixed(1.0), h: .Fixed(h), style: v.style(ui.Style { bg: .Some(tone(s, 34u8)) }) })
+            v.col("main", ui.Box { w: .Fixed(w - SAFE_SIDE), h: .Fixed(h), pad: ui.Insets { left: EDGE, right: EDGE, top: 0.0, bottom: 0.0 } }) { mut v =>
+                if vault_opened(s) { safe_list(mut v, s) } else { safe_shut(mut v, s, h) }
+            }
+        }
+    }
+}
+
+fn safe_side(mut v: ui.View<Msg>, s: State, h: f32) {
+    let w = SAFE_SIDE - 1.0 - 20.0
+    v.col("side", ui.Box { w: .Fixed(SAFE_SIDE - 1.0), h: .Fixed(h), pad: ui.Insets.xy(10.0, 12.0) }) { mut v =>
+        for i in s.safe_side_first..std.num.min<u64>(s.safe_side_first + safe_side_fit(s), s.safe_side.len()) {
+            let l = s.safe_side[i]
+            let on = l.key == s.safe_pick
+            let key = l.key.clone()
+            let step: f32 = if l.deep { 23.0 } else { 0.0 }
+            let look = v.style(ui.Style { radius: 10.0, corners: .Squircle, bg: .Some(if on { tone(s, 34u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, 34u8)), pressed_bg: .Some(tone(s, 48u8)) })
+            v.row_at("shelf", i, ui.Box { w: .Fixed(w), h: .Fixed(SAFE_LINE), align: .Center, pad: ui.Insets { left: INSET + step, right: INSET, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
+                v.on_click(.SafePick { key: move key })
+                v.describe_click_label(l.name)
+                let ink = if on { accent(s) } else { pen(s, 0.6) }
+                v.row("i", ui.Box { w: .Fixed(14.0), align: .Center, justify: .Center }) { mut v =>
+                    if l.deep { sign(mut v, "s", "folder", 12.5, ink) } else if l.site == VAULTS { sign(mut v, "s", "lock", 12.5, ink) } else { safe_logo(mut v, s, l.site, 14.0, if on { 1.0 } else { 0.7 }) }
+                }
+                v.spacer("a", .Fixed(9.0), .Fixed(1.0))
+                v.col("n", ui.Box { w: .Fixed(w - 2.0 * INSET - step - 14.0 - 9.0 - 6.0 - 24.0) }) { mut v => line(mut v, "t", l.name, 12.5, if on { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, pen(s, if on { 1.0 } else if l.deep { 0.75 } else { 0.9 })) }
+                v.spacer("b", .Fixed(6.0), .Fixed(1.0))
+                v.row("c", ui.Box { w: .Fixed(24.0), justify: .End }) { mut v => line(mut v, "t", "${l.n}", 11.0, 0u8, pen(s, 0.4)) }
+            }
+        }
+        v.space()
+        // Those that wait for something.
+        if vault_opened(s) { for k in 0..VAULTS { if vault_shut(s, k) { safe_waits(mut v, s, k, w) } } }
+    }
+    v.on_input { move e => match e.kind { .Wheel { dy, .. } => if dy == 0.0 { .Pass } else { .Send(.SafeSide { by: if dy > 0.0 { 2i64 } else { -2i64 } }) }, _ => .Pass } }
+}
+
+/// A manager that is shut, how it is, and what opens it.
+fn safe_waits(mut v: ui.View<Msg>, s: State, k: u64, w: f32) {
+    v.row_at("shut", k, ui.Box { w: .Fixed(w), h: .Fixed(SAFE_LINE), gap: 9.0, align: .Center, pad: ui.Insets { left: INSET, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+        v.row("i", ui.Box { w: .Fixed(14.0) }) { mut v => safe_logo(mut v, s, k, 14.0, 0.45) }
+        v.row("n", ui.Box { w: .Fill }) { mut v => line(mut v, "t", if k == VA_SECRETS && w < 300.0 { "Secrets" } else { VAULT_NAMES[k] }, 12.5, ui.FACE_MEDIUM, pen(s, 0.7)) }
+        let busy = s.vault.busy & (1u32 << k.to_u32()) != 0u32
+        let help = vault_help(s, k)
+        if !busy && w > 300.0 && paid_only(s, k) { line(mut v, "p", "Paid plans only", 11.5, 0u8, pen(s, 0.45)) }
+        if busy || help.len() == 0 { line(mut v, "b", if busy { "Asking…" } else { vault_word(s, k) }, 11.5, 0u8, pen(s, 0.45)) } else { words_button(mut v, s, "do", help, false, .VaultFix { which: k }) }
+    }
+}
+
+fn safe_title(s: State) -> str {
+    for l in s.safe_side { if l.key == s.safe_pick { return l.name.clone() } }
+    "Everything"
+}
+fn safe_list(mut v: ui.View<Msg>, s: State) {
+    let w = safe_w(s)
+    let searching = s.safe_query.trim().len() > 0
+    v.row("top", ui.Box { w: .Fixed(w), h: .Fixed(TOP_H), gap: 4.0, align: .Center, pad: ui.Insets { left: INSET, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+        v.row("name", ui.Box { w: .Fixed(w - INSET - 220.0 - 3.0 * 26.0 - 5.0 * 4.0), h: .Fixed(TOP_H), align: .Center }) { mut v => line(mut v, "t", safe_title(s), 16.0, ui.FACE_SEMIBOLD, pen(s, 1.0)) }
+        v.field("seek", "Search", s.safe_query, ui.FieldSpec { w: .Fixed(220.0), h: .Fixed(30.0), style: man_field(mut v, s, s.safe_query.len() == 0) }) { move text => .SafeFind { text: move text } }
+        v.on_key(.Enter, ui.Mods {}, .SafeRun)
+        v.on_key(.Down, ui.Mods {}, .SafeStep { by: 1 })
+        v.on_key(.Up, ui.Mods {}, .SafeStep { by: -1 })
+        mini(mut v, s, "lock", "lock", "Lock now", .VaultLock)
+        mini(mut v, s, "again", "arrow.clockwise", "Ask again", .VaultAgain)
+        mini(mut v, s, "cog", "gear", "Which managers are here", .SetUp { page: PAGE_VAULT })
+    }
+    if safe_strip(s) { vault_field(mut v, s, 1.0, std.num.min<f32>(w, 440.0)) }
+    let n = safe_fit(s)
+    v.col("list", ui.Box { w: .Fixed(w), h: .Fixed(n.to_f32() * SAFE_ROW), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        if s.safe_lines.len() == 0 { nothing(mut v, s, "magnifyingglass", if searching { "Not found" } else { "Nothing here yet" }, if searching { "Nothing here has that in its name" } else { "Add some in your manager" }, w, std.num.min<f32>(n.to_f32() * SAFE_ROW, 240.0)) }
+        for i in s.safe_first..std.num.min<u64>(s.safe_first + n, s.safe_lines.len()) {
+            if s.safe_lines[i].head { safe_head(mut v, s, i, w) } else { safe_row(mut v, s, i, w) }
+        }
+    }
+    v.on_input { move e => match e.kind { .Wheel { dy, .. } => if dy == 0.0 { .Pass } else { .Send(.SafeWheel { by: if dy > 0.0 { 2i64 } else { -2i64 } }) }, _ => .Pass } }
+    v.space()
+    v.row("foot", ui.Box { w: .Fixed(w), h: .Fixed(SAFE_FOOT), gap: 6.0, align: .Center, pad: ui.Insets.xy(INSET, 0.0) }) { mut v =>
+        let (t, c) = vault_foot(s)
+        line(mut v, "t", t, 11.5, 0u8, c)
+        v.space()
+        let many: u64 = 0
+        for l in s.safe_lines { if !l.head { many += 1 } }
+        line(mut v, "n", if s.vault.busy != 0u32 { "Asking…" } else if searching { "${many} found" } else if many == 1 { "1 item" } else { "${many} items" }, 11.5, 0u8, pen(s, 0.45))
+    }
+}
+fn safe_head(mut v: ui.View<Msg>, s: State, i: u64, w: f32) {
+    let r = s.racks[s.safe_lines[i].rack]
+    v.row_at("head", i, ui.Box { w: .Fixed(w), h: .Fixed(SAFE_ROW), gap: 8.0, align: .End, pad: ui.Insets { left: INSET, right: INSET, top: 0.0, bottom: 7.0 } }) { mut v =>
+        line(mut v, "t", rack_name(r), 12.0, ui.FACE_SEMIBOLD, pen(s, 0.6))
+        if !r.loose && s.safe_pick.len() == 0 { line(mut v, "m", VAULT_NAMES[r.site], 11.0, 0u8, pen(s, 0.35)) }
+    }
+}
+fn safe_row(mut v: ui.View<Msg>, s: State, i: u64, w: f32) {
+    let ix = s.safe_lines[i].ix
+    if ix >= s.kept.len() { return }
+    let l = s.kept[ix]
+    let user = name_of(l.user)
+    let name = name_of(l.name)
+    let parts = KIND_PARTS[l.kind.to_u64() % 7]
+    let row = v.id_at("item", i)
+    let over = v.hover_within(row)
+    let on = i == s.safe_at
+    let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(if over { tone(s, 34u8) } else if on { tone(s, 26u8) } else { ui.Color.clear() }), pressed_bg: .Some(tone(s, 48u8)) })
+    v.row_at("item", i, ui.Box { w: .Fixed(w), h: .Fixed(SAFE_ROW), gap: 10.0, align: .Center, pad: ui.Insets { left: INSET, right: 6.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
+        v.on_click(.VaultTake { ix, what: 1u32 })
+        v.describe_click_label("${parts[1]}: copy that of ${name}")
+        v.row("k", ui.Box { w: .Fixed(14.0), justify: .Center }) { mut v => if l.kind == KIND_LOGIN { safe_logo(mut v, s, l.site.to_u64(), 14.0, 0.6) } else { sign(mut v, "s", kind_sign(l.kind), 13.0, pen(s, 0.6)) } }
+        let room = w - INSET - 6.0 - 14.0 - 3.0 * 10.0 - 78.0
+        let first = if user.len() > 0 { std.f32.round(room * 0.48) } else { room }
+        v.col("n", ui.Box { w: .Fixed(first) }) { mut v => line(mut v, "t", name, 12.5, ui.FACE_MEDIUM, pen(s, 0.95)) }
+        v.col("u", ui.Box { w: .Fixed(room - first) }) { mut v => if user.len() > 0 { line(mut v, "t", user, 12.0, 0u8, pen(s, 0.5)) } }
+        v.row("do", ui.Box { w: .Fixed(78.0), justify: .End, align: .Center }) { mut v =>
+            if has_first(l) { mini(mut v, s, "user", KIND_FIRST[l.kind.to_u64() % 7], "Copy: ${parts[0]}", .VaultTake { ix, what: 0u32 }) }
+            if has_last(l) { mini(mut v, s, "code", last_sign(l.kind), "Copy: ${parts[2]}", .VaultTake { ix, what: 2u32 }) }
+            mini(mut v, s, "main", "doc.on.doc", "Copy: ${parts[1]}", .VaultTake { ix, what: 1u32 })
+        }
+    }
+}
+
+/// Nothing is open: what to do about it.
+fn safe_shut(mut v: ui.View<Msg>, s: State, h: f32) {
+    v.col("none", ui.Box { w: .Fixed(safe_w(s)), h: .Fixed(h), gap: 6.0, align: .Center, justify: .Center }) { mut v =>
+        let locked = vault_locked(s)
+        let busy = s.vault.busy != 0u32
+        sign(mut v, "i", "lock", 26.0, pen(s, 0.3))
+        line(mut v, "a", if locked { "Bitwarden is locked" } else if busy { "Asking your managers…" } else { "Nothing is open" }, 14.0, ui.FACE_SEMIBOLD, pen(s, 0.9))
+        if locked {
+            vault_field(mut v, s, 1.0, 330.0)
+            if vault_help(s, VA_BIT).len() > 0 && !busy { words_button(mut v, s, "hello", vault_help(s, VA_BIT), false, .VaultFix { which: VA_BIT }) }
+        } else if !busy && safe_shuts(s) == 0 { words_button(mut v, s, "open", "Open again", true, .VaultAgain) }
+        for k in 0..VAULTS { if vault_shut(s, k) && !(locked && k == VA_BIT) { safe_waits(mut v, s, k, 330.0) } }
+        let (t, c) = vault_foot(s)
+        if s.vault.say != 0u32 { line(mut v, "say", t, 11.5, 0u8, c) }
+    }
+}
