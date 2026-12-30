@@ -1,16 +1,27 @@
 /// The bar's own settings, behind the cog in Home: pages on the left, switches and choices on the right. All of it applies at once.
 namespace aorta
 
+const PAGES_W: f32 = 158.0
 const PAGE_W: f32 = HOME_W - 2.0 * BRIM - PAGES_W - 17.0
-const PAGES_W: f32 = 148.0
-const PAGES: [str; 12] = ["Bar", "Pills", "AI Usage", "T3 Code", "Look", "Clock", "Weather", "Keys and mouse", "Screenshots", "Notifications", "Discord", "About"]
-const PAGE_LOOK: u64 = 4
-const PAGE_SKY: u64 = 6
-const PAGE_SHOTS: u64 = 8
-const PAGE_NOTES: u64 = 9
-const PAGE_TALK: u64 = 10
-const PAGE_ABOUT: u64 = 11
-const PAGE_ICONS: [str; 12] = ["display", "list.bullet", "chart.bar", "chevron.left.forwardslash.chevron.right", "circle.lefthalf.filled", "timer", "sun.max", "globe", "camera.viewfinder", "bell", "mic", "gear"]
+/// The settings have the room of the foot of Home too.
+const SET_H: f32 = BODY_H + 32.0
+const PAGE_BAR: u64 = 0
+const PAGE_PILLS: u64 = 1
+const PAGE_LOOK: u64 = 2
+const PAGE_TIME: u64 = 3
+const PAGE_T3: u64 = 4
+const PAGE_AI: u64 = 5
+const PAGE_TALK: u64 = 6
+const PAGE_VAULT: u64 = 7
+const PAGE_NOTES: u64 = 8
+const PAGE_KEYS: u64 = 9
+const PAGE_FIND: u64 = 10
+const PAGE_SHOTS: u64 = 11
+const PAGE_ABOUT: u64 = 12
+const PAGES: [str; 13] = ["Layout", "Pills", "Look", "Clock and weather", "T3 Code", "AI Usage", "Discord", "Passwords", "Notifications", "Shortcuts", "Search and copy", "Screenshots", "About"]
+const PAGE_ICONS: [str; 13] = ["display", "list.bullet", "circle.lefthalf.filled", "timer", "chevron.left.forwardslash.chevron.right", "chart.bar", "mic", "lock", "bell", "keyboard", "magnifyingglass", "camera.viewfinder", "gear"]
+/// What stands above a page in the list, if a new group begins there.
+fn page_group(i: u64) -> str { if i == PAGE_BAR { "The bar" } else if i == PAGE_T3 { "Connections" } else if i == PAGE_NOTES { "Windows" } else { "" } }
 
 /// The C side has a copy of them, because its threads need some.
 fn load_prefs(mut s: State) needs { Sys, Desk } {
@@ -65,9 +76,20 @@ fn about(mut v: ui.View<Msg>, s: State, name: str, does: str, w: f32) {
         if does.len() > 0 { line(mut v, "d", does, 11.5, 0u8, pen(s, 0.5)) }
     }
 }
-const SET_ROW: f32 = 44.0
+const SET_ROW: f32 = 46.0
+/// Settings that belong together, on a sheet of their own, under their name.
+fn card(mut v: ui.View<Msg>, s: State, key: str, name: str, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { w: .Fixed(PAGE_W) }) { mut v =>
+        if name.len() > 0 { v.row("name", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(24.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => line(mut v, "t", name, 11.5, ui.FACE_SEMIBOLD, pen(s, 0.5)) } }
+        v.col("in", ui.Box { w: .Fixed(PAGE_W), style: v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(tone(s, 21u8)) }) }) { mut v => body(mut v) }
+    }
+}
+/// A word on what stands above it.
+fn aside(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color) {
+    v.row(key, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => line(mut v, "t", text, 11.5, 0u8, color) }
+}
 fn toggle(mut v: ui.View<Msg>, s: State, key: str, name: str, does: str, on: bool, move msg: Msg) {
-    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, hover_bg: .Some(tone(s, 26u8)), pressed_bg: .Some(tone(s, 36u8)) })
+    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, hover_bg: .Some(tone(s, 34u8)), pressed_bg: .Some(tone(s, 44u8)) })
     v.row(key, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: look }) { mut v =>
         v.on_click(msg.clone())
         v.describe_click_label("${name}: ${if on { "on" } else { "off" }}")
@@ -84,15 +106,16 @@ fn flip(mut v: ui.View<Msg>, s: State, key: str, name: str, does: str, which: u3
 fn choice(mut v: ui.View<Msg>, s: State, key: str, name: str, does: str, which: u32, words: [str], each: f32) {
     let n = words.len().to_f32()
     v.row(key, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-        about(mut v, s, name, does, PAGE_W - 40.0 - n * each)
+        about(mut v, s, name, does, PAGE_W - 44.0 - n * each)
         v.space()
-        v.row("all", ui.Box { w: .Fixed(n * each), h: .Fixed(26.0), align: .Center }) { mut v =>
+        v.row("all", ui.Box { w: .Fixed(n * each + 4.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 10.0, corners: .Squircle, bg: .Some(tone(s, 34u8)) }) }) { mut v =>
             for i in 0..words.len() {
                 let on = pref(s, which).to_u64() == i
-                v.row_ix(i, ui.Box { w: .Fixed(each), h: .Fixed(26.0), align: .Center, justify: .Center, style: pick_look(mut v, s, on, false) }) { mut v =>
+                let look = v.style(ui.Style { radius: 8.0, corners: .Squircle, bg: .Some(if on { tone(s, 66u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, if on { 66u8 } else { 46u8 })) })
+                v.row_ix(i, ui.Box { w: .Fixed(each), h: .Fixed(24.0), align: .Center, justify: .Center, style: look }) { mut v =>
                     v.on_click(.Set { which, to: i.to_u32() })
                     v.describe_click_label("${name}: ${words[i]}")
-                    line(mut v, "t", words[i], 12.0, ui.FACE_MEDIUM, pen(s, if on { 1.0 } else { 0.55 }))
+                    line(mut v, "t", words[i], 12.0, ui.FACE_MEDIUM, pen(s, if on { 1.0 } else { 0.6 }))
                 }
             }
         }
@@ -141,17 +164,17 @@ fn button(mut v: ui.View<Msg>, s: State, key: str, label: str, body: |mut ui.Vie
 
 fn home_at_end(s: State) -> bool { !has(s, P_HOME) || s.order.len() > 0 && (s.order[0] == B_HOME || s.order[s.order.len() - 1] == B_HOME) }
 
-const PILL_NAMES: [str; 9] = ["Start", "Apps", "Status", "Music", "Background programs", "Home", "AI Usage", "T3 Code", "Discord, while in voice"]
+const PILL_NAMES: [str; 10] = ["Start", "Apps", "Status", "Music", "Background programs", "Home", "AI Usage", "T3 Code", "Discord, while in voice", "Passwords"]
 /// A pill in the settings: its place, and whether it is there at all. From left to right in the bar is from top to bottom here.
 fn pill_row(mut v: ui.View<Msg>, s: State, i: u64) {
     let k = s.order[i]
-    let which = if k == B_MUSIC { P_MUSIC } else if k == B_TRAY { P_TRAY } else if k == B_HOME { P_HOME } else if k == B_AI { P_AI } else if k == B_T3 { P_T3 } else if k == B_TALK { P_VOICE } else { PREFS.to_u32() }
+    let which = if k == B_MUSIC { P_MUSIC } else if k == B_TRAY { P_TRAY } else if k == B_HOME { P_HOME } else if k == B_AI { P_AI } else if k == B_T3 { P_T3 } else if k == B_TALK { P_VOICE } else if k == B_VAULT { P_VAULT } else { PREFS.to_u32() }
     let up = if i > 0 { s.order[i - 1] } else { k }
     let down = if i + 1 < s.order.len() { s.order[i + 1] } else { k }
-    v.row_at("pill", k, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(27.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+    v.row_at("pill", k, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(32.0), align: .Center, gap: 2.0, pad: ui.Insets { left: 6.0, right: 12.0, top: 0.0, bottom: 0.0 } }) { mut v =>
         glyph(mut v, s, "up", "chevron.up", "${PILL_NAMES[k]}: to the left", 26.0, 10.0, if up != k { 0.8 } else { 0.2 }, .PillMove { pill: k, past: up })
         glyph(mut v, s, "down", "chevron.down", "${PILL_NAMES[k]}: to the right", 26.0, 10.0, if down != k { 0.8 } else { 0.2 }, .PillMove { pill: k, past: down })
-        v.row("n", ui.Box { w: .Fixed(290.0), pad: ui.Insets.xy(8.0, 0.0) }) { mut v => line(mut v, "t", PILL_NAMES[k], 12.5, ui.FACE_MEDIUM, pen(s, 0.95)) }
+        v.row("n", ui.Box { w: .Fixed(270.0), pad: ui.Insets.xy(8.0, 0.0) }) { mut v => line(mut v, "t", PILL_NAMES[k], 12.5, ui.FACE_MEDIUM, pen(s, 0.95)) }
         v.space()
         if which.to_u64() < PREFS {
             let on = has(s, which)
@@ -165,77 +188,105 @@ fn pill_row(mut v: ui.View<Msg>, s: State, i: u64) {
 }
 
 fn settings_page(mut v: ui.View<Msg>, s: State) {
-    if s.page == 0 {
-        choice(mut v, s, "place", "Place", "The edge of the screen it sits at", P_BOTTOM, ["Top", "Bottom"], 74.0)
-        choice(mut v, s, "size", "Size", "How tall it is, and what is in it", P_SIZE, ["Small", "Medium", "Large"], 74.0)
-        if s.replacing == 2u32 {
-            toggle(mut v, s, "replace", "Hide the Windows taskbar", "Smooth is looking after the taskbar now. Quit it first.", false, .None)
-        } else {
-            flip(mut v, s, "replace", "Hide the Windows taskbar", "It comes back as soon as Aorta ends", P_REPLACE)
+    if s.page == PAGE_BAR {
+        card(mut v, s, "place", "Place") { mut v =>
+            choice(mut v, s, "place", "Edge of the screen", "", P_BOTTOM, ["Top", "Bottom"], 74.0)
+            choice(mut v, s, "size", "Size", "How tall the bar is", P_SIZE, ["Small", "Medium", "Large"], 74.0)
+            choice(mut v, s, "hide", "Hide the bar", "Move the pointer to the edge to bring it back", P_HIDE, ["Never", "Always", "If covered"], 78.0)
         }
-        choice(mut v, s, "hide", "Hide the bar", "Touch the edge to bring it out", P_HIDE, ["Never", "Always", "If covered"], 78.0)
-        flip(mut v, s, "room", "Keep windows clear of it", if has(s, P_HIDE) { "Windows make way for it while it is out" } else { "A maximised window stops at the bar" }, P_ROOM)
-        flip(mut v, s, "peek", "Window previews", "While the pointer rests on an app", P_PEEK)
-    } else if s.page == 1 {
-        flip(mut v, s, "center", "Keep Home in the exact middle", if has(s, P_CENTER) && home_at_end(s) { "While it has pills on both sides" } else { "Otherwise the bar as a whole is centred" }, P_CENTER)
-        for i in 0..s.order.len() { pill_row(mut v, s, i) }
-    } else if s.page == PAGE_AI { ai_page(mut v, s) } else if s.page == PAGE_T3 { t3_page(mut v, s) } else if s.page == PAGE_LOOK {
-        choice(mut v, s, "theme", "Theme", if pref(s, P_THEME) == 2u32 { "As light or dark as Windows' own taskbar" } else { "Of the bar and the task manager" }, P_THEME, ["Dark", "Light", "Windows'"], 74.0)
-        colours(mut v, s, "shade", "Background", if pref(s, P_SHADE) == SHADE_WALL { "A breath of your wallpaper's colour" } else { "The last one takes after your wallpaper" }, P_SHADE, 5)
-        colours(mut v, s, "accent", "Colour", if pref(s, P_ACCENT) == ACCENT_WALL { "The strongest in your wallpaper" } else { "The last one comes from your wallpaper" }, P_ACCENT, 7)
-        flip(mut v, s, "signs", "Sound and network", "Small signs beside the clock", P_CONTROLS)
-        flip(mut v, s, "far", "Tailscale and servers", "One more sign there", P_FAR)
-        if has(s, P_TRAY) { count(mut v, s, "icons", "Icons in the bar", "The other background programs are behind the arrow", P_ICONS, 0u32, 8u32, 1u32, "") }
-    } else if s.page == 5 {
-        choice(mut v, s, "h12", "Clock", "", P_H12, ["24 hours", "12 hours"], 84.0)
-        flip(mut v, s, "seconds", "Seconds", "", P_SECONDS)
-        flip(mut v, s, "date", "Date beside the clock", "", P_DATE)
-        choice(mut v, s, "week", "Weeks start on", "", P_SUNDAY, ["Monday", "Sunday"], 84.0)
-        count(mut v, s, "focus", "Focus timer", "How long it runs", P_FOCUS, 5u32, 180u32, 5u32, " min")
-    } else if s.page == PAGE_SKY { sky_page(mut v, s) } else if s.page == 7 {
-        flip(mut v, s, "win", "The Windows key opens Start here", "Ctrl+Esc too", P_WIN)
-        flip(mut v, s, "keys", "Shortcuts", "Win+1 to 9: apps. Win+A, N, B, S: sound, notifications, icons, search", P_KEYS)
-        flip(mut v, s, "switch", "Alt+Tab", "Type to find a window, Del closes one. Off: Windows' own", P_SWITCH)
-        flip(mut v, s, "tasks", "Ctrl+Shift+Esc opens this task manager", "Off: Windows' own", P_TASKS)
-        flip(mut v, s, "clips", "Clipboard history", "Win+V. Forgotten when Aorta ends, except what you pin", P_CLIPS)
-        flip(mut v, s, "drives", "Find files on every drive", "Aorta keeps a list of their names on this PC", P_DRIVES)
-        flip(mut v, s, "recent", "Recent files in Start", "The ones Windows keeps a list of", P_RECENT)
-        choice(mut v, s, "middle", "Middle click on an app", "", P_MIDDLE, ["New window", "Close it"], 92.0)
-    } else if s.page == PAGE_SHOTS { shots_page(mut v, s) } else if s.page == PAGE_NOTES {
+        card(mut v, s, "windows", "Windows around it") { mut v =>
+            if s.replacing == 2u32 {
+                toggle(mut v, s, "replace", "Hide the Windows taskbar", "Smooth is looking after the taskbar now. Quit it first", false, .None)
+            } else {
+                flip(mut v, s, "replace", "Hide the Windows taskbar", "It comes back as soon as Aorta closes", P_REPLACE)
+            }
+            flip(mut v, s, "room", "Never cover windows", if has(s, P_HIDE) { "Windows get smaller while the bar is out" } else { "Maximised windows stop at the bar" }, P_ROOM)
+        }
+        card(mut v, s, "apps", "App icons") { mut v =>
+            flip(mut v, s, "peek", "Window previews", "When the pointer rests on an app", P_PEEK)
+            choice(mut v, s, "middle", "Middle click", "", P_MIDDLE, ["New window", "Close it"], 92.0)
+        }
+    } else if s.page == PAGE_PILLS {
+        card(mut v, s, "order", "Order, and what is shown") { mut v => for i in 0..s.order.len() { pill_row(mut v, s, i) } }
+        card(mut v, s, "middle", "") { mut v => flip(mut v, s, "center", "Keep Home in the exact middle", if has(s, P_CENTER) && home_at_end(s) { "Only works while Home has pills on both sides" } else { "Otherwise the whole bar is centred" }, P_CENTER) }
+        card(mut v, s, "status", "Beside the clock") { mut v =>
+            flip(mut v, s, "signs", "Sound and network", "", P_CONTROLS)
+            flip(mut v, s, "far", "Tailscale and servers", "", P_FAR)
+        }
+        if has(s, P_TRAY) { card(mut v, s, "tray", "Background programs") { mut v => count(mut v, s, "icons", "Icons always shown", "The others are behind the arrow", P_ICONS, 0u32, 8u32, 1u32, "") } }
+    } else if s.page == PAGE_LOOK {
+        card(mut v, s, "look", "Colours") { mut v =>
+            choice(mut v, s, "theme", "Theme", if pref(s, P_THEME) == 2u32 { "Follows Windows" } else { "For the bar and the task manager" }, P_THEME, ["Dark", "Light", "Windows"], 74.0)
+            colours(mut v, s, "shade", "Background", if pref(s, P_SHADE) == SHADE_WALL { "Tinted by your wallpaper" } else { "The last one follows your wallpaper" }, P_SHADE, 5)
+            colours(mut v, s, "accent", "Accent", if pref(s, P_ACCENT) == ACCENT_WALL { "Taken from your wallpaper" } else { "The last one follows your wallpaper" }, P_ACCENT, 7)
+        }
+    } else if s.page == PAGE_TIME {
+        card(mut v, s, "clock", "Clock") { mut v =>
+            choice(mut v, s, "h12", "Format", "", P_H12, ["24 hours", "12 hours"], 84.0)
+            flip(mut v, s, "seconds", "Show seconds", "", P_SECONDS)
+            flip(mut v, s, "date", "Show the date", "", P_DATE)
+            choice(mut v, s, "week", "Weeks start on", "", P_SUNDAY, ["Monday", "Sunday"], 84.0)
+        }
+        sky_page(mut v, s)
+        card(mut v, s, "focus", "Focus timer") { mut v => count(mut v, s, "focus", "Length", "", P_FOCUS, 5u32, 180u32, 5u32, " min") }
+    } else if s.page == PAGE_T3 { t3_page(mut v, s) } else if s.page == PAGE_AI { ai_page(mut v, s) } else if s.page == PAGE_TALK { talk_page(mut v, s) } else if s.page == PAGE_VAULT { vault_page(mut v, s) } else if s.page == PAGE_NOTES {
         if s.quiet == 2u32 {
-            v.row("off", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-                about(mut v, s, "Windows' notifications are off", "So no app can send any. Discord's messages come this way too", 370.0)
-                v.space()
-                words_button(mut v, s, "on", "Windows settings", true, .Act { what: 13u32 })
+            card(mut v, s, "ill", "") { mut v =>
+                v.row("off", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                    about(mut v, s, "Notifications are off in Windows", "So no app can send any", 350.0)
+                    v.space()
+                    words_button(mut v, s, "on", "Windows settings", true, .Act { what: 13u32 })
+                }
             }
         }
-        flip(mut v, s, "bell", "Notifications in Home", "A tab of its own, and a bell in the pill while some wait", P_BELL)
-        flip(mut v, s, "news", "Home tells what happens", "New messages, agents that need you, a timer that is over", P_NEWS)
-        if has(s, P_NEWS) {
-            if has(s, P_BELL) && has(s, P_HOME) { flip(mut v, s, "popups", "No pop-ups from Windows", "Through its do not disturb. Calls and reminders still show", P_POPUPS) }
-            flip(mut v, s, "always", "During do not disturb too", "When you have turned that on in Windows yourself", P_ALWAYS)
+        card(mut v, s, "list", "List") { mut v => flip(mut v, s, "bell", "Keep notifications in Home", "From apps, T3 Code, the timer and the calendar", P_BELL) }
+        card(mut v, s, "live", "As they arrive") { mut v =>
+            flip(mut v, s, "news", "Show them in the bar", "Home lights up for a few seconds", P_NEWS)
+            if has(s, P_NEWS) {
+                if has(s, P_BELL) && has(s, P_HOME) { flip(mut v, s, "popups", "Hide Windows' own pop-ups", "Calls and reminders still show", P_POPUPS) }
+                flip(mut v, s, "always", "Even during do not disturb", "When you turn that on in Windows yourself", P_ALWAYS)
+            }
         }
-    } else if s.page == PAGE_TALK { talk_page(mut v, s) } else {
-        v.row("name", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), gap: 4.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-            about(mut v, s, "Aorta ${VERSION}", update_words(s), 270.0)
-            v.space()
-            update_button(mut v, s)
-            button(mut v, s, "code", "The code on GitHub", { mut v => if !s.mark.is_none() { v.image("i", ui.Size { w: 16.0, h: 16.0 }, s.mark) } }, .Act { what: 10u32 })
-            button(mut v, s, "files", "The folder with the settings", { mut v => sign(mut v, "i", "folder", 15.0, pen(s, 1.0)) }, .Act { what: 105u32 })
-            button(mut v, s, "win", "The settings of Windows", { mut v => squares(mut v, s, 7.0) }, .Act { what: 6u32 })
-            button(mut v, s, "quit", "Quit Aorta", { mut v => sign(mut v, "i", "xmark", 13.0, pen(s, 1.0)) }, .Quit)
+    } else if s.page == PAGE_KEYS {
+        card(mut v, s, "instead", "Instead of Windows' own") { mut v =>
+            flip(mut v, s, "win", "Windows key opens Start", "Ctrl+Esc too", P_WIN)
+            flip(mut v, s, "switch", "Alt+Tab", "Type to find a window, Del closes one", P_SWITCH)
+            flip(mut v, s, "tasks", "Ctrl+Shift+Esc opens the task manager", "", P_TASKS)
         }
-        toggle(mut v, s, "starts", "Start with Windows", "From where the program is now", s.starts, .Starts)
-        flip(mut v, s, "updates", "Look for updates", "Once a day, on GitHub. Nothing is installed until you say so", P_UPDATES)
+        card(mut v, s, "more", "Shortcuts") { mut v => flip(mut v, s, "keys", "Windows key shortcuts", "Win+1 to 9: apps. Win+A, N, B, S: sound, notifications, icons, search", P_KEYS) }
+    } else if s.page == PAGE_FIND {
+        card(mut v, s, "find", "Start and search") { mut v =>
+            flip(mut v, s, "drives", "Find files on every drive", "Aorta keeps a list of their names on this PC", P_DRIVES)
+            flip(mut v, s, "recent", "Recent files", "The ones Windows keeps a list of", P_RECENT)
+        }
+        card(mut v, s, "clips", "Clipboard") { mut v => flip(mut v, s, "clips", "Clipboard history", "Win+V. Only what you pin is kept after Aorta closes", P_CLIPS) }
+    } else if s.page == PAGE_SHOTS { shots_page(mut v, s) } else {
+        card(mut v, s, "it", "") { mut v =>
+            v.row("name", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(52.0), gap: 4.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                about(mut v, s, "Aorta ${VERSION}", update_words(s), 260.0)
+                v.space()
+                update_button(mut v, s)
+                button(mut v, s, "code", "The code on GitHub", { mut v => if !s.mark.is_none() { v.image("i", ui.Size { w: 16.0, h: 16.0 }, s.mark) } }, .Act { what: 10u32 })
+                button(mut v, s, "files", "The folder with the settings", { mut v => sign(mut v, "i", "folder", 15.0, pen(s, 1.0)) }, .Act { what: 105u32 })
+                button(mut v, s, "win", "Windows settings", { mut v => squares(mut v, s, 7.0) }, .Act { what: 6u32 })
+                button(mut v, s, "quit", "Quit Aorta", { mut v => sign(mut v, "i", "xmark", 13.0, pen(s, 1.0)) }, .Quit)
+            }
+        }
         if s.ended is .Some(e) {
-            v.row("ended", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), gap: 4.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-                about(mut v, s, "Aorta ended unexpectedly", "${ended_when(e, s.now.year.to_i64(), s.now.month.to_i64(), s.now.day.to_i64())}. Report fills in a GitHub issue", 290.0)
-                v.space()
-                words_button(mut v, s, "report", "Report", true, .Ended { what: 2u32 })
-                button(mut v, s, "log", "Open the log", { mut v => sign(mut v, "i", "doc.text", 15.0, pen(s, 1.0)) }, .Ended { what: 0u32 })
-                button(mut v, s, "copy", "Copy what it says", { mut v => sign(mut v, "i", "doc.on.doc", 15.0, pen(s, 1.0)) }, .Ended { what: 1u32 })
-                button(mut v, s, "away", "Don't show this again", { mut v => sign(mut v, "i", "xmark", 13.0, pen(s, 1.0)) }, .Ended { what: 3u32 })
+            card(mut v, s, "ill", "") { mut v =>
+                v.row("ended", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), gap: 4.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                    about(mut v, s, "Aorta closed unexpectedly", "${ended_when(e, s.now.year.to_i64(), s.now.month.to_i64(), s.now.day.to_i64())}. Report fills in a GitHub issue", 290.0)
+                    v.space()
+                    words_button(mut v, s, "report", "Report", true, .Ended { what: 2u32 })
+                    button(mut v, s, "log", "Open the log", { mut v => sign(mut v, "i", "doc.text", 15.0, pen(s, 1.0)) }, .Ended { what: 0u32 })
+                    button(mut v, s, "copy", "Copy what it says", { mut v => sign(mut v, "i", "doc.on.doc", 15.0, pen(s, 1.0)) }, .Ended { what: 1u32 })
+                    button(mut v, s, "away", "Don't show this again", { mut v => sign(mut v, "i", "xmark", 13.0, pen(s, 1.0)) }, .Ended { what: 3u32 })
+                }
             }
+        }
+        card(mut v, s, "runs", "") { mut v =>
+            toggle(mut v, s, "starts", "Start with Windows", "", s.starts, .Starts)
+            flip(mut v, s, "updates", "Look for updates", "Once a day. Nothing is installed until you say so", P_UPDATES)
         }
     }
 }
@@ -271,6 +322,7 @@ fn doing_now(s: State) -> str {
         .Ai => "AI Usage"
         .Weather => "the weather"
         .T3 => "T3 Code"
+        .Vault => "passwords"
     }
     "Aorta ${VERSION}, ${where} open"
 }
@@ -319,20 +371,27 @@ fn update_button(mut v: ui.View<Msg>, s: State) {
 
 fn settings_body(mut v: ui.View<Msg>, s: State, w: f32, h: f32, a: f32) {
     v.row("set", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { opacity: a }) }) { mut v =>
-        v.col("pages", ui.Box { w: .Fixed(PAGES_W) }) { mut v =>
+        v.col("pages", ui.Box { w: .Fixed(PAGES_W), h: .Fixed(h) }) { mut v =>
             for i in 0..PAGES.len() {
+                let group = page_group(i)
+                if group.len() > 0 { v.row_at("group", i, ui.Box { w: .Fixed(PAGES_W), h: .Fixed(if i == 0 { 20.0 } else { 26.0 }), align: .End, pad: ui.Insets { left: INSET, right: 0.0, top: 0.0, bottom: 4.0 } }) { mut v => line(mut v, "t", group, 11.0, ui.FACE_SEMIBOLD, pen(s, 0.42)) } }
+                // At the foot of the list, away from what can be set.
+                if i == PAGE_ABOUT { v.space() }
                 let on = s.page == i
-                let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(if on { tone(s, 38u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, if on { 38u8 } else { 26u8 })) })
-                v.row_ix(i, ui.Box { w: .Fixed(PAGES_W), h: .Fixed(LINE), gap: 9.0, align: .Center, pad: ui.Insets.xy(INSET, 0.0), style: look }) { mut v =>
+                let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(if on { tone(s, 40u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, if on { 40u8 } else { 28u8 })) })
+                v.row_ix(i, ui.Box { w: .Fixed(PAGES_W), h: .Fixed(26.0), gap: 9.0, align: .Center, pad: ui.Insets.xy(INSET, 0.0), style: look }) { mut v =>
                     v.on_click(.Page { page: i })
                     v.describe_click_label(PAGES[i])
-                    sign(mut v, "i", PAGE_ICONS[i], 13.0, if i == PAGE_ABOUT && (has_update(s) || s.ended.is_some()) { orange(s) } else if on { accent(s) } else { pen(s, 0.5) })
-                    line(mut v, "t", PAGES[i], 12.5, ui.FACE_MEDIUM, pen(s, if on { 1.0 } else { 0.7 }))
+                    sign(mut v, "i", PAGE_ICONS[i], 12.5, if i == PAGE_ABOUT && (has_update(s) || s.ended.is_some()) { orange(s) } else if on { accent(s) } else { pen(s, 0.5) })
+                    line(mut v, "t", PAGES[i], 12.0, ui.FACE_MEDIUM, pen(s, if on { 1.0 } else { 0.72 }))
                 }
             }
         }
         hair_up(mut v, s, h)
-        // Each page is itself: switches of one don't glide into those of another.
-        v.col_ix(s.page, ui.Box { w: .Fixed(PAGE_W), gap: 2.0 }) { mut v => settings_page(mut v, s) }
+        // Each page is itself: switches of one don't glide into those of another, and each begins at its top.
+        v.col_ix(s.page, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(h) }) { mut v =>
+            v.row("title", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(30.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => line(mut v, "t", PAGES[s.page], 15.0, ui.FACE_SEMIBOLD, pen(s, 1.0)) }
+            v.scroll("list", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(h - 30.0) }) { mut v => v.col("all", ui.Box { w: .Fixed(PAGE_W), gap: 10.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: 6.0 } }) { mut v => settings_page(mut v, s) } }
+        }
     }
 }

@@ -2,7 +2,7 @@ namespace aorta
 
 @derive(Copy, Eq) pub enum Win { Bar, Man }
 /// The island that is open as a panel, if any.
-@derive(Copy, Eq) pub enum Panel { None, Answer, Voice, Start, Menu, Controls, Music, Home, Days, Tray, Ai, T3, Weather, Shot }
+@derive(Copy, Eq) pub enum Panel { None, Answer, Voice, Start, Menu, Controls, Music, Home, Days, Tray, Ai, T3, Weather, Shot, Vault }
 pub enum Msg {
     None, Tick, Song, Press, Mute, Close, Shrink
     Show { panel: Panel }
@@ -67,6 +67,14 @@ pub enum Msg {
     /// The settings, at this page.
     SetUp { page: u64 }
     AiAgain, AiLook { which: u64 }, AiFix { which: u64 }, AiKeyDrop
+    /// Password managers: what is looked for, the arrow keys and the wheel, and what is copied of a login: 0 the user name, 1 the password, 2 the code.
+    VaultFind { text: str }
+    VaultStep { by: i64 }
+    VaultWheel { by: i64 }
+    VaultRun
+    VaultTake { ix: u64, what: u32 }
+    VaultFix { which: u64 }
+    VaultAgain, VaultLock
     /// Opens a thread of T3 Code. Forgets a server.
     Thread { ix: u64 }
     T3Drop { site: u32 }
@@ -132,7 +140,9 @@ pub struct Task { info: TaskInfo, image: ui.ImageId, name: str }
 /// A row of Start. `app`: its place in `State.apps` and one, or 0. `side`: of its icon, once it is there.
 pub struct Row { app: u64, image: ui.ImageId, side: u32, name: str, place: str, big: bool = false }
 /// `color`: what its picture is mostly of, 0xRRGGBB. `since`: when it came, if it is from Discord itself, its `channel` there and who it is from.
-pub struct Note { info: NoteInfo, image: ui.ImageId, color: u32, app: str, title: str, body: str, hint: str, since: u64 = 0, channel: str = "", from: Person = Person {} }
+/// `own`: from Aorta itself, one of the kinds in `news.blood`; then `key` and `site` say which thread it is about, and `fresh` that T3 Code has
+/// called its result unread.
+pub struct Note { info: NoteInfo, image: ui.ImageId, color: u32, app: str, title: str, body: str, hint: str, since: u64 = 0, channel: str = "", from: Person = Person {}, own: u32 = 0, key: str = "", site: u32 = 0, fresh: bool = false }
 pub struct Player { id: u32, active: bool, volume: f32, muted: bool, image: ui.ImageId, name: str }
 pub struct Clip { info: ClipInfo, image: ui.ImageId, text: str }
 /// `at`: minutes after midnight, or -1 for the whole day.
@@ -253,7 +263,7 @@ pub struct State {
     home_tab: u64 = 0
     /// What `Desk.quiet` says, while the notifications are on screen.
     quiet: u32 = 0
-    set: [u32; 49] = [0u32; 49]
+    set: [u32; 53] = [0u32; 53]
     /// How Windows and the wallpaper look, and what the C side was told of it.
     hue: Hue = Hue {}
     hue_rev: u32 = 0
@@ -306,7 +316,7 @@ pub struct State {
     /// The tool whose limits were asked for with a press.
     ai_look: u64 = 99
     ai_now: i64 = 0
-    logos: [ui.ImageId; 9] = [ui.ImageId.none(); 9]
+    logos: [ui.ImageId; 11] = [ui.ImageId.none(); 11]
     /// A key for OpenCode Go was typed here once.
     go_key: bool = false
     /// The threads of T3 Code, the computers they are on, and how connecting one goes.
@@ -314,6 +324,17 @@ pub struct State {
     sites: Vec<Site> = []
     t3_rev: u32 = 0
     pairing: u32 = 0
+    /// The managers, their logins while the panel is open, those that are found, the first on screen, the chosen one, and the one that waits for the
+    /// master password, with what of it is to be copied.
+    vault: VaultInfo = VaultInfo {}
+    kept: Vec<Kept> = []
+    vault_open: bool = false
+    vault_query: str = ""
+    vault_hits: Vec<u64> = []
+    vault_first: u64 = 0
+    vault_at: u64 = 0
+    vault_ask: Option<Kept> = .None
+    vault_what: u32 = 0
     /// The weather, where it is of, and the towns there are to pick from.
     sky: Option<Weather> = .None
     sky_rev: u32 = 0
@@ -328,8 +349,8 @@ pub struct State {
     ask: u32 = 0
     pass: str = ""
     pass_shown: bool = false
-    pull: u64 = 9
-    moved: u64 = 9
+    pull: u64 = 10
+    moved: u64 = 10
     held_from: f32 = 0.0
     held_x: f32 = 0.0
     focus: bool = false

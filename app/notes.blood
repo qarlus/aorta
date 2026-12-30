@@ -9,7 +9,7 @@ fn ago(minutes: u32) -> str {
 }
 
 /// What stands for it, so many points wide: the picture of who wrote it on Discord, or that of the program.
-fn note_image(s: State, n: Note, points: f32) -> ui.ImageId { if n.since != 0 { face_of(s, n.from, points.to_u32()) } else { n.image } }
+fn note_image(s: State, n: Note, points: f32) -> ui.ImageId { if n.own != 0u32 { if from_agent(n.own) { s.logos[LOGO_T3] } else { ui.ImageId.none() } } else if n.since != 0 { face_of(s, n.from, points.to_u32()) } else { n.image } }
 fn note_row(mut v: ui.View<Msg>, s: State, n: Note, w: f32) {
     let id = n.info.id
     let look = line_look(mut v, s, 1.0, false)
@@ -19,7 +19,7 @@ fn note_row(mut v: ui.View<Msg>, s: State, n: Note, w: f32) {
         v.on_click(note_press(n))
         v.describe_click_label(n.title)
         let image = note_image(s, n, NOTE_FACE)
-        if !image.is_none() { v.image("i", ui.Size { w: NOTE_FACE, h: NOTE_FACE }, image) } else { v.row("i", ui.Box { w: .Fixed(NOTE_FACE), justify: .Center }) { mut v => sign(mut v, "s", "bell", 15.0, pen(s, 0.7)) } }
+        if !image.is_none() { v.image("i", ui.Size { w: NOTE_FACE, h: NOTE_FACE }, image) } else { v.row("i", ui.Box { w: .Fixed(NOTE_FACE), justify: .Center }) { mut v => sign(mut v, "s", if n.own == N_TIMER { "timer" } else if n.own == N_DUE { "calendar" } else { "bell" }, 15.0, pen(s, 0.7)) } }
         v.col("t", ui.Box { w: .Fixed(room), gap: 0.0 }) { mut v =>
             v.row("s", ui.Box { w: .Fixed(room), gap: 10.0, align: .Center }) { mut v =>
                 v.row("a", ui.Box { w: .Fixed(room - 190.0) }) { mut v => line(mut v, "t", n.title, 12.5, ui.FACE_SEMIBOLD, pen(s, 0.95)) }
@@ -33,6 +33,25 @@ fn note_row(mut v: ui.View<Msg>, s: State, n: Note, w: f32) {
     }
 }
 
+fn from_agent(kind: u32) -> bool { kind == N_AGENT || kind == N_DONE }
+/// Puts something Aorta itself tells into the list, in place of an older one about the same. Gives its number, or 0 when there is no list.
+fn own_note(mut s: State, kind: u32, key: str, site: u32, app: str, title: str, body: str) -> u32 needs { User32 } {
+    if !has(s, P_BELL) { return 0u32 }
+    drop_own(mut s, kind, key)
+    s.told += 1u32
+    let id = TOLD_FIRST + s.told % 1000000u32
+    s.notes.push(Note { info: NoteInfo { id }, image: ui.ImageId.none(), color: 0u32, app: app.clone(), title: title.clone(), body: body.clone(), hint: "", since: User32.ticks(), own: kind, key: key.clone(), site })
+    place_told(mut s.notes)
+    trim_told(mut s.notes)
+    if !(s.open == .Home && s.home_tab == 1) { s.unseen += 1 }
+    id
+}
+fn drop_own(mut s: State, kind: u32, key: str) {
+    s.news = s.news.filter({ n => n.kind != kind || n.key != key })
+    s.notes = s.notes.filter({ n => n.own != kind || n.key != key })
+    s.unseen = std.num.min<u64>(s.unseen, s.notes.len())
+}
+
 fn notes_list(mut v: ui.View<Msg>, s: State, w: f32, h: f32, a: f32) {
     v.col("notes", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { opacity: a }) }) { mut v =>
         if s.notes.len() == 0 && s.quiet == 2u32 {
@@ -40,7 +59,7 @@ fn notes_list(mut v: ui.View<Msg>, s: State, w: f32, h: f32, a: f32) {
                 nothing(mut v, s, "bell", "Notifications are off", "They are switched off in Windows, so no app can send any", w, 70.0)
                 words_button(mut v, s, "on", "Windows settings", false, .Act { what: 13u32 })
             }
-        } else if s.notes.len() == 0 { nothing(mut v, s, "bell", "Nothing new", "What your programs tell you waits here", w, h) } else {
+        } else if s.notes.len() == 0 { nothing(mut v, s, "bell", "Nothing new", "What apps and agents tell you waits here", w, h) } else {
             v.scroll("list", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v => for n in s.notes { note_row(mut v, s, n, w) } }
         }
     }

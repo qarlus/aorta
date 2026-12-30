@@ -1,0 +1,248 @@
+/// The logins of password managers: the pill, its panel with one search for all of them, and its page in the settings. What is said
+/// to the managers is in `keeper.blood`, and who says it in `win/vault_win.c`.
+namespace aorta
+
+/// Same layout as `BarVault`. `there`, `busy`: a bit for each manager.
+@repr(C) @derive(Copy)
+pub struct VaultInfo { state: [u32; 2] = [0u32; 2], there: u32 = 0, busy: u32 = 0, say: u32 = 0, rev: u32 = 0 }
+pub extern service Vault {
+    /// A bit for each manager, 4 while its logins are on screen, and in eighths when to lock.
+    fn want(what: u32) = "bar_vault_want"
+    fn rev() -> u32 = "bar_vault_rev"
+    fn read(mut out: VaultInfo) = "bar_vault_read"
+    fn at(i: u64, mut out: Kept) -> u32 = "bar_vault_at"
+    fn unlock(word: [u8]) = "bar_vault_unlock"
+    fn take(site: u32, what: u32, key: [u8], word: [u8]) = "bar_vault_take"
+    fn fix(k: u32, state: u32) = "bar_vault_fix"
+    fn again() = "bar_vault_again"
+    fn lock() = "bar_vault_lock"
+}
+/// `VaultInfo.say`. Same numbers as in `win/vault_win.c`.
+const SAID_COPYING: u32 = 1
+const SAID_USER: u32 = 2
+const SAID_PASS: u32 = 3
+const SAID_CODE: u32 = 4
+const SAID_WRONG: u32 = 5
+const SAID_NONE: u32 = 6
+const SAID_FAILED: u32 = 7
+
+fn vault_on(s: State, k: u64) -> bool { has(s, P_BITWARDEN + k.to_u32()) }
+/// With neither the tool nor the manager's own app on this PC there is nothing to show.
+fn vault_shown(s: State) -> bool {
+    if !has(s, P_VAULT) { return false }
+    for k in 0..VAULTS { if vault_on(s, k) && s.vault.there & (1u32 << k.to_u32()) != 0u32 { return true } }
+    s.open == .Vault
+}
+fn vault_opened(s: State) -> bool {
+    for k in 0..VAULTS { if vault_on(s, k) && s.vault.state[k] == VA_OPEN { return true } }
+    false
+}
+/// The managers that have a line of their own, because their logins aren't there.
+fn vault_shut(s: State, k: u64) -> bool { vault_on(s, k) && s.vault.state[k] != VA_OPEN && (s.vault.state[k] != VA_MISSING || s.vault.there & (1u32 << k.to_u32()) != 0u32) }
+
+fn sync_vault(mut s: State) needs { Vault } {
+    let was = [vault_opened(s), vault_locked(s)]
+    Vault.read(mut s.vault)
+    let on = s.open == .Vault
+    if on && !s.vault_open {
+        s.vault_query = ""
+        s.vault_first = 0
+        s.vault_at = 0
+        s.vault_ask = .None
+    }
+    // The keyboard goes to the search, or to the master password.
+    if on && (!s.vault_open || was != [vault_opened(s), vault_locked(s)]) { s.focus = true }
+    s.vault_open = on
+    let all: Vec<Kept> = []
+    let one = Kept {}
+    if on || on_page(s, PAGE_VAULT) { while Vault.at(all.len(), mut one) != 0u32 { all.push(one) } }
+    kept_sort(mut all)
+    s.kept = move all
+    s.vault_hits = kept_found(s.kept, s.vault_query)
+    s.vault_at = std.num.min<u64>(s.vault_at, if s.vault_hits.len() > 0 { s.vault_hits.len() - 1 } else { 0 })
+    vault_wheel(mut s, 0)
+    if !on { s.vault_ask = .None }
+}
+
+const KEPT_MOST: u64 = 7
+const KEPT_ROW: f32 = 38.0
+fn vault_wheel(mut s: State, by: i64) {
+    let last = if s.vault_hits.len() > KEPT_MOST { s.vault_hits.len() - KEPT_MOST } else { 0 }
+    s.vault_first = std.num.clamp<i64>(s.vault_first.to_i64() + by, 0, last.to_i64()).to_u64()
+}
+fn vault_step(mut s: State, by: i64) {
+    if s.vault_hits.len() == 0 { return }
+    s.vault_at = std.num.clamp<i64>(s.vault_at.to_i64() + by, 0, s.vault_hits.len().to_i64() - 1).to_u64()
+    if s.vault_at < s.vault_first { s.vault_first = s.vault_at } else if s.vault_at >= s.vault_first + KEPT_MOST { s.vault_first = s.vault_at + 1 - KEPT_MOST }
+}
+fn vault_take(mut s: State, ix: u64, what: u32) needs { Vault } {
+    if ix >= s.kept.len() { return }
+    let l = s.kept[ix]
+    s.vault_what = what
+    s.pass = ""
+    if l.again != 0u32 && what > 0u32 {
+        s.vault_ask = .Some(l)
+        s.focus = true
+        return
+    }
+    s.vault_ask = .None
+    Vault.take(l.site, what, std.bytes.of_str(name_of(l.key)), [])
+}
+/// The master password has been typed: for one login, or for all.
+fn vault_go(mut s: State) needs { Vault } {
+    if s.pass.len() == 0 { return }
+    let word = std.bytes.of_str(s.pass)
+    if s.vault_ask is .Some(l) { Vault.take(l.site, s.vault_what, std.bytes.of_str(name_of(l.key)), word) } else if vault_locked(s) { Vault.unlock(word) }
+    s.pass = ""
+    s.pass_shown = false
+    s.focus = true
+    s.vault_ask = .None
+}
+fn vault_locked(s: State) -> bool { vault_on(s, VA_BIT) && s.vault.state[VA_BIT] == VA_LOCKED }
+/// The field for the master password is there.
+fn vault_asks(s: State) -> bool { vault_locked(s) || s.vault_ask.is_some() }
+
+fn vault_id(s: State) -> ui.Id {
+    let top = ui.Id.root().child("root").child("all").child("bar").child("passwords").child("island").child("panel").child("in")
+    if s.vault_ask.is_some() || !vault_opened(s) { top.child("line").child("box").child("pass") } else { top.child("seek") }
+}
+
+// ---- In the bar ----
+
+fn vault_pill(mut v: ui.View<Msg>, s: State) { sign(mut v, "i", if vault_opened(s) { "lock.fill" } else { "lock" }, even(s, 16.0), if vault_opened(s) { accent(s) } else { pen(s, 0.9) }) }
+
+// ---- The panel ----
+
+const VAULT_FIELD: f32 = 40.0
+fn vault_height(s: State) -> f32 {
+    let h = 2.0 * BRIM + LINE + 28.0
+    if vault_opened(s) { h += VAULT_FIELD + std.num.max<f32>(std.num.min<u64>(s.kept.len(), KEPT_MOST).to_f32() * KEPT_ROW, 96.0) }
+    let shut = false
+    for k in 0..VAULTS { if vault_shut(s, k) { h += LINE; shut = true } }
+    if shut && vault_opened(s) { h += HAIR }
+    if vault_asks(s) { h += VAULT_FIELD }
+    if !shut && !vault_opened(s) { h += 96.0 }
+    h
+}
+/// How a manager is, in a word or two.
+fn vault_word(s: State, k: u64) -> str {
+    let st = s.vault.state[k]
+    if s.vault.busy & (1u32 << k.to_u32()) != 0u32 { if st == VA_LOCKED { "Unlocking…" } else { "Asking…" } } else if st == VA_MISSING { "Needs its command-line tool" } else if st == VA_OUT { "Signed out" } else if st == VA_LOCKED { "Locked" } else if st == VA_SILENT { "Didn't answer" } else { "" }
+}
+fn vault_help(k: u64, state: u32) -> str { if state == VA_SILENT { "Try again" } else { vault_deed(k, state) } }
+fn vault_line(mut v: ui.View<Msg>, s: State, k: u64) {
+    v.row_at("shut", k, ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(LINE), gap: 8.0, align: .Center, pad: ui.Insets { left: INSET, right: 4.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+        logo(mut v, s, LOGO_VAULT + k, 15.0, 0.75)
+        line(mut v, "n", VAULT_NAMES[k], 12.5, ui.FACE_MEDIUM, pen(s, 0.9))
+        v.row("w", ui.Box { w: .Fill }) { mut v => line(mut v, "t", if s.vault.state[k] == VA_MISSING { "" } else { vault_word(s, k) }, 11.5, 0u8, pen(s, 0.5)) }
+        let help = vault_help(k, s.vault.state[k])
+        if help.len() > 0 && s.vault.busy & (1u32 << k.to_u32()) == 0u32 { words_button(mut v, s, "do", help, false, .VaultFix { which: k }) }
+    }
+}
+fn kept_row(mut v: ui.View<Msg>, s: State, n: u64) {
+    let ix = s.vault_hits[n]
+    let l = s.kept[ix]
+    let row = v.id_at("kept", ix)
+    let over = v.hover_within(row)
+    let on = n == s.vault_at
+    let name = name_of(l.name)
+    let user = name_of(l.user)
+    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(if over { tone(s, 40u8) } else if on { tone(s, 30u8) } else { ui.Color.clear() }), pressed_bg: .Some(tone(s, 50u8)) })
+    v.row_at("kept", ix, ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(KEPT_ROW), gap: 9.0, align: .Center, pad: ui.Insets { left: INSET, right: 6.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
+        v.on_click(.VaultTake { ix, what: 1u32 })
+        v.describe_click_label("Copy the password of ${name}")
+        logo(mut v, s, LOGO_VAULT + l.site.to_u64(), 14.0, 0.6)
+        v.col("t", ui.Box { w: .Fixed(SLIM_IN - INSET - 6.0 - 14.0 - 2.0 * 9.0 - 54.0), gap: 1.0 }) { mut v =>
+            line(mut v, "n", name, 12.5, ui.FACE_MEDIUM, pen(s, 0.95))
+            if user.len() > 0 { line(mut v, "u", user, 11.0, 0u8, pen(s, 0.45)) }
+        }
+        if over || on {
+            v.row("do", ui.Box { w: .Fixed(54.0), justify: .End, align: .Center }) { mut v =>
+                if l.site.to_u64() == VA_PROTON || user.len() > 0 { mini(mut v, s, "user", "person", "Copy the user name", .VaultTake { ix, what: 0u32 }) }
+                if l.code != 0u32 { mini(mut v, s, "code", "timer", "Copy the one-time code", .VaultTake { ix, what: 2u32 }) }
+            }
+        }
+    }
+}
+fn vault_field(mut v: ui.View<Msg>, s: State, a: f32) {
+    v.row("line", ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(VAULT_FIELD), align: .Center, gap: 6.0, style: v.style(ui.Style { opacity: std.num.max<f32>(a, 0.02) }) }) { mut v =>
+        pass_field(mut v, s, if s.vault_ask is .Some(l) { "Master password, for ${name_of(l.name)}" } else { "Master password" }, SLIM_IN - 66.0)
+        words_button(mut v, s, "go", if s.vault_ask.is_some() { "Copy" } else { "Unlock" }, s.pass.len() > 0, .PassGo)
+    }
+}
+fn vault_foot(s: State) -> (str, ui.Color) {
+    let k = s.vault.say
+    let quiet = pen(s, 0.5)
+    if k == SAID_COPYING { return ("Copying…", quiet) }
+    if k == SAID_USER { return ("User name copied, for 30 seconds", green(s)) }
+    if k == SAID_PASS { return ("Password copied, for 30 seconds", green(s)) }
+    if k == SAID_CODE { return ("One-time code copied, for 30 seconds", green(s)) }
+    if k == SAID_WRONG { return ("That isn't the master password", orange(s)) }
+    if k == SAID_NONE { return (if s.vault_what == 2u32 { "This login has no one-time code" } else { "There is nothing to copy" }, orange(s)) }
+    if k == SAID_FAILED { return ("Couldn't be copied. Try once more", orange(s)) }
+    (if vault_opened(s) { "Click or Enter copies the password" } else { "Your passwords stay in your manager" }, quiet)
+}
+fn vault_panel(mut v: ui.View<Msg>, s: State, q: f32) {
+    let open = vault_opened(s)
+    frame(mut v, "in", SLIM) { mut v =>
+        let more = if !open { "" } else if s.vault.busy != 0u32 { "asking…" } else if s.vault_query.trim().len() > 0 { "${s.vault_hits.len()} of ${s.kept.len()}" } else { "${s.kept.len()}" }
+        head(mut v, s, "Passwords", more, SLIM_IN, part(s, q, 0, 4)) { mut v =>
+            if open { mini(mut v, s, "lock", "lock", "Lock now", .VaultLock) }
+            mini(mut v, s, "again", "arrow.clockwise", "Ask again", .VaultAgain)
+            mini(mut v, s, "cog", "gear", "Which managers are here", .SetUp { page: PAGE_VAULT })
+        }
+        let a = part(s, q, 1, 4)
+        if open {
+            v.field("seek", "Search your logins", s.vault_query, ui.FieldSpec { w: .Fixed(SLIM_IN), h: .Fixed(34.0), style: text_box(mut v, s, a, s.vault_query.len() > 0) }) { move text => .VaultFind { text: move text } }
+            v.on_key(.Enter, ui.Mods {}, .VaultRun)
+            v.on_key(.Down, ui.Mods {}, .VaultStep { by: 1 })
+            v.on_key(.Up, ui.Mods {}, .VaultStep { by: -1 })
+            v.spacer("s", .Fill, .Fixed(VAULT_FIELD - 34.0))
+            let high = std.num.max<f32>(std.num.min<u64>(s.kept.len(), KEPT_MOST).to_f32() * KEPT_ROW, 96.0)
+            v.col("list", ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(high), style: v.style(ui.Style { opacity: part(s, q, 2, 4), clip_children: true }) }) { mut v =>
+                v.on_input { move e => match e.kind { .Wheel { dy, .. } => if dy == 0.0 { .Pass } else { .Send(.VaultWheel { by: if dy > 0.0 { 2i64 } else { -2i64 } }) }, _ => .Pass } }
+                if s.vault_hits.len() == 0 { nothing(mut v, s, "magnifyingglass", if s.kept.len() == 0 { "No logins yet" } else { "Not found" }, if s.kept.len() == 0 { "Add some in your manager" } else { "No login has that in its name" }, SLIM_IN, 96.0) }
+                for n in s.vault_first..std.num.min<u64>(s.vault_first + KEPT_MOST, s.vault_hits.len()) { kept_row(mut v, s, n) }
+            }
+        }
+        let shut = false
+        for k in 0..VAULTS { if vault_shut(s, k) { shut = true } }
+        if !shut && !open { nothing(mut v, s, "lock", "No manager is switched on", "Choose one with the cog above", SLIM_IN, 96.0) }
+        if shut && open { hair(mut v, s, "r", SLIM_IN) }
+        // Under Bitwarden, or for one login under all of them.
+        for k in 0..VAULTS {
+            if vault_shut(s, k) { vault_line(mut v, s, k) }
+            if k == (if s.vault_ask.is_some() { VAULTS - 1 } else { VA_BIT }) && vault_asks(s) { vault_field(mut v, s, part(s, q, 2, 4)) }
+        }
+        foot(mut v, s, SLIM_IN, part(s, q, 3, 4)) { mut v => let (t, c) = vault_foot(s); line(mut v, "t", t, 11.5, 0u8, c) }
+    }
+}
+
+// ---- The settings ----
+
+fn vault_page(mut v: ui.View<Msg>, s: State) {
+    card(mut v, s, "bar", "In the bar") { mut v => flip(mut v, s, "vault", "Show passwords", "Search your logins and copy what you need", P_VAULT) }
+    card(mut v, s, "who", "Managers") { mut v =>
+        for k in 0..VAULTS {
+            let which = P_BITWARDEN + k.to_u32()
+            let on = vault_on(s, k)
+            let st = s.vault.state[k]
+            v.row_at("vault", k, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), gap: 11.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                logo(mut v, s, LOGO_VAULT + k, 18.0, if on { 1.0 } else { 0.5 })
+                let own: u64 = 0
+                for l in s.kept { if l.site.to_u64() == k { own += 1 } }
+                about(mut v, s, VAULT_NAMES[k], if !on || !has(s, P_VAULT) { "Not asked" } else if st == VA_OPEN { "${own} login${if own == 1 { "" } else { "s" }}" } else { vault_word(s, k) }, 240.0)
+                v.space()
+                let help = vault_help(k, st)
+                if on && has(s, P_VAULT) && help.len() > 0 && s.vault.busy & (1u32 << k.to_u32()) == 0u32 { words_button(mut v, s, "do", help, false, .VaultFix { which: k }) }
+                v.row("s", ui.Box { w: .Fixed(SWITCH_W), h: .Fixed(20.0) }) { mut v =>
+                    v.on_click(.Set { which, to: if on { 0u32 } else { 1u32 } })
+                    v.describe_click_label("${VAULT_NAMES[k]}: ${if on { "on" } else { "off" }}")
+                    switch(mut v, s, "vault${k}", on)
+                }
+            }
+        }
+    }
+    card(mut v, s, "safe", "Safety") { mut v => choice(mut v, s, "after", "Lock when not used for", "Also whenever you lock this PC", P_VAULT_LOCK, ["5 min", "15 min", "1 hour", "Never"], 66.0) }
+    aside(mut v, "how", "Aorta asks each manager's own command-line tool, and stores no password", pen(s, 0.45))
+}

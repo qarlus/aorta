@@ -8,27 +8,27 @@ const GAP: f32 = 8.0
 
 /// Where a pill is, and who is beside it, for the pointer that moves it.
 @derive(Copy) pub struct Place {
-    pill: u64 = 9
+    pill: u64 = 10
     x: f32 = 0.0
-    before: u64 = 9
+    before: u64 = 10
     before_mid: f32 = 0.0
-    after: u64 = 9
+    after: u64 = 10
     after_mid: f32 = 0.0
 }
 
 fn panel_of(s: State, k: u64) -> Panel {
-    if k == B_START { .Start } else if k == B_HOME { if s.open == .Home || s.open == .Answer || s.open == .Shot { s.open } else { s.home_is } } else if k == B_MUSIC { .Music } else if k == B_TRAY { .Tray } else if k == B_CLOCK { s.clock_is } else if k == B_AI { .Ai } else if k == B_T3 { .T3 } else if k == B_TALK { .Voice } else { .None }
+    if k == B_START { .Start } else if k == B_HOME { if s.open == .Home || s.open == .Answer || s.open == .Shot { s.open } else { s.home_is } } else if k == B_MUSIC { .Music } else if k == B_TRAY { .Tray } else if k == B_CLOCK { s.clock_is } else if k == B_AI { .Ai } else if k == B_T3 { .T3 } else if k == B_TALK { .Voice } else if k == B_VAULT { .Vault } else { .None }
 }
 
 fn shown(s: State, k: u64) -> bool {
-    if k == B_START { s.rev > 0u32 } else if k == B_APPS { s.tasks.len() > 0 } else if k == B_MUSIC { s.sys.has_media != 0u32 && has(s, P_MUSIC) } else if k == B_TRAY { s.tray.len() > 0 && has(s, P_TRAY) } else if k == B_HOME { has(s, P_HOME) || s.open == .Home || s.open == .Answer || s.open == .Shot || telling(s) } else if k == B_TALK { s.voice != 0u32 } else if k == B_AI { has(s, P_AI) && (ai_count(s) > 0 || s.open == .Ai) } else if k == B_T3 { t3_shown(s) } else { true }
+    if k == B_START { s.rev > 0u32 } else if k == B_APPS { s.tasks.len() > 0 } else if k == B_MUSIC { s.sys.has_media != 0u32 && has(s, P_MUSIC) } else if k == B_TRAY { s.tray.len() > 0 && has(s, P_TRAY) } else if k == B_HOME { has(s, P_HOME) || s.open == .Home || s.open == .Answer || s.open == .Shot || telling(s) } else if k == B_TALK { s.voice != 0u32 } else if k == B_VAULT { vault_shown(s) } else if k == B_AI { has(s, P_AI) && (ai_count(s) > 0 || s.open == .Ai) } else if k == B_T3 { t3_shown(s) } else { true }
 }
 
 /// How wide a pill wants to be, closed.
 fn rest_of(mut v: ui.View<Msg>, s: State, k: u64) -> f32 {
     if k == B_APPS { return tasks_width(s) }
     if k == B_AI { return ai_width(s) }
-    if k == B_T3 { return pill_high(s) }
+    if k == B_T3 || k == B_VAULT { return pill_high(s) }
     if k == B_TALK { return talk_width(mut v, s) }
     if k == B_CLOCK {
         let (clock, date) = clock_widths(mut v, s)
@@ -61,6 +61,7 @@ fn size_of(mut v: ui.View<Msg>, s: State, k: u64) -> ui.Size {
     if k == B_MUSIC { return ui.Size { w: SLIM, h: music_height(s) } }
     if k == B_AI { return ui.Size { w: SLIM, h: ai_height(s) } }
     if k == B_T3 { return ui.Size { w: SLIM, h: t3_height(s) } }
+    if k == B_VAULT { return ui.Size { w: SLIM, h: vault_height(s) } }
     if k == B_TALK { return ui.Size { w: SLIM, h: voice_height(s) } }
     if k == B_TRAY { return ui.Size { w: SLIM, h: tray_height(s) } }
     if s.clock_is == .Controls { ui.Size { w: SLIM, h: controls_height(s) } } else if s.clock_is == .Weather { ui.Size { w: SLIM, h: SKY_H } } else { ui.Size { w: SLIM, h: days_height(s) } }
@@ -100,11 +101,11 @@ fn grab(mut v: ui.View<Msg>, s: State, p: Place, move msg: Msg) {
 }
 
 fn pills(mut v: ui.View<Msg>, s: State) {
-    let ids: [u64; 9] = [0; 9]
-    let to: [f32; 9] = [0.0; 9]
-    let x: [f32; 9] = [0.0; 9]
-    let goal: [f32; 9] = [0.0; 9]
-    let shapes: [Shape; 9] = [Shape {}; 9]
+    let ids: [u64; 10] = [0; 10]
+    let to: [f32; 10] = [0.0; 10]
+    let x: [f32; 10] = [0.0; 10]
+    let goal: [f32; 10] = [0.0; 10]
+    let shapes: [Shape; 10] = [Shape {}; 10]
     let n: u64 = 0
     let total: f32 = -GAP
     let mid = PILLS
@@ -178,7 +179,7 @@ fn pill(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape) {
             if artist > 0.0 { v.row("artist", ui.Box { w: .Fixed(artist - z(s, 8.0)) }) { mut v => line(mut v, "t", s.artist, type_pt(s), 0u8, pen(s, 0.55)) } }
             glyph(mut v, s, "play", if s.sys.playing != 0u32 { "pause.fill" } else { "play.fill" }, "Play or pause", disc(s), even(s, 13.0), 0.95, .Media { button: 1u32 })
         }, { mut v, q => music_panel(mut v, s, q) })
-    } else if p.pill == B_AI { island(mut v, s, p, sh, base(s), { mut v => ai_pill(mut v, s) }, { mut v, q => ai_panel(mut v, s, q) }) } else if p.pill == B_T3 { island(mut v, s, p, sh, base(s), { mut v => t3_pill(mut v, s) }, { mut v, q => t3_panel(mut v, s, q) }) } else if p.pill == B_TALK { island(mut v, s, p, sh, base(s), { mut v =>
+    } else if p.pill == B_AI { island(mut v, s, p, sh, base(s), { mut v => ai_pill(mut v, s) }, { mut v, q => ai_panel(mut v, s, q) }) } else if p.pill == B_T3 { island(mut v, s, p, sh, base(s), { mut v => t3_pill(mut v, s) }, { mut v, q => t3_panel(mut v, s, q) }) } else if p.pill == B_VAULT { island(mut v, s, p, sh, base(s), { mut v => vault_pill(mut v, s) }, { mut v, q => vault_panel(mut v, s, q) }) } else if p.pill == B_TALK { island(mut v, s, p, sh, base(s), { mut v =>
         let w = voice_parts(mut v, s)
         v.row("voice", ui.Box { w: .Fixed(w[0] + w[1] + w[2] + w[3] + (if connected(s) { z(s, 4.0) } else { 0.0 })), align: .Center }) { mut v => voice_pill(mut v, s, p) }
     }, { mut v, q => voice_panel(mut v, s, q) }) } else if p.pill == B_TRAY { tray(mut v, s, p, sh) } else if p.pill == B_CLOCK {

@@ -175,10 +175,16 @@ fn shot_panel(mut v: ui.View<Msg>, s: State, q: f32) {
 
 /// The settings for it.
 fn shots_page(mut v: ui.View<Msg>, s: State) {
-    choice(mut v, s, "print", "Print Screen", "Ctrl+Print Screen does the other one", P_SHOT, ["Windows'", "Screen", "Area"], 78.0)
+    card(mut v, s, "keys", "Keys") { mut v => shots_keys(mut v, s) }
+    card(mut v, s, "know", "Good to know") { mut v => shots_know(mut v, s) }
+}
+fn shots_keys(mut v: ui.View<Msg>, s: State) {
+    choice(mut v, s, "print", "Print Screen", "Ctrl+Print Screen does the other one", P_SHOT, ["Windows", "Screen", "Area"], 78.0)
     if has(s, P_SHOT) {
         flip(mut v, s, "f11", "Ctrl+F11 picks an area", "As Ctrl+Print Screen and Win+Shift+S do", P_F11)
     }
+}
+fn shots_know(mut v: ui.View<Msg>, s: State) {
     v.row("where", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         about(mut v, s, "Where they go", "Onto the clipboard, and into Screenshots in your Pictures", 370.0)
     }

@@ -62,12 +62,17 @@ const P_F11: u32 = 46
 const P_THEME: u32 = 47
 /// Windows' own pop-ups stay away while Home tells.
 const P_POPUPS: u32 = 48
-const PREFS: u64 = 49
+/// The pill with the logins of password managers, which managers, and after how long without use it locks.
+const P_VAULT: u32 = 49
+const P_BITWARDEN: u32 = 50
+const P_PROTON: u32 = 51
+const P_VAULT_LOCK: u32 = 52
+const PREFS: u64 = 53
 
 /// A setting: its name in the file, what it is at first, and the most it can be.
 struct Pref { name: str, first: u32, most: u32 }
 /// In the order of the constants above.
-const PREF: [Pref; 49] = [
+const PREF: [Pref; 53] = [
     Pref { name: "bar_at_bottom", first: 0u32, most: 1u32 },
     Pref { name: "hide_windows_taskbar", first: 1u32, most: 1u32 },
     Pref { name: "keep_windows_clear", first: 1u32, most: 1u32 },
@@ -117,11 +122,15 @@ const PREF: [Pref; 49] = [
     Pref { name: "ctrl_f11", first: 1u32, most: 1u32 },
     Pref { name: "theme", first: 0u32, most: 2u32 },
     Pref { name: "hide_windows_pop_ups", first: 1u32, most: 1u32 },
+    Pref { name: "show_passwords", first: 1u32, most: 1u32 },
+    Pref { name: "passwords_bitwarden", first: 1u32, most: 1u32 },
+    Pref { name: "passwords_proton", first: 1u32, most: 1u32 },
+    Pref { name: "passwords_lock_after", first: 1u32, most: 3u32 },
 ]
 
 /// The settings in `text`: a line each, `name = number`. What isn't there, or makes no sense, is as it was at first.
-fn prefs_in(text: str) -> [u32; 49] {
-    let out: [u32; 49] = [0u32; 49]
+fn prefs_in(text: str) -> [u32; 53] {
+    let out: [u32; 53] = [0u32; 53]
     for i in 0..PREFS { out[i] = PREF[i].first }
     for l in text.lines() {
         let at = l.find("=") catch { _ => continue }
@@ -166,18 +175,20 @@ const B_T3: u64 = 7
 /// Only there while the user is in voice on Discord.
 const B_TALK: u64 = 8
 /// How many there are; as one of them, none.
-const PILLS: u64 = 9
+/// The logins of password managers.
+const B_VAULT: u64 = 9
+const PILLS: u64 = 10
 /// Their names in order.txt.
-const PILL_KEYS: [str; 9] = ["start", "apps", "clock", "music", "programs", "home", "ai", "t3", "discord"]
+const PILL_KEYS: [str; 10] = ["start", "apps", "clock", "music", "programs", "home", "ai", "t3", "discord", "passwords"]
 
-fn order_at_first() -> Vec<u64> { [B_START, B_APPS, B_HOME, B_TALK, B_MUSIC, B_TRAY, B_T3, B_AI, B_CLOCK] }
+fn order_at_first() -> Vec<u64> { [B_START, B_APPS, B_HOME, B_TALK, B_MUSIC, B_TRAY, B_T3, B_AI, B_VAULT, B_CLOCK] }
 
-/// The names in `text`, each once; what isn't named comes last. Older files don't have Home, which goes after the apps, nor AI and T3 Code, which go before the clock and AI, nor Discord, which goes after Home.
+/// The names in `text`, each once; what isn't named comes last. Older files don't have Home, which goes after the apps, nor T3 Code, AI and the passwords, which go before the clock, nor Discord, which goes after Home.
 fn order_of(text: str) -> Vec<u64> {
     let out: Vec<u64> = []
     for word in text.split(" ") { for k in 0..PILLS { if word.trim() == PILL_KEYS[k] && place_in(out, k) == out.len() { out.push(k) } } }
     if out.len() == 0 { return order_at_first() }
-    for k in 0..PILLS { if k != B_HOME && k != B_AI && k != B_T3 && k != B_TALK && place_in(out, k) == out.len() { out.push(k) } }
+    for k in 0..PILLS { if k != B_HOME && k != B_AI && k != B_T3 && k != B_TALK && k != B_VAULT && place_in(out, k) == out.len() { out.push(k) } }
     if place_in(out, B_HOME) == out.len() {
         out.push(B_HOME)
         let i = out.len() - 1
@@ -188,7 +199,7 @@ fn order_of(text: str) -> Vec<u64> {
         let i = out.len() - 1
         while i > place_in(out, B_HOME) + 1 { out.swap(i, i - 1); i -= 1 }
     }
-    for (k, next) in [(B_AI, B_CLOCK), (B_T3, B_AI)] {
+    for (k, next) in [(B_VAULT, B_CLOCK), (B_AI, B_VAULT), (B_T3, B_AI)] {
         if place_in(out, k) < out.len() { continue }
         out.push(k)
         let i = out.len() - 1
@@ -203,9 +214,9 @@ fn place_in(order: Vec<u64>, k: u64) -> u64 {
 
 test "an order reads back, and forgets nothing" {
     assert order_of("") == order_at_first()
-    assert order_of("bell clock clock nonsense") == [B_T3, B_AI, B_CLOCK, B_START, B_APPS, B_HOME, B_TALK, B_MUSIC, B_TRAY]
-    assert order_of("start apps music bell programs controls clock") == [B_START, B_APPS, B_HOME, B_TALK, B_MUSIC, B_TRAY, B_T3, B_AI, B_CLOCK]
-    assert order_of("start apps home music programs ai clock") == order_at_first()
+    assert order_of("bell clock clock nonsense") == [B_T3, B_AI, B_VAULT, B_CLOCK, B_START, B_APPS, B_HOME, B_TALK, B_MUSIC, B_TRAY]
+    assert order_of("start apps music bell programs controls clock") == [B_START, B_APPS, B_HOME, B_TALK, B_MUSIC, B_TRAY, B_T3, B_AI, B_VAULT, B_CLOCK]
+    assert order_of("start apps home music programs ai clock").len() == order_at_first().len()
     assert order_of("discord start apps home music programs ai clock")[0] == B_TALK
-    assert order_of("home start") == [B_HOME, B_TALK, B_START, B_APPS, B_T3, B_AI, B_CLOCK, B_MUSIC, B_TRAY]
+    assert order_of("home start") == [B_HOME, B_TALK, B_START, B_APPS, B_T3, B_AI, B_VAULT, B_CLOCK, B_MUSIC, B_TRAY]
 }

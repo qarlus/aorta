@@ -10,7 +10,8 @@
 
 enum { MOST = 60, LONGEST = 200000, MOST_FILES = 2000, SIDE = 72, PICTURES = 24 << 20, BIGGEST = 256 << 20 };
 enum { K_TEXT = 1, K_FILES, K_PICTURE };
-enum { DO_USE = WM_APP + 1, DO_PIN, DO_REMOVE, DO_CLEAR, DO_PREFS, DO_COPY, DO_LOOK, DO_DRAG, DO_GIVE };
+enum { DO_USE = WM_APP + 1, DO_PIN, DO_REMOVE, DO_CLEAR, DO_PREFS, DO_COPY, DO_LOOK, DO_DRAG, DO_GIVE, DO_SECRET, DO_SECRET_GONE };
+enum { SECRET_MS = 30000 };
 
 // data: UTF-16 with a zero for text, the same with two at the end for files, a PNG file for a picture.
 // path: where a screenshot of ours was saved, or NULL.
@@ -312,6 +313,27 @@ static bool to_board(const Clip *c) {
     free(dib);
     return ok;
 }
+// A password: other programs that keep a history are told not to, like with one from its manager's own app. The mark says it is ours.
+static UINT mark(void) { return RegisterClipboardFormatW(L"Aorta secret"); }
+static void secret_to_board(const wchar_t *w) {
+    static const DWORD no = 0;
+    if (!open_board()) return;
+    (void)EmptyClipboard();
+    (void)put(RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing"), &no, sizeof no);
+    (void)put(RegisterClipboardFormatW(L"CanIncludeInClipboardHistory"), &no, sizeof no);
+    (void)put(RegisterClipboardFormatW(L"CanUploadToCloudClipboard"), &no, sizeof no);
+    (void)put(mark(), &no, sizeof no);
+    (void)put(CF_UNICODETEXT, w, (wcslen(w) + 1) * sizeof *w);
+    (void)CloseClipboard();
+}
+// Takes it off again, unless something else was copied since.
+static void secret_gone(void) {
+    if (!g_test && IsClipboardFormatAvailable(mark()) && open_board()) {
+        if (IsClipboardFormatAvailable(mark())) (void)EmptyClipboard();
+        (void)CloseClipboard();
+    }
+    bar_vault_gone();
+}
 static bool down(int vk) { return GetAsyncKeyState(vk) < 0; }
 // Ctrl+V for the user, once the window they were in is in front again and nothing is held that would turn it into something else.
 static void paste(void) {
@@ -362,6 +384,16 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         [[fallthrough]];
     case DO_CLEAR: for (uint32_t k = g_n; k-- > 0;) if (!g_clips[k].pinned) take_out(k); news(); return 0;
     case DO_COPY: { Clip c = { .kind = K_TEXT, .data = (uint8_t *)l, .len = (wcslen((wchar_t *)l) + 1) * sizeof(wchar_t) }; (void)to_board(&c); free((void *)l); return 0; }
+    case DO_SECRET: {
+        wchar_t *t = (wchar_t *)l;
+        if (!g_test) secret_to_board(t);
+        SecureZeroMemory(t, wcslen(t) * sizeof *t);
+        free(t);
+        (void)SetTimer(h, 1, SECRET_MS, NULL);
+        return 0;
+    }
+    case WM_TIMER:
+    case DO_SECRET_GONE: (void)KillTimer(h, 1); secret_gone(); return 0;
     default: return DefWindowProcW(h, m, w, l);
     }
 }
@@ -469,3 +501,14 @@ void bar_copy(const uint8_t *text, size_t len) {
     (void)MultiByteToWideChar(CP_UTF8, 0, (const char *)text, (int)len, w, (int)len);
     if (!g_me || !PostMessageW(g_me, DO_COPY, 0, (LPARAM)w)) free(w);
 }
+// Something nobody else should keep, for half a minute.
+void bar_copy_secret(const uint8_t *text, size_t len) {
+    if (bar_noted("secret", text, len) || !g_me || !len || len > 65536) { if (g_me && len) (void)SetTimer(g_me, 1, SECRET_MS, NULL); return; }
+    wchar_t *w = calloc(len + 1, sizeof *w);
+    if (!w) return;
+    (void)MultiByteToWideChar(CP_UTF8, 0, (const char *)text, (int)len, w, (int)len);
+    if (!PostMessageW(g_me, DO_SECRET, 0, (LPARAM)w)) { SecureZeroMemory(w, len * sizeof *w); free(w); }
+}
+void bar_secret_gone(void) { if (g_me) (void)PostMessageW(g_me, DO_SECRET_GONE, 0, 0); }
+// We end: nobody would take it off after that.
+void bar_secret_end(void) { DWORD_PTR r; if (g_me) (void)SendMessageTimeoutW(g_me, DO_SECRET_GONE, 0, 0, SMTO_ABORTIFHUNG, 500, &r); }

@@ -97,7 +97,7 @@ fn sky_panel(mut v: ui.View<Msg>, s: State, q: f32) {
                 v.row("n", ui.Box { w: .Hug, max_w: 120.0 }) { mut v => line(mut v, "n", if s.town is .Some(t) { t.name } else { "" }, 12.5, ui.FACE_SEMIBOLD, pen(s, 0.95)) }
                 line(mut v, "s", SKY_NAMES[w.sky], 11.5, 0u8, pen(s, 0.55))
             }
-            mini(mut v, s, "set", "gear", "Weather settings", .SetUp { page: PAGE_SKY })
+            mini(mut v, s, "set", "gear", "Weather settings", .SetUp { page: PAGE_TIME })
         }
         v.col("facts", ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(40.0 + HAIR), style: v.style(ui.Style { opacity: part(s, q, 1, 4) }) }) { mut v =>
             v.row("r", ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(40.0), align: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
@@ -155,8 +155,9 @@ fn sky_panel(mut v: ui.View<Msg>, s: State, q: f32) {
 
 // ---- The settings ----
 
-fn sky_page(mut v: ui.View<Msg>, s: State) {
-    flip(mut v, s, "sky", "Weather in the bar", "Beside the clock. Click it for the hours and days to come", P_WEATHER)
+fn sky_page(mut v: ui.View<Msg>, s: State) { card(mut v, s, "sky", "Weather") { mut v => sky_rows(mut v, s) } }
+fn sky_rows(mut v: ui.View<Msg>, s: State) {
+    flip(mut v, s, "sky", "Show the weather", "Beside the clock", P_WEATHER)
     choice(mut v, s, "units", "Units", "", P_UNITS, ["°C, km/h", "°C, mph", "°F, mph"], 78.0)
     v.row("town", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         if s.town is .Some(t) {
@@ -186,5 +187,5 @@ fn sky_page(mut v: ui.View<Msg>, s: State) {
         }
     }
     let hint = if s.town.is_none() && s.towns.len() == 0 && s.town_draft.trim().len() > 1 { if s.towns_told { "No town of that name, or Open-Meteo doesn't answer" } else { "Looking…" } } else { "From Open-Meteo.com, which is told what you type here and where the town is" }
-    v.row("how", ui.Box { w: .Fixed(PAGE_W), pad: ui.Insets.xy(12.0, 0.0) }) { mut v => line(mut v, "t", hint, 11.5, 0u8, pen(s, 0.45)) }
+    aside(mut v, "how", hint, pen(s, 0.45))
 }

@@ -374,12 +374,12 @@ fn home_panel(mut v: ui.View<Msg>, s: State, q: f32) {
         let at = v.spring("home.tab${i}", if s.home_tab == i { 0.03 } else { 0.0 }, motion.REFLOW) / 0.03
         if s.home_tab == i && q > 0.99 { fresh = std.num.max<f32>(ui.clamp01(at), 0.05) }
     }
-    let high = BODY_H
+    let high = if s.home_tab == 2 { SET_H } else { BODY_H }
     // Without the history the rest has the room to itself.
     let right = if clips { RIGHT_W } else { w }
     v.col("in", ui.Box { w: .Fixed(HOME_W), pad: ui.Insets.all(BRIM) }) { mut v =>
         v.row("head", ui.Box { w: .Fixed(w), h: .Fixed(36.0), align: .Center, pad: ui.Insets { left: INSET, right: 2.0, top: 0.0, bottom: 4.0 }, style: v.style(ui.Style { opacity: part(s, q, 0, 4) }) }) { mut v =>
-            line(mut v, "g", hello(s), 14.0, ui.FACE_SEMIBOLD, pen(s, 1.0))
+            line(mut v, "g", if s.home_tab == 2 { "Settings" } else { hello(s) }, 14.0, ui.FACE_SEMIBOLD, pen(s, 1.0))
             v.space()
             v.row("tabs", ui.Box { w: .Hug, h: .Fixed(26.0), gap: 2.0 }) { mut v =>
                 home_tab(mut v, s, "first", "Overview", "", 0)
@@ -428,6 +428,7 @@ fn home_panel(mut v: ui.View<Msg>, s: State, q: f32) {
                 v.on_key(.Enter, ui.Mods {}, .TodoAdd)
             }
         } } }
+        if s.home_tab == 2 { return }
         v.row("foot", ui.Box { w: .Fixed(w), h: .Fixed(32.0), gap: 12.0, align: .End, pad: ui.Insets { left: 2.0, right: 2.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: part(s, q, 3, 4) }) }) { mut v =>
             // How full the memory is leads to what fills it.
             let to = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(tone(s, 34u8)), pressed_bg: .Some(tone(s, 46u8)) })

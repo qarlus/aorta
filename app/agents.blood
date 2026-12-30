@@ -6,9 +6,9 @@ namespace aorta
 /// Same layout as `BarAgent` in `win/bar_win.h`. `since`: when its work began, or was over, in seconds since 1970. `site`: 0 for
 /// this PC, or one more than its place among the servers. `fresh`: it has ended and nobody has looked since.
 /// `maker`: whose model it is, by its place in `LOGOS`. `depth`: 0 for a thread of the user's; a helper at work, or one that
-/// waits, comes after its thread and has 1, and one of its own 2.
+/// waits, comes after its thread and has 1, and one of its own 2. `group`: what the user has put it in, by its id, and `folder` its name.
 @repr(C) @derive(Copy, Eq)
-pub struct Agent { since: i64 = 0, site: u32 = 0, phase: u32 = 0, fresh: u32 = 0, helpers: u32 = 0, maker: u32 = 0, depth: u32 = 0, id: [u8; 96] = [0u8; 96], title: [u8; 120] = [0u8; 120], project: [u8; 48] = [0u8; 48], model: [u8; 40] = [0u8; 40] }
+pub struct Agent { since: i64 = 0, site: u32 = 0, phase: u32 = 0, fresh: u32 = 0, helpers: u32 = 0, maker: u32 = 0, depth: u32 = 0, id: [u8; 96] = [0u8; 96], title: [u8; 120] = [0u8; 120], project: [u8; 48] = [0u8; 48], model: [u8; 40] = [0u8; 40], group: [u8; 48] = [0u8; 48], folder: [u8; 48] = [0u8; 48] }
 /// Same layout as `BarSite`: a computer with T3 Code.
 @repr(C) @derive(Copy)
 pub struct Site { state: u32 = 0, n: u32 = 0, id: [u8; 64] = [0u8; 64], name: [u8; 48] = [0u8; 48] }
@@ -37,7 +37,7 @@ const G_WAITED: i64 = 604800
 /// What the database is asked: the same text a server gives, as far as it is of use here. Of a conversation only its title.
 const T3_ASK: str = "SELECT json_object('projects', json('[]'), 'threads', json_group_array(json(x))) FROM (SELECT json_object(
  'id', t.thread_id, 'title', t.title, 'project', (SELECT p.title FROM projection_projects p WHERE p.project_id = t.project_id),
- 'modelSelection', json(json_extract(t.payload_json, '$.modelSelection')), 'updatedAt', t.updated_at, 'settledAt', json_extract(t.payload_json, '$.settledAt'), 'snoozedUntil', json_extract(t.payload_json, '$.snoozedUntil'),
+ 'modelSelection', json(json_extract(t.payload_json, '$.modelSelection')), 'group', json(json_extract(t.payload_json, '$.group')), 'updatedAt', t.updated_at, 'settledAt', json_extract(t.payload_json, '$.settledAt'), 'snoozedUntil', json_extract(t.payload_json, '$.snoozedUntil'),
  'lastResultAt', json_extract(t.payload_json, '$.lastResultAt'), 'lastVisitedAt', json_extract(t.payload_json, '$.lastVisitedAt'),
  'lineage', json_object('parentThreadId', json_extract(t.payload_json, '$.lineage.parentThreadId'), 'relationshipToParent', json_extract(t.payload_json, '$.lineage.relationshipToParent')),
  'activityRunStatus', CASE WHEN json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent' THEN (SELECT CASE n.status WHEN 'pending' THEN 'starting' ELSE n.status END FROM orchestration_v2_projection_nodes n WHERE n.thread_id = t.thread_id AND n.status IN ('pending', 'starting', 'running', 'waiting') AND n.kind = 'root_turn' AND n.run_id IS NULL ORDER BY n.started_at DESC LIMIT 1) END,
@@ -153,6 +153,10 @@ fn threads_in(text: [u8], now: i64) -> Option<Vec<Agent>> {
             a.maker = maker_of(text_in(m, "instanceId"), model)
             put(mut a.model, model_name(model))
         }
+        if part_of(t, "group") is .Some(g) {
+            let name = one_line(text_in(g, "name"))
+            if name.len() > 0 { put(mut a.group, text_in(g, "id")); put(mut a.folder, name) }
+        }
         let parent = ""
         if part_of(t, "lineage") is .Some(l) { if text_in(l, "relationshipToParent") == "subagent" { parent = text_in(l, "parentThreadId") } }
         all.push(Thread { a, id: id.clone(), parent: move parent, settled: text_in(t, "settledAt").len() > 0, snoozed: time_in(t, "snoozedUntil") > now, moved })
@@ -206,11 +210,21 @@ fn g_merged(all: Vec<Agent>) -> Vec<Agent> {
     for a in all { if a.depth == 0u32 { heads.push(a) } }
     g_sort(mut heads)
     let out: Vec<Agent> = []
-    for h in heads {
-        out.push(h)
-        let mine = false
-        for a in all {
-            if a.depth == 0u32 { mine = a.site == h.site && a.id == h.id } else if mine { out.push(a) }
+    for i in 0..heads.len() {
+        // A group stands where the first of its threads does, and has the others there too.
+        if heads[i].group[0] != 0u8 {
+            let had = false
+            for k in 0..i { if heads[k].group == heads[i].group { had = true } }
+            if had { continue }
+        }
+        for k in i..heads.len() {
+            let h = heads[k]
+            if k > i && (h.group[0] == 0u8 || h.group != heads[i].group) { continue }
+            out.push(h)
+            let mine = false
+            for a in all {
+                if a.depth == 0u32 { mine = a.site == h.site && a.id == h.id } else if mine { let b = a; b.group = h.group; out.push(b) }
+            }
         }
     }
     out

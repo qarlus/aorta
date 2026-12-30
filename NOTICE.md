@@ -37,7 +37,7 @@ What the messages in `app/dial.blood` mean was worked out and published by [nova
 
 ## The logos of the AI tools
 
-The outlines in `app/usage.blood` are made from [LobeHub's icons](https://github.com/lobehub/lobe-icons), Copyright (c) 2023 LobeHub, under the MIT licence, whose text is below. T3 Code's is made from the one in [T3 Code](https://github.com/pingdotgg/t3code), Copyright (c) 2026 T3 Tools Inc., under the same licence. The logos belong to their companies.
+The outlines in `app/usage.blood` are made from [LobeHub's icons](https://github.com/lobehub/lobe-icons), Copyright (c) 2023 LobeHub, under the MIT licence, whose text is below. T3 Code's is made from the one in [T3 Code](https://github.com/pingdotgg/t3code), Copyright (c) 2026 T3 Tools Inc., under the same licence. Those of Bitwarden and Proton are made from [Simple Icons](https://github.com/simple-icons/simple-icons), which are in the public domain (CC0 1.0). The logos belong to their companies.
 
 ## Blood
 

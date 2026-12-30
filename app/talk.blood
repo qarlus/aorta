@@ -32,9 +32,9 @@ const DO_MUTE: u32 = 0
 const DO_DEAF: u32 = 1
 const DO_LEAVE: u32 = 2
 
-/// Messages from Discord stand among the notifications with numbers Windows doesn't get to.
+/// Messages from Discord, and what Aorta itself tells, stand among the notifications with numbers Windows doesn't get to.
 const TOLD_FIRST: u32 = 4026531840
-const TOLD_MOST: u64 = 20
+const TOLD_MOST: u64 = 30
 const DISCORD_BLUE: u32 = 5793266
 
 fn sync_talk(mut s: State) needs { Talk, Desk, User32 } {
@@ -53,11 +53,14 @@ fn sync_talk(mut s: State) needs { Talk, Desk, User32 } {
         if !(s.open == .Home && s.home_tab == 1) { s.unseen += 1 }
         s.notes.push(move n)
         place_told(mut s.notes)
-        while s.notes.filter({ n => n.since != 0 }).len() > TOLD_MOST {
-            let last: u64 = 0
-            for i in 0..s.notes.len() { if s.notes[i].since != 0 { last = i } }
-            let _ = try s.notes.remove(last)
-        }
+        trim_told(mut s.notes)
+    }
+}
+fn trim_told(mut all: Vec<Note>) {
+    while all.filter({ n => n.since != 0 }).len() > TOLD_MOST {
+        let last: u64 = 0
+        for i in 0..all.len() { if all[i].since != 0 { last = i } }
+        let _ = try all.remove(last)
     }
 }
 /// How long ago Discord's messages came. The list is in that order, the newest first.
@@ -79,10 +82,11 @@ fn place_told(mut all: Vec<Note>) {
         while k > 0 && (all[k].info.minutes < all[k - 1].info.minutes || (all[k].info.minutes == all[k - 1].info.minutes && all[k].since > all[k - 1].since)) { all.swap(k, k - 1); k -= 1 }
     }
 }
-/// Does what `Msg.Note` asks for with one of Discord's.
-fn told_do(mut s: State, id: u32, what: u32) needs { Talk, Desk } {
+/// Does what `Msg.Note` asks for with one that isn't Windows'.
+fn told_do(mut s: State, id: u32, what: u32) needs { Talk, Desk, T3 } {
     for n in s.notes {
-        if n.info.id == id && what == 0u32 {
+        if n.info.id != id || what != 0u32 { continue }
+        if from_agent(n.own) { T3.open(std.bytes.of_str(n.key), n.site) } else if n.own == 0u32 {
             Talk.act(SAY_SHOW, std.bytes.of_str(n.channel))
             Desk.voice_show()
         }
@@ -252,13 +256,16 @@ fn talk_text(s: State) -> str {
     if t == TALK_AWAY { "Discord isn't running" } else if t == TALK_BUSY { "Connecting…" } else if t == TALK_ASKS { "Discord is asking you now: press Authorise there" } else if t == TALK_ON { "Connected" } else if t == TALK_NO { "You turned it down in Discord" } else if t == TALK_KEYS { "Discord doesn't know this ID and secret" } else if t == TALK_ADDRESS { "Save the redirect http://localhost in it first" } else if t == TALK_OLD { "Discord wants to ask you once more" } else if t == TALK_SILENT { "Discord's website doesn't answer" } else if t == TALK_NONSENSE { "The ID is a number, and both are needed" } else { "" }
 }
 fn talk_page(mut v: ui.View<Msg>, s: State) {
-    flip(mut v, s, "voice", "Discord in the bar", "A pill of its own, only while you are in voice", P_VOICE)
+    card(mut v, s, "bar", "In the bar") { mut v => flip(mut v, s, "voice", "Show Discord", "Only while you are in a voice channel", P_VOICE) }
+    card(mut v, s, "app", "Your Discord app") { mut v => talk_app(mut v, s) }
+}
+fn talk_app(mut v: ui.View<Msg>, s: State) {
     let there = s.talk != 0u32 && s.talk != TALK_KEYS && s.talk != TALK_NONSENSE
     if there {
-        flip(mut v, s, "told", "Discord's messages in Home", "While Windows' notifications are off. Else they come from Windows", P_TALK)
+        flip(mut v, s, "told", "Messages in Home", "While notifications are off in Windows. Otherwise they come from there", P_TALK)
         let ill = s.talk >= TALK_NO
         v.row("how", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-            about(mut v, s, "Your Discord app", talk_text(s), 290.0)
+            about(mut v, s, "Connection", talk_text(s), 290.0)
             v.space()
             if ill { words_button(mut v, s, "again", "Connect", true, .TalkGo) }
             words_button(mut v, s, "drop", "Forget it", false, .TalkDrop)
@@ -266,7 +273,7 @@ fn talk_page(mut v: ui.View<Msg>, s: State) {
         return
     }
     v.row("why", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-        about(mut v, s, "See who is there, mute and leave", "Discord only allows that to an app of your own. It is free", 350.0)
+        about(mut v, s, "See who is there, mute and leave", "Discord wants an app of your own for that. It is free", 340.0)
         v.space()
         words_button(mut v, s, "site", "Make one", false, .TalkSite)
     }
@@ -278,7 +285,7 @@ fn talk_page(mut v: ui.View<Msg>, s: State) {
         v.field("f", "Client ID", s.talk_id, ui.FieldSpec { w: .Fixed(PAGE_W - 24.0), h: .Fixed(34.0), style: look }) { move text => .TalkId { text: move text } }
         v.on_key(.Enter, ui.Mods {}, .TalkGo)
     }
-    v.row("secret", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(42.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+    v.row("secret", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(46.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         pass_field(mut v, s, "Client Secret", PAGE_W - 24.0 - 94.0)
         v.space()
         words_button(mut v, s, "go", "Connect", s.talk_id.trim().len() > 0 && s.pass.trim().len() > 0, .TalkGo)

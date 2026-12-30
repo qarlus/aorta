@@ -103,7 +103,7 @@ void bar_starts_look(void);
 uint32_t bar_bottom(void);
 
 // The settings, see settings.blood. Same order as the P_ constants in settings.blood.
-enum { P_BOTTOM, P_REPLACE, P_ROOM, P_HIDE, P_WIN, P_KEYS, P_MIDDLE, P_MUSIC, P_TRAY, P_CONTROLS, P_BELL, P_ICONS, P_H12, P_SECONDS, P_DATE, P_SUNDAY, P_ACCENT, P_SHADE, P_FOCUS, P_CLIPS, P_PEEK, P_CENTER, P_FAR, P_HOME, P_SIZE, P_NEWS, P_DRIVES, P_UPDATES, P_AI, P_CODEX, P_CLAUDE, P_AGY, P_VIBE, P_GROK, P_GO, P_T3, P_AI_EACH, P_WEATHER, P_UNITS, P_RECENT, P_VOICE, P_ALWAYS, P_TALK, P_SWITCH, P_TASKS, P_SHOT, P_F11, P_THEME, P_POPUPS, P_N };
+enum { P_BOTTOM, P_REPLACE, P_ROOM, P_HIDE, P_WIN, P_KEYS, P_MIDDLE, P_MUSIC, P_TRAY, P_CONTROLS, P_BELL, P_ICONS, P_H12, P_SECONDS, P_DATE, P_SUNDAY, P_ACCENT, P_SHADE, P_FOCUS, P_CLIPS, P_PEEK, P_CENTER, P_FAR, P_HOME, P_SIZE, P_NEWS, P_DRIVES, P_UPDATES, P_AI, P_CODEX, P_CLAUDE, P_AGY, P_VIBE, P_GROK, P_GO, P_T3, P_AI_EACH, P_WEATHER, P_UNITS, P_RECENT, P_VOICE, P_ALWAYS, P_TALK, P_SWITCH, P_TASKS, P_SHOT, P_F11, P_THEME, P_POPUPS, P_VAULT, P_BITWARDEN, P_PROTON, P_VAULT_LOCK, P_N };
 uint32_t bar_pref(uint32_t i);
 int bar_room(void);                               // Points from the edge that belong to the bar.
 void bar_desk_prefs(void);                        // Settings have changed: put the bar and the taskbar where they say.
@@ -182,6 +182,18 @@ typedef struct BarFarRow { uint32_t id, online, ago, slow, kind, ready, site; ch
 void bar_far_news(void);
 uint32_t bar_far_servers(char (*out)[72], uint32_t cap); // Addresses in the Tailscale network where T3 Code's port is open. Takes a moment.
 void bar_copy(const uint8_t *text, size_t len);
+void bar_copy_secret(const uint8_t *text, size_t len); // Goes from the clipboard after half a minute, and into no history
+void bar_secret_gone(void);
+void bar_secret_end(void);
+// Password managers, see vault_win.c. Same layout as `aorta.VaultInfo` and `aorta.Kept`.
+typedef struct BarVault { uint32_t state[2], there, busy, say, rev; } BarVault;
+typedef struct BarKept { uint32_t id, site, code, again; char name[96], user[96], key[200]; } BarKept;
+void bar_vault_gone(void);
+size_t aorta_vault_logins(uint32_t k, const uint8_t *text, size_t text_n, const uint8_t *share, size_t share_n, BarKept *rows, size_t rows_n);
+size_t aorta_vault_shares(const uint8_t *text, size_t text_n, uint8_t *out, size_t cap);
+uint32_t aorta_vault_state(uint32_t k, int32_t code, const uint8_t *said, size_t said_n, const uint8_t *ill, size_t ill_n);
+size_t aorta_vault_words(uint32_t k, uint32_t what, const uint8_t *key, size_t key_n, uint8_t *out, size_t cap);
+size_t aorta_vault_fix_line(uint32_t k, uint32_t state, const uint8_t *exe, size_t exe_n, const uint8_t *bell, size_t bell_n, uint8_t *out, size_t cap);
 // Files on other drives, see drives_win.c.
 void bar_files_again(void);
 size_t bar_drives_find(const char *words, char *out, size_t cap);
@@ -245,7 +257,7 @@ uint32_t aorta_ai_ended(uint32_t k, const uint8_t *text, size_t text_n, int32_t 
 uint32_t aorta_ai_tokens(const uint8_t *text, size_t text_n, int64_t now, BarUsage *u);
 size_t aorta_ai_key(const uint8_t *text, size_t text_n, uint8_t *out, size_t cap);
 // Same layout as `aorta.Agent` and `aorta.Site`, see agents.blood: a thread of T3 Code, and a computer that has some.
-typedef struct BarAgent { int64_t since; uint32_t site, phase, fresh, helpers, maker, depth; char id[96], title[120], project[48], model[40]; } BarAgent;
+typedef struct BarAgent { int64_t since; uint32_t site, phase, fresh, helpers, maker, depth; char id[96], title[120], project[48], model[40], group[48], folder[48]; } BarAgent;
 typedef struct BarSite { uint32_t state, n; char id[64], name[48]; } BarSite;
 size_t aorta_t3_ask(uint8_t *out, size_t cap);
 // Same layout as `aorta.TaskSource` and `aorta.Result`, see tasks.blood: whose to-do list it is, and a thread whose work is over.

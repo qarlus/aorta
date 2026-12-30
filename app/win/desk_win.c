@@ -568,6 +568,7 @@ void bar_desk_prefs(void) { if (g_edge) (void)PostMessageW(g_edge, WM_PREFS, 0, 
 // The bar is about to end. Gives everything back, but doesn't wait long for it: the guard does the rest.
 void bar_leave(void) {
     DWORD_PTR r;
+    bar_secret_end();
     if (bar_update_leaving()) (void)ShowWindow(bar_window(), SW_HIDE);
     if (g_edge) (void)SendMessageTimeoutW(g_edge, WM_LEAVE, 0, 0, SMTO_ABORTIFHUNG, 1500, &r);
     if (bar_update_leaving()) { (void)taken_over(true); bar_update_left(); } else settled_in();

@@ -13,7 +13,7 @@ fn pressed(s: State, key: u32) -> Msg {
     .None
 }
 
-fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky, User32, Sys, Apps, Desk, Clips, Net, Far, Files, Update, Ai, T3, Talk, Log, Cli, Tasks } {
+fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky, User32, Sys, Apps, Desk, Clips, Net, Far, Files, Update, Ai, T3, Talk, Log, Cli, Tasks, Vault } {
     match m {
         .None => {}
         .Man { .. } => {}
@@ -42,7 +42,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky
         }
         .Press => c.send(press(s))
         .Update { go } => if go { Update.go() } else { Update.look(std.bytes.of_str(VERSION), 1u32) }
-        .Focus => c.focus(if s.open == .Answer { answer_id() } else if s.open == .Home { seek_id() } else if s.open == .Controls { pass_id() } else { search_id() })
+        .Focus => c.focus(if s.open == .Vault { vault_id(s) } else if s.open == .Answer { answer_id() } else if s.open == .Home { seek_id() } else if s.open == .Controls { pass_id() } else { search_id() })
         .Hover { id, x } => {
             s.hover = id
             Apps.peek(id, x, 0u32)
@@ -236,7 +236,26 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky
             s.pass = ""
         }
         .TalkSite => Log.link(std.bytes.of_str("https://discord.com/developers/applications"))
-        .PassGo => if s.open == .Home && s.page == PAGE_TALK { talk_go(mut s) } else if s.open == .Home && s.page == PAGE_T3 {
+        .VaultFind { text } => {
+            s.vault_query = move text
+            s.vault_first = 0
+            s.vault_at = 0
+            s.vault_hits = kept_found(s.kept, s.vault_query)
+        }
+        .VaultStep { by } => vault_step(mut s, by)
+        .VaultWheel { by } => vault_wheel(mut s, by)
+        .VaultRun => if s.vault_at < s.vault_hits.len() { vault_take(mut s, s.vault_hits[s.vault_at], 1u32) }
+        .VaultTake { ix, what } => vault_take(mut s, ix, what)
+        .VaultFix { which } => {
+            let state = s.vault.state[which]
+            if vault_deed(which, state).len() == 0 { Vault.again() } else {
+                Vault.fix(which.to_u32(), state)
+                s.open = .None
+            }
+        }
+        .VaultAgain => Vault.again()
+        .VaultLock => { Vault.lock(); s.open = .None }
+        .PassGo => if s.open == .Vault { vault_go(mut s) } else if s.open == .Home && s.page == PAGE_TALK { talk_go(mut s) } else if s.open == .Home && s.page == PAGE_T3 {
             if T3.pair(std.bytes.of_str(s.pass.trim())) != 0u32 { s.pass = ""; s.pairing = PAIR_BUSY } else if s.pass.trim().len() > 0 { s.pairing = PAIR_NONSENSE }
         } else if s.open == .Home {
             if good_key(s.pass.trim()) && Ai.key(std.bytes.of_str(s.pass.trim())) != 0u32 { s.go_key = true }
@@ -447,9 +466,10 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky
         }
         .MonthMove { by } => { s.month += by }
         .Note { id, what } => {
+            let day = if note_with(s, id) is .Some(n) { n.own == N_DUE && what == 0u32 } else { false }
             if id >= TOLD_FIRST { told_do(mut s, id, what) } else { Desk.note(id, what, []) }
             if id == 0u32 && what == 2u32 { s.notes = s.notes.filter({ n => n.since == 0 }) }
-            if what == 0u32 || what >= 10u32 || s.open == .Answer { s.open = .None }
+            if what == 0u32 || what >= 10u32 || s.open == .Answer { s.open = if day { .Days } else { .None } }
             s.news = s.news.filter({ n => n.id != id || n.id == 0u32 })
         }
         .Answer { id } => if note_with(s, id) is .Some(n) {

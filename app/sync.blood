@@ -29,7 +29,9 @@ fn look_tick(mut s: State) -> bool needs { User32 } {
             s.ends = 0
             s.left = s.whole
             let _ = User32.beep(0x40u32)
-            tell(mut s, News { kind: N_TIMER, title: "Time is up", body: if s.whole < 120000 { "A minute of focus" } else { "${s.whole / 60000} minutes of focus" } })
+            let body = if s.whole < 120000 { "A minute of focus" } else { "${s.whole / 60000} minutes of focus" }
+            let id = own_note(mut s, N_TIMER, "", 0u32, "Focus timer", "Time is up", body)
+            tell(mut s, News { kind: N_TIMER, id, title: "Time is up", body })
             timer_diff = true
         } else if (s.left + 999) / 1000 != (was_left + 999) / 1000 {
             timer_diff = true
@@ -164,7 +166,9 @@ fn look_ahead_changed(mut s: State) -> bool needs { User32 } {
         if s.events[i].day == today && s.events[i].at == minute {
             s.due = s.events[i].text.clone()
             s.due_until = User32.ticks() + 600000
-            tell(mut s, News { kind: N_DUE, key: s.due.clone(), title: s.due.clone(), body: "now" })
+            let what = s.due.clone()
+            let id = own_note(mut s, N_DUE, what, 0u32, "Calendar", what, "It is time")
+            tell(mut s, News { kind: N_DUE, id, key: what.clone(), title: what, body: "now" })
             let _ = User32.beep(0x40u32)
             fired = true
         }

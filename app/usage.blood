@@ -18,8 +18,8 @@ pub extern service Ai {
 
 const AI_NAMES: [str; 6] = ["Codex", "Claude", "Antigravity", "Mistral Vibe", "Grok", "OpenCode Go"]
 /// The logos of OpenAI, Claude, Antigravity, Mistral, Grok and OpenCode, after LobeHub's icons (MIT): the corners of their outlines, two bytes
-/// each in tenths of a 24 x 24 square, and ff between one outline and the next. Then ours, for AI in general, and T3 Code's own.
-const LOGOS: [str; 8] = [
+/// each in tenths of a 24 x 24 square, and ff between one outline and the next. Then ours, for AI in general, T3 Code's own, and those of Bitwarden and Proton, after Simple Icons (CC0).
+const LOGOS: [str; 10] = [
     "5c575c405e3c921fa11caa1db21fba23c62dcd3bcf42d04dcf4f9e339b339834ffc6afc679c574c271864e9a439e43cc5dd262dc6edf75e17de285e18ddf94dc9bd8a1cdabff4e7f3b743972386f383b39333b2b3e2448194e1456115e0f660e6d0f74117b14811852334f364e3aff78975c885c66785794669488ff8ae083df7cdd75da6fd69ebba1b8a2b4a26fb67ab87cb8b3b7bbb5c3b2caaed0a2da9add92dfff52ab1e8c14800f710e690f61115a14531d472a3f2a762b7a2e7d6a9f56abff4fd246d13ecf30c726bb23b421ac20a2219f50ba54bb58ba949794ae92b25ecfff8aee99eca0eaade3b7d9bcd3c2c5c4beccbcd9b4e4a9ec9bee94f085ee75eb6de765dc58de49dc39d62bcc1fc016b210a20e9c0e960f9011800673016d005f005004430b3915341b2e282c302432173a113f0c450453025a0069027905810e8f149512a414b51ac324cf30d83ede4ee054e05ade60dd70e877ebff",
     "2fa05e855f835e8254810b7e057d00760172056f1b7143735f7660741843143e1234192d242e40445d595e5741233a193813380f370b3f0143004d01510561297551795c7a5c811285088c049206970d8a558c55a930b91fbe1bc91bd026cd32c23fba4bad5ca569a66ae65eee62ef66ec6e9e809f81c582e385eb8af090ef95e39b9d8b9d8ca897d6c0d7c6d4cbd0cababab2b29ea29da29da4a2aab9cdbad8b8dcb2deacdd90b484a083a17cea79ed72f06ceb69e473b37799769952ca40dd3cde35db36d43ace6992699029ba1ebb19b61aaf2f9fff",
     "dfe5e4e7e9e7ede5efe3f0dfeed9dfc8d7bccda7c797c58fc287c07fbd77b75eb047aa39a832a22697179313890d7e0a720a6d0c680d5e13561c4f264639444041473f4f3c56366f33772f872997279f21ae1abc0dce02da00df01e303e607e70ce712e51fdd2bd13abe50995c8b668571817f818b85958ba199bbc4cbd7d2ddff",
@@ -28,11 +28,15 @@ const LOGOS: [str; 8] = [
     "a03c503c50b4a0b4ffc8dc28dc2814c814ff",
     "c288bc88ac8c969680a670bc66d262e262e862e25ed254bc44a62e96188c08880288088818842e7a446a54545e3e622e6228622e663e7054806a967aac84bc88ffee30e831d937cb45c554c45ac354bd45af37a0319a30a02faf29bd1bc30cc406c50ccb1bd929e82fff",
     "2ebe2e4a004a00307c307c4a4f4a4fbeffb5c0afc0a9c0a3bf9dbe98bd92bb8db988b683b47fb18c988f9a929c969e9aa09ea1a3a3a7a4aba4b0a5b4a5b9a5bda4c1a3c5a2c8a0ca9ecc9bce99cf96cf92cf8fce8ccd8acb88c986c684c283be82ba81b481a581a56bcd3ed04a864a8630e930e945c272b168bb68c569ce6ad66ddd70e374e779eb7fee85ef8bf092f097ef9ceea0eca5eaa9e7ade4b1e0b4dbb7d6bad1bccbbec4bfbdc0ff",
+    "d903d2001e001703140a1489158c158f16931899199d1aa01ca31da621ac22af24b128b72ab92cbc2fbe31c136c639c83fce46d34cd84fda51db53dd56de58e05ae15de35fe462e668e969ea6beb6ceb6dec6eec6fed70ed71ee73ee73ef7def7dee7fee80ed81ed82ec83ec84eb85eb87ea88e98ee69adea4d8aad3b1ceb7c8bac6bfc1c1bec4bcc6b9c8b7ccb1ceafcfacd3a6d4a3d6a0d79dd899da93db8fdb8cdc89dc0ad903ffc283bf93b6a2abb09dbc8fc684cd7bd278d4781ac21ac283ff",
+    "19b219f045f045b046ae46ac48a84ba552a05b9e929e9c9cb094b88ec087c77fcd77d16dd564d759d745d53bd131cd28c71fc017b810b00ba6069c03920188001900194e454e452989298c2a902b932c972e9d32a237a840a944aa47aa4fa958a5619f69986f8f73857456744d7543773a7b32802b86248d1f961c9f1aa819b2ff",
 ]
 const LOGO_ANY: u64 = 6
 const LOGO_T3: u64 = 7
 /// T3 Code's once more, in orange.
-const LOGO_CALL: u64 = 8
+const LOGO_CALL: u64 = 10
+/// Of the managers in `keeper.blood`, in their order.
+const LOGO_VAULT: u64 = 8
 const LOGO_SIDE: u64 = 48
 
 /// A logo in white, as pixels.
@@ -292,13 +296,12 @@ fn ai_panel(mut v: ui.View<Msg>, s: State, q: f32) {
 
 // ---- The settings ----
 
-const PAGE_AI: u64 = 2
 fn ai_row(mut v: ui.View<Msg>, s: State, k: u64) {
     let which = P_CODEX + k.to_u32()
     let on = has(s, which)
     let u = s.ai[k]
-    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, hover_bg: .Some(tone(s, 26u8)), pressed_bg: .Some(tone(s, 36u8)) })
-    v.row_at("ai", k, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(38.0), gap: 11.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: look }) { mut v =>
+    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, hover_bg: .Some(tone(s, 34u8)), pressed_bg: .Some(tone(s, 44u8)) })
+    v.row_at("ai", k, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(42.0), gap: 11.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: look }) { mut v =>
         v.on_click(.Set { which, to: if on { 0u32 } else { 1u32 } })
         v.describe_click_label("${AI_NAMES[k]}: ${if on { "on" } else { "off" }}")
         logo(mut v, s, k, 18.0, if on { 1.0 } else { 0.5 })
@@ -314,8 +317,13 @@ fn used_text(plan: str, level: f32) -> str {
     if plan.len() > 0 { "${plan}, ${t}" } else { "${std.text.upper(t[0..1])}${t[1..t.len()]}" }
 }
 fn ai_page(mut v: ui.View<Msg>, s: State) {
-    flip(mut v, s, "ai", "AI usage in the bar", "How much of your plans is used. Click it for all limits", P_AI)
-    choice(mut v, s, "each", "Icons", "One ring with a part for each tool, or a ring each", P_AI_EACH, ["Grouped", "Separate"], 84.0)
+    card(mut v, s, "bar", "In the bar") { mut v =>
+        flip(mut v, s, "ai", "Show AI usage", "How much of your plans is used", P_AI)
+        choice(mut v, s, "each", "Icons", "One ring for all tools, or a ring each", P_AI_EACH, ["Grouped", "Separate"], 84.0)
+    }
+    card(mut v, s, "tools", "Tools") { mut v => ai_tools(mut v, s) }
+}
+fn ai_tools(mut v: ui.View<Msg>, s: State) {
     for k in 0..AIS { ai_row(mut v, s, k) }
     if ai_on(s, AI_GO) {
         v.row("key", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(44.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
