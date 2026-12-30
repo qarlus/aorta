@@ -55,7 +55,7 @@ float bar_frame(uint64_t host, uint32_t tall) {
     int w = (int)((float)sw / scale), h = tall ? TALL : LOW, most = (int)((float)sh / scale);
     if (w > WIDEST) w = WIDEST;
     if (h > most) h = most;
-    int pw = (int)((float)w * scale + 0.5f), ph = (int)((float)h * scale + 0.5f), off = (int)(bar_slide() * LOW * scale + 0.5f);
+    int pw = (int)((float)w * scale + 0.5f), ph = (int)((float)h * scale + 0.5f), off = (int)(bar_slide() * (float)bar_room() * scale + 0.5f);
     int now[4] = { (sw - pw) / 2, bar_bottom() ? sh - ph - bar_lift() + off : -off, w, h };
     if (bar_update_after()) now[1] = -20000;      // Not our turn yet
     if (memcmp(now, was, sizeof now) == 0) return (float)w;

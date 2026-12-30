@@ -16,7 +16,7 @@
 #define APPBAR SHAppBarMessage
 #endif
 
-enum { WM_EDGE = WM_APP + 1, WM_PREFS, WM_LEAVE, WM_COME, T_LOOK = 1, LOOK_MS = 150, LINGERS = 4, SLIDE_MS = 190, CLOSE_BY = 56 };
+enum { WM_EDGE = WM_APP + 1, WM_PREFS, WM_LEAVE, WM_COME, T_LOOK = 1, LOOK_MS = 150, OUT_MS = 40, LINGERS = 2, SLIDE_MS = 110, CLOSE_BY = 34 };
 static HWND g_edge;                               // Holds the room; its messages are this thread's.
 static volatile LONG g_on, g_returned;            // On: we stand in for the taskbar.
 static HWND g_strip;                              // Two pixels at the edge that feel the pointer while the bar is away
@@ -238,8 +238,8 @@ uint32_t bar_helper(void) {
 // ---- The room at the edge ----
 
 static int px(int pt) { UINT dpi = GetDpiForSystem(); return MulDiv(pt, (int)(dpi ? dpi : 96), 96); }
-// The pill, the gap at the edge, and a little less than that on the other side. Same numbers as in `look.blood`.
-int bar_room(void) { uint32_t i = bar_pref(P_SIZE); return i == 0 ? 39 : i == 1 ? 45 : 54; }
+// The pill, the gap at the edge, and a little more than that on the other side. Same numbers as in `look.blood`.
+int bar_room(void) { uint32_t i = bar_pref(P_SIZE); return i == 0 ? 44 : i == 1 ? 50 : 60; }
 static bool screen(RECT *r) {
     MONITORINFO m = { .cbSize = sizeof m };
     POINT zero = { 0, 0 };
@@ -278,9 +278,9 @@ static bool bar_zone(RECT *zone) {
 // ---- Windows that make way while a bar that hides is out ----
 
 // Below a bar at the top a window only moves along with it, which costs its program nothing, and is made smaller once,
-// when it is there. At the bottom it is made smaller before the bar comes, and larger again after it has gone.
+// when it is there; on the way back once it is back. At the bottom it is made smaller before the bar comes, and larger again after it has gone.
 typedef struct { HWND h; RECT was, now; int by, last, age; bool zoomed, lost; } Moved;
-enum { MOVED = 8, SETTLES = 4, LEAST = 200, QUIET = SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS };
+enum { MOVED = 8, SETTLES = 15, LEAST = 200, QUIET = SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS };
 static Moved g_moved[MOVED];
 static int g_moved_n;
 
@@ -329,13 +329,15 @@ static bool make_way(void) {
 static void arrive(int from) {
     for (int i = from; i < g_moved_n; i++) put(&g_moved[i], g_moved[i].now.top, g_moved[i].now.bottom - g_moved[i].now.top);
 }
+// Aorta only ever moves them up and down.
+static bool elsewhere(const Moved *m, const RECT *r) { return r->left != m->was.left || r->right - r->left != m->was.right - m->was.left; }
 // Along with the bar, which is `away` of its way out of sight. A program that is slow to follow gets fewer steps.
 static void go_along(float away) {
     for (int i = 0; i < g_moved_n; i++) {
         Moved *m = &g_moved[i];
         RECT r;
         int top = m->was.top + (int)((float)m->by * (1.0f - away) + 0.5f);
-        if (m->lost || top == m->last || !GetWindowRect(m->h, &r) || r.top != m->last) continue;
+        if (m->lost || top == m->last || !GetWindowRect(m->h, &r) || r.top != m->last || elsewhere(m, &r)) continue;
         m->last = top;
         (void)SetWindowPos(m->h, NULL, m->was.left, top, 0, 0, QUIET | SWP_NOSIZE);
     }
@@ -349,7 +351,7 @@ static void check_moved(void) {
         Moved m = g_moved[i];
         if (!GetWindowRect(m.h, &r) || IsIconic(m.h)) continue;
         // Some only take certain sizes, and one of an administrator none from us.
-        if (r.left != m.was.left || r.right - r.left != m.was.right - m.was.left) m.lost = true;
+        if (elsewhere(&m, &r)) m.lost = true;
         if (!m.lost && m.age < SETTLES && ++m.age == SETTLES) { m.lost = EqualRect(&r, &m.was) || abs(r.top - m.now.top) > CLOSE_BY || abs(r.bottom - m.now.bottom) > CLOSE_BY; m.now = r; }
         if (m.age == SETTLES && (!EqualRect(&r, &m.now) || (IsZoomed(m.h) != 0) != m.zoomed)) m.lost = true;
         if (m.lost && !in_way(m.h, &zone, &by)) continue;
@@ -358,13 +360,20 @@ static void check_moved(void) {
     g_moved_n = n;
 }
 static void go_back(void) {
-    for (int i = 0; i < g_moved_n; i++) if (!g_moved[i].lost && !IsIconic(g_moved[i].h)) put(&g_moved[i], g_moved[i].was.top, g_moved[i].was.bottom - g_moved[i].was.top);
+    RECT r;
+    for (int i = 0; i < g_moved_n; i++) {
+        const Moved *m = &g_moved[i];
+        if (!m->lost && !IsIconic(m->h) && GetWindowRect(m->h, &r) && !elsewhere(m, &r) && (IsZoomed(m->h) != 0) == m->zoomed) put(m, m->was.top, m->was.bottom - m->was.top);
+    }
     g_moved_n = 0;
 }
 
 // ---- The bar out of sight ----
 
 float bar_slide(void) { return (float)g_slide / 1000.0f; }
+// How much of the way is left after `t` of the time.
+#define EARLY 10.0f
+static float ahead(float t) { t = t < 0.0f ? 1.0f : t > 1.0f ? 0.0f : 1.0f - t; return t * t * t; }
 // One step for each picture the screen shows, until it is there. `way`: what it would cover makes way for it.
 static void slide(bool away, bool way) {
     LONG from = g_slide, to = away ? 1000 : 0;
@@ -372,12 +381,12 @@ static void slide(bool away, bool way) {
     RECT r;
     if (g_gone == away) return;
     g_gone = away;
+    (void)SetTimer(g_edge, T_LOOK, away ? LOOK_MS : OUT_MS, NULL);
     if (away && screen(&r)) (void)SetWindowPos(g_strip, HWND_TOPMOST, r.left, bar_bottom() ? r.bottom - 2 : r.top, r.right - r.left, 2, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     else (void)ShowWindow(g_strip, SW_HIDE);
     if (away) {
         check_moved();
-        // As high as before again, and the rest of it below the screen.
-        if (!bar_bottom()) for (int i = 0; i < g_moved_n; i++) if (!g_moved[i].lost) { g_moved[i].last = g_moved[i].now.top; put(&g_moved[i], g_moved[i].now.top, g_moved[i].was.bottom - g_moved[i].was.top); }
+        for (int i = 0; i < g_moved_n; i++) g_moved[i].last = g_moved[i].now.top;
     } else if (way && make_way() && bar_bottom()) arrive(0);
     BOOL move = TRUE;
     (void)SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &move, 0);
@@ -387,9 +396,9 @@ static void slide(bool away, bool way) {
         (void)QueryPerformanceCounter(&now);
         float t = (float)((double)(now.QuadPart - start.QuadPart) * 1000.0 / (double)each.QuadPart / SLIDE_MS);
         if (t >= 1.0f) break;
-        float left = (1.0f - t) * (1.0f - t) * (1.0f - t);
-        (void)InterlockedExchange(&g_slide, to + (LONG)((float)(from - to) * left));
-        if (!bar_bottom()) go_along(bar_slide());
+        (void)InterlockedExchange(&g_slide, to + (LONG)((float)(from - to) * ahead(t)));
+        // A program needs a moment to follow, so the windows are told early when the bar comes, and late when it goes.
+        if (!bar_bottom()) go_along(((float)to + (float)(from - to) * ahead(t + (away ? -EARLY : EARLY) / SLIDE_MS)) / 1000.0f);
         bar_changed();
         if (FAILED(DwmFlush())) Sleep(8);
     }
@@ -412,7 +421,7 @@ static void look(void) {
     RECT zone, near_it;
     POINT p;
     uint32_t how = bar_pref(P_HIDE);
-    if (how == 0) { (void)KillTimer(g_edge, T_LOOK); go_back(); slide(false, false); return; }
+    if (how == 0) { go_back(); slide(false, false); (void)KillTimer(g_edge, T_LOOK); return; }
     if (!bar_zone(&zone)) return;
     // Nothing comes out over a film or a game.
     if (g_gone) { (void)ShowWindow(g_strip, bar_under() ? SW_HIDE : SW_SHOWNA); if (how == 2 && !bar_under() && !covered(&zone)) { idle = 0; slide(false, false); } return; }
@@ -486,7 +495,7 @@ static void follow(void) {
     }
     if (!bar_pref(P_ROOM)) go_back();
     take_room(bar_pref(P_ROOM) != 0 && bar_pref(P_HIDE) == 0);
-    if (bar_pref(P_HIDE)) (void)SetTimer(g_edge, T_LOOK, LOOK_MS, NULL); else look();
+    if (bar_pref(P_HIDE)) (void)SetTimer(g_edge, T_LOOK, g_gone ? LOOK_MS : OUT_MS, NULL); else look();
     float loud;
     bar_switch_prefs(!other && bar_pref(P_SWITCH));
     bar_keys(!other && (bar_pref(P_SWITCH) || bar_pref(P_TASKS) || bar_pref(P_SHOT) || bar_pref(P_WIN) || bar_pref(P_KEYS) || bar_dial_volume(&loud)));
