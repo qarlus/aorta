@@ -307,6 +307,7 @@ void bar_drop(void *p);                           // Releases a COM object, if t
 int bar_waited(void *op, uint32_t ms, bool cancel);  // How something Windows does in its own time stands, once done or after `ms`: an AsyncStatus.
 // All of a file and a zero after it, to be freed. NULL: there is none, it can't be read, or it is not smaller than `most`.
 void *bar_whole(const wchar_t *path, uint32_t most, DWORD *n);
+bool bar_old_name(const wchar_t *exe, wchar_t *out, size_t room, bool *left); // A free name for a program that runs and has to make way, in update_win.c
 void bar_utf8(const wchar_t *t, char *out, int cap);  // As much of it as fits, never half a character.
 uint8_t *bar_png(void *factory, void *from, const GUID *format, size_t *len);  // An IWICBitmapSource as a file, to be freed. format: NULL, any.
 // How much of a pixel is inside a round corner, 0 to 16, counted at 4 x 4 places. dx, dy: how far into the corner it is.

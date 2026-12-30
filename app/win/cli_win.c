@@ -91,13 +91,12 @@ static DWORD WINAPI command(void *arg) {
     DWORD n = 0, was = 0, did, k = GetModuleFileNameW(NULL, me, MAX_PATH);
     if (!k || k >= MAX_PATH || !command_path(to)) return 1;
     (void)swprintf_s(new, ARRAYSIZE(new), L"%s.new", to);
-    (void)swprintf_s(old, ARRAYSIZE(old), L"%s.old", to);
     bool there = GetFileAttributesW(to) != INVALID_FILE_ATTRIBUTES;
-    (void)DeleteFileW(old);
+    if (!bar_old_name(to, old, ARRAYSIZE(old), NULL)) return 1;
     if ((there && !ours(to)) || (!there && what != 2)) { (void)InterlockedExchange(&g_command, 0); bar_changed(); return 1; }
     if (what == 1) {
         // One that runs can't be deleted, but it can be called something else.
-        if (!DeleteFileW(to)) (void)MoveFileExW(to, old, MOVEFILE_REPLACE_EXISTING);
+        if (!DeleteFileW(to)) (void)MoveFileExW(to, old, 0);
     } else {
         uint8_t *b = bar_whole(me, PROGRAM, &n), *now = there ? bar_whole(to, PROGRAM, &was) : NULL;
         WORD *s = b ? subsystem(b, n) : NULL;
@@ -107,7 +106,7 @@ static DWORD WINAPI command(void *arg) {
                 HANDLE f = CreateFileW(new, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
                 bool ok = f != INVALID_HANDLE_VALUE && WriteFile(f, b, n, &did, NULL) && did == n;
                 if (f != INVALID_HANDLE_VALUE) (void)CloseHandle(f);
-                if (ok && !MoveFileExW(new, to, MOVEFILE_REPLACE_EXISTING) && MoveFileExW(to, old, MOVEFILE_REPLACE_EXISTING)) ok = MoveFileExW(new, to, 0);
+                if (ok && !MoveFileExW(new, to, MOVEFILE_REPLACE_EXISTING) && MoveFileExW(to, old, 0)) ok = MoveFileExW(new, to, 0);
                 (void)DeleteFileW(new);
             }
         }

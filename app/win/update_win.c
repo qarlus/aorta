@@ -126,14 +126,26 @@ static HANDLE event_of(const wchar_t *what, DWORD pid, bool make) {
     (void)swprintf_s(name, ARRAYSIZE(name), L"Local\\Aorta-%s-%lu", what, pid);
     return make ? CreateEventW(NULL, TRUE, FALSE, name) : OpenEventW(EVENT_MODIFY_STATE | SYNCHRONIZE, FALSE, name);
 }
+// Clears away what earlier copies of `exe` are called, and gives the first such name that is free. More than one, as a window
+// of its own (the task manager) can still run from a copy of two updates ago. False if there is none.
+bool bar_old_name(const wchar_t *exe, wchar_t *out, size_t room, bool *left) {
+    wchar_t name[MAX_PATH + 48];
+    bool found = false, stays = false;
+    for (int i = 1; i <= 20; i++) {
+        if (swprintf_s(name, ARRAYSIZE(name), i == 1 ? L"%s.old" : L"%s.old%d", exe, i) <= 0) return false;
+        if (!DeleteFileW(name) && GetLastError() != ERROR_FILE_NOT_FOUND) stays = true;
+        else if (!found) found = wcscpy_s(out, room, name) == 0;
+    }
+    if (left) *left = stays;
+    return found;
+}
 // A program that runs can't be written to, but it can be called something else.
 static uint32_t take_over(const wchar_t *exe, const wchar_t *new, const wchar_t *old) {
     wchar_t line[MAX_PATH + 160];
     STARTUPINFOW si = { .cb = sizeof si };
     PROCESS_INFORMATION p = { 0 };
     DWORD me = GetCurrentProcessId();
-    (void)DeleteFileW(old);
-    if (!MoveFileExW(exe, old, MOVEFILE_REPLACE_EXISTING)) return U_NO_ROOM;
+    if (!MoveFileExW(exe, old, 0)) return U_NO_ROOM;
     if (!MoveFileExW(new, exe, 0)) { (void)MoveFileExW(old, exe, 0); return U_NO_ROOM; }
     // New ones: a copy that came with an update itself still has those of the copy before it, which say that all is ready.
     g_ready_ev = event_of(L"ready", me, true);
@@ -164,8 +176,8 @@ static DWORD WINAPI get(void *arg) {
     say(U_FETCHING, 0);
     if (n && n < MAX_PATH) {
         (void)swprintf_s(new, ARRAYSIZE(new), L"%s.new", exe);
-        (void)swprintf_s(old, ARRAYSIZE(old), L"%s.old", exe);
         st = load(new);
+        if (st == U_STARTING && !bar_old_name(exe, old, ARRAYSIZE(old), NULL)) st = U_NO_ROOM;
         if (st == U_STARTING) { say(st, 0); st = take_over(exe, new, old); }
     }
     if (st == U_STARTING) { (void)InterlockedExchange(&g_gone, 1); bar_changed(); return 0; }
@@ -193,14 +205,15 @@ bool bar_update_after(void) { return g_waiting != 0; }
 uint32_t bar_update_waiting(void) { return (uint32_t)g_waiting; }
 uint64_t bar_update_kept(uint32_t which) { return which < 3 ? g_kept[which] : 0; }
 static DWORD WINAPI follow_on(void *arg) {
-    wchar_t old[MAX_PATH + 8];
+    wchar_t exe[MAX_PATH], old[MAX_PATH + 8];
+    bool left = true;
     HANDLE any[2] = { g_left_ev, g_old };
     (void)arg;
     if (WaitForMultipleObjects(2, any, FALSE, 8000) == WAIT_TIMEOUT) (void)TerminateProcess(g_old, 0); // It hangs, and two bars are one too many.
     bar_desk_begin();
     // The guard of the old one stays for a minute, in case we don't last. Then its file can go.
-    DWORD n = GetModuleFileNameW(NULL, old, MAX_PATH);
-    if (n && n < MAX_PATH && wcscat_s(old, ARRAYSIZE(old), L".old") == 0) for (int i = 0; i < 60 && !DeleteFileW(old) && GetLastError() != ERROR_FILE_NOT_FOUND; i++) Sleep(1500);
+    DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
+    if (n && n < MAX_PATH) for (int i = 0; i < 60 && left; i++) { (void)bar_old_name(exe, old, ARRAYSIZE(old), &left); if (left) Sleep(1500); }
     return 0;
 }
 void bar_update_ready(uint64_t host) {
