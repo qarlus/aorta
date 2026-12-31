@@ -32,6 +32,7 @@ enum { M_CLICK = WM_APP + 1, M_LOOK, M_LEFT, T_LEFT = 1 };
 static HWND g_me;                                 // Of the helper: a window nobody sees
 static Hue *g_hue;
 static volatile LONG g_busy;                      // Menus and what was started from them
+static volatile LONG g_shown;                     // How many menus there have been
 
 // ---- What was clicked ----
 
@@ -387,6 +388,7 @@ static DWORD WINAPI click(void *arg) {
     if (SUCCEEDED(SHCreateThreadRef(&refs, &mine))) (void)SHSetThreadRef(mine);
     if (g_hue) bar_hue_tell((uint32_t)g_hue->light, (uint32_t)g_hue->accent, (uint32_t)g_hue->base);
     LONG turn = InterlockedIncrement(&g_last);
+    (void)InterlockedIncrement(&g_shown);
     bar_menu_close();
     // One that won't go gets the click after all, and closes for that.
     if (close_theirs() && is_view(WindowFromPoint(at), &p)) {
@@ -528,6 +530,17 @@ static IContextMenu *warm(void) {
     bar_drop(it);
     return cm;                                    // Kept, so that they stay
 }
+// What programs bring to a menu leaves something behind every time: a thread that never ran, and room between what is in use.
+// While nobody is there the room is given back, and after many menus a fresh helper takes over.
+enum { MANY = 20, FRESH = 3 };                    // FRESH: what it ends with then
+static void give_back(void) {
+    bar_tidy();
+    (void)SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
+}
+static DWORD quiet_ms(void) {                     // Since the mouse or a key was last used
+    LASTINPUTINFO i = { .cbSize = sizeof i };
+    return GetLastInputInfo(&i) ? GetTickCount() - i.dwTime : 0;
+}
 // `Aorta.exe --menus <the bar>`: there until the bar has gone, or says that it is no longer wanted.
 void bar_menus_run(const wchar_t *line) {
     wchar_t name[80];
@@ -546,8 +559,18 @@ void bar_menus_run(const wchar_t *line) {
     HANDLE eyes = CreateThread(NULL, 1024 * 1024, look, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, &g_looker);
     if (eyes) (void)CloseHandle(eyes);
     t = g_me ? CreateThread(NULL, 64 * 1024, listen, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, &id) : NULL;
-    while (t) {
-        DWORD r = MsgWaitForMultipleObjects(2, end, FALSE, INFINITE, QS_ALLINPUT);
+    DWORD rest = 10000, still = 60000, with = 0;
+    wchar_t say[12];
+    if (GetEnvironmentVariableW(L"AORTA_MENUS_REST", say, ARRAYSIZE(say))) { rest = wcstoul(say, NULL, 10); still = 0; } // For a test
+    for (LONG tidy = -1; t;) {
+        DWORD r = MsgWaitForMultipleObjects(2, end, FALSE, tidy == g_shown ? INFINITE : rest, QS_ALLINPUT);
+        if (r == WAIT_TIMEOUT) {
+            if (g_busy || quiet_ms() < still) continue;
+            if (g_shown >= MANY) { with = FRESH; break; }
+            tidy = g_shown;
+            give_back();
+            continue;
+        }
         if (r != WAIT_OBJECT_0 + 2) break;
         while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) (void)DispatchMessageW(&m);
     }
@@ -555,7 +578,7 @@ void bar_menus_run(const wchar_t *line) {
     bar_menu_close();
     for (int i = 0; g_busy && i < 6000; i++) Sleep(100); // Something may still be asking.
     (void)kept;
-    ExitProcess(0);                               // Not one by one: who knows what they all do on their way out.
+    ExitProcess(with);                            // Not one by one: who knows what they all do on their way out.
 }
 
 // ---- In the bar ----
@@ -578,6 +601,7 @@ static DWORD WINAPI look_after(void *arg) {
         (void)GetExitCodeProcess(p.hProcess, &code);
         (void)CloseHandle(p.hProcess);
         if (r != WAIT_OBJECT_0) break;            // Switched off
+        if (code == FRESH) continue;
         if (GetTickCount64() - from > 60000) left = 3;
         if (code == 0 || left-- == 0) break;      // One that goes down again and again would only be in the way.
         Sleep(1000);
