@@ -103,7 +103,7 @@ void bar_starts_look(void);
 uint32_t bar_bottom(void);
 
 // The settings, see settings.blood. Same order as the P_ constants in settings.blood.
-enum { P_BOTTOM, P_REPLACE, P_ROOM, P_HIDE, P_WIN, P_KEYS, P_MIDDLE, P_MUSIC, P_TRAY, P_CONTROLS, P_BELL, P_ICONS, P_H12, P_SECONDS, P_DATE, P_SUNDAY, P_ACCENT, P_SHADE, P_FOCUS, P_CLIPS, P_PEEK, P_CENTER, P_FAR, P_HOME, P_SIZE, P_NEWS, P_DRIVES, P_UPDATES, P_AI, P_CODEX, P_CLAUDE, P_AGY, P_VIBE, P_GROK, P_GO, P_T3, P_AI_EACH, P_WEATHER, P_UNITS, P_RECENT, P_VOICE, P_ALWAYS, P_TALK, P_SWITCH, P_TASKS, P_SHOT, P_F11, P_THEME, P_POPUPS, P_VAULT, P_BITWARDEN, P_PROTON, P_VAULT_LOCK, P_VAULT_HOW, P_SECRETS, P_N };
+enum { P_BOTTOM, P_REPLACE, P_ROOM, P_HIDE, P_WIN, P_KEYS, P_MIDDLE, P_MUSIC, P_TRAY, P_CONTROLS, P_BELL, P_ICONS, P_H12, P_SECONDS, P_DATE, P_SUNDAY, P_ACCENT, P_SHADE, P_FOCUS, P_CLIPS, P_PEEK, P_CENTER, P_FAR, P_HOME, P_SIZE, P_NEWS, P_DRIVES, P_UPDATES, P_AI, P_CODEX, P_CLAUDE, P_AGY, P_VIBE, P_GROK, P_GO, P_T3, P_AI_EACH, P_WEATHER, P_UNITS, P_RECENT, P_VOICE, P_ALWAYS, P_TALK, P_SWITCH, P_TASKS, P_SHOT, P_F11, P_THEME, P_POPUPS, P_VAULT, P_BITWARDEN, P_PROTON, P_VAULT_LOCK, P_VAULT_HOW, P_SECRETS, P_MENUS, P_N };
 uint32_t bar_pref(uint32_t i);
 int bar_room(void);                               // Points from the edge that belong to the bar.
 void bar_desk_prefs(void);                        // Settings have changed: put the bar and the taskbar where they say.
@@ -155,6 +155,18 @@ void bar_words(BarSheet *s, HFONT f, const wchar_t *t, RECT r, uint32_t c, UINT 
 void bar_edge(HWND h, bool fresh);
 void bar_title(const char *title, const char *app, wchar_t *out, int cap);
 bool bar_picture(HWND me, HWND of, HANDLE *pic, RECT r);
+// The right-click menus of the desktop and File Explorer (menus_win.c), and what one looks like (menu_win.c). From MENU_OURS on
+// the numbers aren't those of programs.
+enum { MENU_OURS = 0x7000, MENU_VIEW = 0x7100, MENU_SORT = 0x7120, MENU_REFRESH = 0x7140, MENU_PASTE };
+void bar_menus(bool on);
+void bar_menus_hue(void);
+void bar_menus_run(const wchar_t *line);
+void bar_hue_tell(uint32_t light, uint32_t accent, uint32_t base);
+uint32_t bar_menu_pick(HMENU menu, void *cm, POINT at); // cm: the IContextMenu it is of, if any
+bool bar_menu_open(void);
+void bar_menu_close(void);
+bool bar_menu_over(POINT p);
+bool bar_menu_key(UINT vk, bool down);
 uint8_t *bar_window_icon(HWND h, uint32_t *side, char name[96]); // The icon of its app, to be freed, and the name
 uint8_t *bar_window_big_icon(HWND h, uint32_t want, uint32_t *side); // From a thread with COM
 void aorta_switch_size(float wide, float high, float *size, size_t two);

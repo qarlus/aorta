@@ -70,12 +70,14 @@ const P_VAULT_LOCK: u32 = 52
 /// What opens Bitwarden again: its master password, Windows Hello, or nothing.
 const P_VAULT_HOW: u32 = 53
 const P_SECRETS: u32 = 54
-const PREFS: u64 = 55
+/// The desktop and File Explorer have a right-click menu of ours.
+const P_MENUS: u32 = 55
+const PREFS: u64 = 56
 
 /// A setting: its name in the file, what it is at first, and the most it can be.
 struct Pref { name: str, first: u32, most: u32 }
 /// In the order of the constants above.
-const PREF: [Pref; 55] = [
+const PREF: [Pref; 56] = [
     Pref { name: "bar_at_bottom", first: 0u32, most: 1u32 },
     Pref { name: "hide_windows_taskbar", first: 1u32, most: 1u32 },
     Pref { name: "keep_windows_clear", first: 1u32, most: 1u32 },
@@ -131,11 +133,12 @@ const PREF: [Pref; 55] = [
     Pref { name: "passwords_lock_after", first: 1u32, most: 3u32 },
     Pref { name: "passwords_unlock_with", first: 0u32, most: 2u32 },
     Pref { name: "passwords_bitwarden_secrets", first: 1u32, most: 1u32 },
+    Pref { name: "right_click_menus", first: 0u32, most: 1u32 },
 ]
 
 /// The settings in `text`: a line each, `name = number`. What isn't there, or makes no sense, is as it was at first.
-fn prefs_in(text: str) -> [u32; 55] {
-    let out: [u32; 55] = [0u32; 55]
+fn prefs_in(text: str) -> [u32; 56] {
+    let out: [u32; 56] = [0u32; 56]
     for i in 0..PREFS { out[i] = PREF[i].first }
     for l in text.lines() {
         let at = l.find("=") catch { _ => continue }

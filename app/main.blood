@@ -1,7 +1,7 @@
 namespace aorta
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.16.2"
+const VERSION: str = "0.17.0"
 const WIDE: f32 = 2900.0
 /// Rows that fit in Start.
 const ROWS: u64 = 10

@@ -224,6 +224,7 @@ uint32_t bar_helper(void) {
         return 1;
     }
     if ((a = wcsstr(line, L"--guard ")) != NULL) { guard(wcstoul(a + 8, NULL, 10), wcsstr(line, L"--again") != NULL); return 1; }
+    if ((a = wcsstr(line, L"--menus ")) != NULL) { bar_menus_run(a + 8); return 1; }
     bar_ended_start();
     // Windows starts us before Explorer is ready. With a taskbar of ours there first, Explorer would take us for the desktop
     // and stay away, so wait until it has its own.
@@ -503,6 +504,7 @@ static void follow(void) {
     if (asked && can) start_guard();
     if (!asked || can) bar_hush(asked);
     float loud;
+    bar_menus(bar_pref(P_MENUS) != 0);
     bar_switch_prefs(!other && bar_pref(P_SWITCH));
     bar_keys(!other && (bar_pref(P_SWITCH) || bar_pref(P_TASKS) || bar_pref(P_SHOT) || bar_pref(P_WIN) || bar_pref(P_KEYS) || bar_dial_volume(&loud)));
     bar_changed();
@@ -514,7 +516,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     if (m == WM_PREFS) { follow(); return 0; }
     // A newer copy goes on from here: then the taskbar stays as it is.
-    if (m == WM_LEAVE) { go_back(); bar_keys(false); if (g_on && !bar_update_leaving()) replace(false); take_room(false); if (!bar_update_leaving()) bar_hush_back(); return 0; }
+    if (m == WM_LEAVE) { go_back(); bar_keys(false); bar_menus(false); if (g_on && !bar_update_leaving()) replace(false); take_room(false); if (!bar_update_leaving()) bar_hush_back(); return 0; }
     if (m == WM_COME) { slide(false, true); return 0; }
     if (m == WM_TIMER && w == T_LOOK) { look(); return 0; }
     if (m == WM_EDGE && w == ABN_POSCHANGED) { set_room(); return 0; }

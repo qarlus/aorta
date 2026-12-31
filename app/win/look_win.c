@@ -175,6 +175,7 @@ void bar_hue_tell(uint32_t light, uint32_t accent, uint32_t base) {
     (void)InterlockedExchange(&g_base, (LONG)base);
     (void)InterlockedExchange(&g_light, (LONG)light);
     (void)InterlockedExchange(&g_accent, (LONG)accent);
+    bar_menus_hue();
 }
 
 // ---- For what is drawn in C ----
