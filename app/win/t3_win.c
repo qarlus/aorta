@@ -326,7 +326,7 @@ static int bar_web_ex(const char *method, const char *url, const char *head, con
                 *len += got;
             }
             *answer = t;
-            if (!whole) code = 0;                 // Half an answer is none.
+            if (!whole) { code = 0; if (etag && etag_cap) etag[0] = 0; } // Half an answer is none, and its tag would vouch for what we don't have.
         }
     }
     if (r) (void)WinHttpCloseHandle(r);
@@ -524,6 +524,10 @@ static uint32_t read_far(uint32_t peer, Peer *p, uint32_t site, BarAgent rows[RO
         (void)_snprintf_s(url, sizeof url, _TRUNCATE, "%sapi/orchestration/shell", p->address);
         (void)_snprintf_s(full, sizeof full, _TRUNCATE, "%s?omitIdleSubagents=1&omitOlderSettled=1", url);
         int code = prove(p, peer_key(peer), "GET", url, p->token, head, sizeof head) ? bar_web_ex("GET", full, head, NULL, g_far_etag[peer], sizeof g_far_etag[peer], &t, &len) : 0;
+        // A connection that breaks off early looks like the end to Windows. What's there then isn't the list, and mustn't be kept.
+        size_t end = len;
+        while (code == 200 && end && strchr(" \r\n\t", t[end - 1])) end--;
+        if (code == 200 && (end == 0 || t[end - 1] != '}')) { code = 0; g_far_etag[peer][0] = 0; }
         SecureZeroMemory(head, sizeof head);
         if (code == 304) { g_overs = 0; *unchanged = true; return T_TOLD; }
         if (code == 200) {

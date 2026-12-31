@@ -1145,6 +1145,7 @@ static DWORD WINAPI removing(void *arg) {
     if (SUCCEEDED(CoInitializeEx(NULL, COINIT_MULTITHREADED))) {
         // Windows' own list says why it doesn't want to.
         if (!take_off(full)) bar_open(L"ms-settings:appsfeatures", true);
+        g_listed = 0;                             // Start asks again, although it was only just told.
         CoUninitialize();
     }
     free(full);
