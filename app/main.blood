@@ -1,7 +1,7 @@
 namespace aorta
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.18.3"
+const VERSION: str = "0.18.4"
 const WIDE: f32 = 2900.0
 /// Rows that fit in Start.
 const ROWS: u64 = 10
@@ -354,10 +354,10 @@ pub fn main() -> u8 {
         while r.next(
             mut s,
             { s, mut sh =>
-                sh.window_with(.Bar, "Aorta", ui.app.WindowSpec { kind: .OverlayHud { size: ui.app.Size { w: first_wide, h: SHORT }, origin: .Some(ui.app.Point { x, y }) }, theme: theme_of(s), capacity: 128u64 })
+                sh.window_with(.Bar, "Aorta", ui.app.WindowSpec { kind: .OverlayHud { size: ui.Size { w: first_wide, h: SHORT }, origin: .Some(ui.app.Point { x, y }) }, theme: theme_of(s), capacity: 128u64 })
                 if s.safe {
                     let at = s.safe_start
-                    sh.window_with(.Safe, "Passwords", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: at[2], h: at[3] }, initial_origin: if s.safe_placed && Tasks.fits(at[0], at[1]) != 0u32 { .Some(ui.app.Point { x: at[0], y: at[1] }) } else { .None }, min: .Some(ui.app.Size { w: SAFE_LEAST_W, h: SAFE_LEAST_H }) }, theme: theme_of(s), capacity: 512u64 })
+                    sh.window_with(.Safe, "Passwords", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: at[2], h: at[3] }, initial_origin: if s.safe_placed && Tasks.fits(at[0], at[1]) != 0u32 { .Some(ui.app.Point { x: at[0], y: at[1] }) } else { .None }, min: .Some(ui.Size { w: SAFE_LEAST_W, h: SAFE_LEAST_H }) }, theme: theme_of(s), capacity: 512u64 })
                     sh.on_close(.SafeClose)
                 }
                 if s.sys.playing != 0u32 && s.open == .Music { sh.every("song", std.time.millis(250), .Song) }

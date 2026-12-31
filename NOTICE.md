@@ -41,7 +41,7 @@ The outlines in `app/usage.blood` are made from [LobeHub's icons](https://github
 
 ## Blood
 
-`patches/blood-0.0.25.patch` changes files of [Blood](https://github.com/anomalyco/blood), and a built `Aorta.exe` contains Blood's runtime, standard library and UI. Blood is under this licence:
+`patches/blood-0.0.28.patch` changes files of [Blood](https://github.com/anomalyco/blood), and a built `Aorta.exe` contains Blood's runtime, standard library and UI. Blood is under this licence:
 
 ```
 MIT License

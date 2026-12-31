@@ -867,7 +867,7 @@ fn task_manager() needs { Looks, Tasks, Apps, Files, Sys, User32, Far, ui.Window
     let _ = sync_hue(mut m.s)
     n = Sys.load(6u32, mut buf)
     man_read(mut m, std.text.from_utf8_lossy(buf[0..n]))
-    let size = ui.app.Size { w: m.place[2], h: m.place[3] }
+    let size = ui.Size { w: m.place[2], h: m.place[3] }
     let origin: Option<ui.app.Point> = if m.placed && Tasks.fits(m.place[0], m.place[1]) != 0u32 { .Some(ui.app.Point { x: m.place[0], y: m.place[1] }) } else { .None }
     Tasks.want(m.page, SPEEDS[m.speed.to_u64()], 0u32)
     Tasks.start()
@@ -875,7 +875,7 @@ fn task_manager() needs { Looks, Tasks, Apps, Files, Sys, User32, Far, ui.Window
     while r.next(
         mut m,
         { m, mut sh =>
-            sh.window_with(.Man, "Task Manager", ui.app.WindowSpec { kind: .Standard { initial_size: size, initial_origin: origin, min: .Some(ui.app.Size { w: 1000.0, h: 560.0 }) }, theme: theme_of(m.s), capacity: 2048u64 })
+            sh.window_with(.Man, "Task Manager", ui.app.WindowSpec { kind: .Standard { initial_size: size, initial_origin: origin, min: .Some(ui.Size { w: 1000.0, h: 560.0 }) }, theme: theme_of(m.s), capacity: 2048u64 })
             if m.said_until != 0 { sh.every("said", std.time.millis(500), mm(.Tick)) }
         },
         { w, m, mut v => man_draw(w, m, mut v) },

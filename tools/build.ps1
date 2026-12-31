@@ -4,7 +4,7 @@
 param([string]$Out, [string]$Blood)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
-$version = '0.0.25'
+$version = '0.0.28'
 $root = Split-Path $PSScriptRoot
 $target = Join-Path $root 'target'
 if (-not $Out) { $Out = Join-Path $target 'Aorta.exe' }

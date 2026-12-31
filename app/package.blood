@@ -1,12 +1,13 @@
 Package {
     name: "aorta"
-    version: "0.18.3"
+    version: "0.18.4"
     entry: "aorta.main"
     windows: Windows { icon: "win/aorta.ico", product: "Aorta", description: "Aorta" }
     deps: [
         Dep { name: "motion" },
         Dep { name: "ui", allow_ffi: true },
         Dep { name: "ui.app", allow_ffi: true },
+        Dep { name: "ui.tokens" },
     ]
     ffi: Ffi {
         symbols: ["GetLocalTime", "GetSystemMetrics", "GetTickCount64", "MessageBeep", "LCMapStringEx", "bar_*", "aorta_*"]

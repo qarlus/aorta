@@ -59,7 +59,7 @@ A newer version shows as an orange cog in Home. *Update*, under *About*, fetches
 
 You need Windows 11 (x64) and:
 
-- [Blood](https://github.com/anomalyco/blood) 0.0.25
+- [Blood](https://github.com/anomalyco/blood) 0.0.28
 - [LLVM](https://github.com/llvm/llvm-project/releases) 23, for `clang`, and the Windows SDK with the Visual C++ build tools
 - Git and PowerShell 7
 
@@ -122,7 +122,7 @@ Once a day Aorta asks GitHub for the version of the latest release, and tells it
 | `app/*.blood` | what you see, and what it does |
 | `app/servers.blood`, `vitals.blood`, `find.blood`, `prefs.blood`, `sums.blood`, `dial.blood`, `drives.blood`, `update.blood`, `ai.blood`, `agents.blood`, `ended.blood`, `weather.blood`, `toast.blood`, `news.blood` | what the bar works out by itself; `tools\test.ps1` tests these in seconds |
 | `app/win/*.c` | the parts that talk to Windows: one thread each, asleep until Windows reports something. They fetch, Blood decides what it means |
-| `patches` | our changes to Blood 0.0.25 |
+| `patches` | our changes to Blood 0.0.28 |
 | `tools` | building, testing, and `release.ps1`, which publishes a version |
 
 ## Licence
