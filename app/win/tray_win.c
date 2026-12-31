@@ -46,7 +46,7 @@ static uint32_t g_count, g_next_id = 1;
 static volatile LONG g_rev;
 static struct { HWND owner; uint32_t uid; GUID guid; RECT place; bool any; } g_clicked;
 static UINT g_created;
-static HWND g_explorer;
+static HWND g_explorer, g_taskband;
 static int g_settling;
 static UINT g_pace;
 
@@ -293,13 +293,13 @@ static bool whereabouts(const void *data, size_t n, LRESULT *out) {
 static void lend_tasks(HWND me) {
     HWND h = next_bar(me);
     HANDLE real = h ? GetPropW(h, L"TaskbandHWND") : NULL;
+    g_taskband = (HWND)real;
     if (real == GetPropW(me, L"TaskbandHWND")) return;
     if (real) (void)SetPropW(me, L"TaskbandHWND", real);
     else (void)RemovePropW(me, L"TaskbandHWND");
 }
 
 static void look_after(HWND me) {
-    lend_tasks(me);
     HWND first = FindWindowW(CLASS, NULL);
     bool lost = first != me;
     if (lost) (void)SetWindowPos(me, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -307,16 +307,24 @@ static void look_after(HWND me) {
     UINT pace = lost ? CONTESTED_MS : CALM_MS;
     if (pace != g_pace) { g_pace = pace; (void)SetTimer(me, 1, pace, NULL); }
 
-    bool gone = false;
-    AcquireSRWLockExclusive(&g_mu);
-    for (uint32_t i = g_count; i-- > 0;) if (!IsWindow(g_icons[i].owner)) { remove_at(i); gone = true; }
-    ReleaseSRWLockExclusive(&g_mu);
-    if (gone) changed();
-
     // Explorer started again: programs sent it their icons before we were back in front. Ask once more.
-    HWND e = explorer();
-    if (e != g_explorer) { g_explorer = e; g_settling = 3; }
+    bool explorer_ok = g_explorer && IsWindow(g_explorer);
+    HWND e = explorer_ok ? g_explorer : explorer();
+    if (e != g_explorer) { g_explorer = e; g_settling = 3; explorer_ok = false; }
     else if (g_settling > 0 && --g_settling == 0 && e) (void)SendNotifyMessageW(HWND_BROADCAST, g_created, 0, 0);
+
+    if (lost || !explorer_ok || !g_taskband || !IsWindow(g_taskband)) lend_tasks(me);
+
+    // Only this thread mutates g_count / g_icons, so check liveness unlocked and lock only to prune.
+    bool any_dead = false;
+    for (uint32_t i = 0; i < g_count; i++) if (!IsWindow(g_icons[i].owner)) { any_dead = true; break; }
+    if (any_dead) {
+        bool gone = false;
+        AcquireSRWLockExclusive(&g_mu);
+        for (uint32_t i = g_count; i-- > 0;) if (!IsWindow(g_icons[i].owner)) { remove_at(i); gone = true; }
+        ReleaseSRWLockExclusive(&g_mu);
+        if (gone) changed();
+    }
 }
 
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {

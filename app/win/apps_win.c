@@ -57,13 +57,16 @@ static volatile LONG g_rev, g_list_rev, g_icon_rev;
 static HWND g_me, g_front;                        // g_front: the last window in front that has a button
 static DWORD g_thread;
 static uint32_t g_icon = 26, g_row_icon = 26, g_tile_icon = 40; // Pixels
-static Owner g_known[MAX_KNOWN];
-static uint32_t g_known_n;
+static Owner *g_known;
+static uint32_t g_known_n, g_known_cap;
 static App *g_apps;
+static wchar_t *g_apps_pool;
+static char *g_apps_utf8;
+static size_t g_apps_utf8_n;
 static uint32_t g_app_n;
 static ULONGLONG g_listed;
 static Face *g_faces;                             // The icons Start has asked for
-static uint32_t g_face_n;
+static uint32_t g_face_n, g_face_cap;
 
 uint32_t bar_task_rev(void) { return (uint32_t)g_rev; }
 uint32_t bar_list_rev(void) { return (uint32_t)g_list_rev; }
@@ -272,10 +275,19 @@ static void learn(Owner *o) {
 }
 static const Owner *owner_of(HWND h) {
     for (uint32_t i = 0; i < g_known_n; i++) if (g_known[i].h == h) return &g_known[i];
-    if (g_known_n == MAX_KNOWN) { // Forget the ones that are gone.
-        uint32_t n = 0;
-        for (uint32_t i = 0; i < g_known_n; i++) if (IsWindow(g_known[i].h)) g_known[n++] = g_known[i];
-        g_known_n = n < MAX_KNOWN ? n : 0;
+    if (g_known_n == g_known_cap) {
+        if (g_known_cap >= MAX_KNOWN) { // Forget the ones that are gone.
+            uint32_t n = 0;
+            for (uint32_t i = 0; i < g_known_n; i++) if (IsWindow(g_known[i].h)) g_known[n++] = g_known[i];
+            g_known_n = n < g_known_cap ? n : 0;
+        } else {
+            uint32_t next = g_known_cap ? g_known_cap * 2 : 16;
+            if (next > MAX_KNOWN) next = MAX_KNOWN;
+            Owner *more = realloc(g_known, next * sizeof *more);
+            if (!more) return g_known ? &g_known[0] : NULL;
+            g_known = more;
+            g_known_cap = next;
+        }
     }
     Owner *o = &g_known[g_known_n++];
     o->h = h;
@@ -396,6 +408,7 @@ static void scan(void) {
     // Back to front, so that new apps line up in the order they were opened.
     for (size_t i = n; i >= 1; i--) {
         const Owner *o = owner_of(all[i]);
+        if (!o) { to[i] = 255; continue; }
         int best = 0, at = -1;
         for (uint32_t k = 0; k < g_count; k++) {
             int f = fits(g_tasks[k].key, g_tasks[k].program, o->id, o->exe);
@@ -538,51 +551,109 @@ static void load_pins(void) {
 
 // ---- Installed apps ----
 
-static wchar_t *copy(const wchar_t *s) { return _wcsdup(s ? s : L""); }
-static void forget_apps(App *a, uint32_t n) {
-    for (uint32_t i = 0; i < n; i++) { free(a[i].id); free(a[i].program); free(a[i].name); }
-    free(a);
+static size_t pool_add(wchar_t **pool, size_t *len, size_t *cap, const wchar_t *s) {
+    size_t n = wcslen(s) + 1;
+    if (*len + n > *cap) {
+        size_t next = *cap ? *cap * 2 : 8192;
+        while (next < *len + n) next *= 2;
+        wchar_t *more = realloc(*pool, next * sizeof *more);
+        if (!more) return (size_t)-1;
+        *pool = more;
+        *cap = next;
+    }
+    size_t at = *len;
+    memcpy(*pool + at, s, n * sizeof(wchar_t));
+    *len += n;
+    return at;
+}
+static bool utf8_add(char **buf, size_t *len, size_t *cap, const wchar_t *s, char sep) {
+    int sl = s ? (int)wcslen(s) : 0;
+    int m = sl ? WideCharToMultiByte(CP_UTF8, 0, s, sl, NULL, 0, NULL, NULL) : 0;
+    if (*len + (size_t)m + 1 > *cap) {
+        size_t next = *cap ? *cap * 2 : 16384;
+        while (next < *len + (size_t)m + 1) next *= 2;
+        char *more = realloc(*buf, next);
+        if (!more) return false;
+        *buf = more;
+        *cap = next;
+    }
+    if (m) (void)WideCharToMultiByte(CP_UTF8, 0, s, sl, *buf + *len, m, NULL, NULL);
+    (*buf)[*len + (size_t)m] = sep;
+    *len += (size_t)m + 1;
+    return true;
 }
 static void list_apps(void) {
+    typedef struct { size_t id, program, name; bool borrowed; } Off;
     IShellItem *dir = NULL;
     IEnumShellItems *e = NULL;
     uint32_t n = 0, cap = 0;
-    App *v = NULL;
+    Off *offs = NULL;
+    wchar_t *pool = NULL;
+    size_t pool_n = 0, pool_cap = 0;
+    char *utf8 = NULL;
+    size_t utf8_n = 0, utf8_cap = 0;
     if (SUCCEEDED(SHGetKnownFolderItem(&k_apps_folder, KF_FLAG_DEFAULT, NULL, &IID_IShellItem, (void **)&dir)) && dir
         && SUCCEEDED(IShellItem_BindToHandler(dir, NULL, &k_enum_items, &k_items, (void **)&e)) && e) {
-        IShellItem *one = NULL;
-        while (n < 4000 && IEnumShellItems_Next(e, 1, &one, NULL) == S_OK && one) {
-            IShellItem2 *it = NULL;
-            wchar_t id[KEY], name[256], target[MAX_PATH], args[8];
-            if (SUCCEEDED(IShellItem_QueryInterface(one, &k_item2, (void **)&it)) && it) {
-                name_of(it, SIGDN_PARENTRELATIVEPARSING, id, KEY);
-                name_of(it, SIGDN_NORMALDISPLAY, name, 256);
-                text_of(it, &k_target, target, MAX_PATH);
-                text_of(it, &k_args, args, 8);
-                if (id[0] && name[0]) {
-                    if (n == cap) {
-                        App *more = realloc(v, (cap = cap ? cap * 2 : 128) * sizeof(App));
-                        if (!more) { bar_drop(it); bar_drop(one); break; }
-                        v = more;
+        IShellItem *batch[32];
+        ULONG got = 0;
+        while (n < 4000 && SUCCEEDED(IEnumShellItems_Next(e, ARRAYSIZE(batch), batch, &got)) && got > 0) {
+            for (ULONG bi = 0; bi < got; bi++) {
+                IShellItem *one = batch[bi];
+                if (n < 4000 && one) {
+                    IShellItem2 *it = NULL;
+                    wchar_t id[KEY], name[256], target[MAX_PATH] = L"", args[8] = L"";
+                    if (SUCCEEDED(IShellItem_QueryInterface(one, &k_item2, (void **)&it)) && it) {
+                        name_of(it, SIGDN_PARENTRELATIVEPARSING, id, KEY);
+                        name_of(it, SIGDN_NORMALDISPLAY, name, 256);
+                        // Store packages have no shortcut target or arguments.
+                        if (id[0] && name[0] && !wcschr(id, L'!')) {
+                            text_of(it, &k_target, target, MAX_PATH);
+                            text_of(it, &k_args, args, 8);
+                        }
+                        if (id[0] && name[0]) {
+                            if (n == cap) {
+                                Off *more = realloc(offs, (cap = cap ? cap * 2 : 128) * sizeof *more);
+                                if (!more) { bar_drop(it); bar_drop(one); continue; }
+                                offs = more;
+                            }
+                            size_t oid = pool_add(&pool, &pool_n, &pool_cap, id);
+                            size_t opr = pool_add(&pool, &pool_n, &pool_cap, target);
+                            size_t onm = pool_add(&pool, &pool_n, &pool_cap, name);
+                            if (oid != (size_t)-1 && opr != (size_t)-1 && onm != (size_t)-1
+                                && utf8_add(&utf8, &utf8_n, &utf8_cap, id, '\t')
+                                && utf8_add(&utf8, &utf8_n, &utf8_cap, name, '\t')
+                                && utf8_add(&utf8, &utf8_n, &utf8_cap, target, '\t')
+                                && utf8_add(&utf8, &utf8_n, &utf8_cap, args[0] ? L"1" : L"0", '\n')) {
+                                offs[n++] = (Off){ oid, opr, onm, args[0] != 0 };
+                            }
+                        }
+                        bar_drop(it);
                     }
-                    v[n++] = (App){ .id = copy(id), .program = copy(target), .name = copy(name), .borrowed = args[0] != 0 };
                 }
-                bar_drop(it);
+                bar_drop(one);
             }
-            bar_drop(one);
-            one = NULL;
+            got = 0;
         }
     }
     bar_drop(e);
     bar_drop(dir);
-    if (!v) return;
+    App *v = n ? malloc(n * sizeof *v) : NULL;
+    if (!v) { free(offs); free(pool); free(utf8); return; }
+    for (uint32_t i = 0; i < n; i++) v[i] = (App){ .id = pool + offs[i].id, .program = pool + offs[i].program, .name = pool + offs[i].name, .borrowed = offs[i].borrowed };
+    free(offs);
     AcquireSRWLockExclusive(&g_mu);
     App *old = g_apps;
-    uint32_t old_n = g_app_n;
+    wchar_t *old_pool = g_apps_pool;
+    char *old_utf8 = g_apps_utf8;
     g_apps = v;
+    g_apps_pool = pool;
+    g_apps_utf8 = utf8;
+    g_apps_utf8_n = utf8_n;
     g_app_n = n;
     ReleaseSRWLockExclusive(&g_mu);
-    forget_apps(old, old_n);
+    free(old);
+    free(old_pool);
+    free(old_utf8);
     g_listed = GetTickCount64();
     InterlockedIncrement(&g_list_rev);
     bar_changed();
@@ -612,6 +683,7 @@ static void forget_icons(void) {
     free(g_faces);
     g_faces = NULL;
     g_face_n = 0;
+    g_face_cap = 0;
     ReleaseSRWLockExclusive(&g_mu);
 }
 
@@ -720,19 +792,15 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case DO_PIN: toggle_pin((uint32_t)w); return 0;
     case DO_MOVE: move_task((uint32_t)w, (uint32_t)l); return 0;
     case DO_PIN_APP: pin_app((wchar_t *)w); free((void *)w); return 0;
-    case DO_LIST: if (!g_apps || GetTickCount64() - g_listed > 30000) list_apps(); return 0;
+    case DO_LIST:
+        if (!g_apps || GetTickCount64() - g_listed > 30000) list_apps();
+        else { InterlockedIncrement(&g_list_rev); bar_changed(); }
+        return 0;
     case DO_ICONS: find_icons(); return 0;
-    case DO_DROP: { // Start has closed: what it needed goes.
-        AcquireSRWLockExclusive(&g_mu);
-        App *old = g_apps;
-        uint32_t n = g_app_n;
-        g_apps = NULL;
-        g_app_n = 0;
-        ReleaseSRWLockExclusive(&g_mu);
-        forget_apps(old, n);
-        forget_icons();
+    case DO_DROP: { // Start has closed: trim excess icons and tidy the heap; keep the compact app list for 30 s.
+        if (g_face_n > 24) forget_icons();
         CoFreeUnusedLibrariesEx(0, 0);
-        bar_tidy();                               // Reading 200 apps leaves many holes.
+        bar_tidy();
         return 0;
     }
     default: return DefWindowProcW(h, m, w, l);
@@ -942,16 +1010,9 @@ void bar_find_open(uint32_t on) { (void)PostMessageW(g_me, on ? DO_LIST : DO_DRO
 
 // The installed apps as text: id, name, program and whether it is somebody else's (1) with tabs between, one to a line. Says how long that is.
 size_t bar_list(uint8_t *out, size_t cap) {
-    size_t n = 0;
     AcquireSRWLockShared(&g_mu);
-    for (uint32_t i = 0; i < g_app_n; i++) {
-        const wchar_t *part[4] = { g_apps[i].id, g_apps[i].name, g_apps[i].program, g_apps[i].borrowed ? L"1" : L"0" };
-        for (int k = 0; k < 4; k++) {
-            int len = part[k] ? (int)wcslen(part[k]) : 0, m = len ? WideCharToMultiByte(CP_UTF8, 0, part[k], len, NULL, 0, NULL, NULL) : 0;
-            if (n + (size_t)m + 1 <= cap) { if (m) (void)WideCharToMultiByte(CP_UTF8, 0, part[k], len, (char *)out + n, m, NULL, NULL); out[n + (size_t)m] = k < 3 ? '\t' : '\n'; }
-            n += (size_t)m + 1;
-        }
-    }
+    size_t n = g_apps_utf8 ? g_apps_utf8_n : 0;
+    if (n && n <= cap) memcpy(out, g_apps_utf8, n);
     ReleaseSRWLockShared(&g_mu);
     return n;
 }
@@ -963,17 +1024,30 @@ static bool wide_id(const uint8_t *s, size_t n, wchar_t out[KEY]) {
 }
 // big: as large as for the pinned apps in Start.
 void bar_want_icons(const uint8_t *ids, size_t len, uint32_t big) {
+    bool need_load = false;
     AcquireSRWLockExclusive(&g_mu);
-    if (!g_faces) g_faces = calloc(MAX_FACES, sizeof *g_faces);
-    for (size_t i = 0; g_faces && i < len && g_face_n < MAX_FACES;) {
+    for (size_t i = 0; i < len && g_face_n < MAX_FACES;) {
         const uint8_t *end = memchr(ids + i, '\n', len - i);
         size_t n = end ? (size_t)(end - ids) - i : len - i;
         wchar_t id[KEY];
-        if (wide_id(ids + i, n, id) && face_at(id, big != 0) == g_face_n) { g_faces[g_face_n].big = big != 0; (void)wcscpy_s(g_faces[g_face_n++].id, KEY, id); }
+        if (wide_id(ids + i, n, id) && face_at(id, big != 0) == g_face_n) {
+            if (g_face_n == g_face_cap) {
+                uint32_t next = g_face_cap ? g_face_cap * 2 : 16;
+                if (next > MAX_FACES) next = MAX_FACES;
+                Face *more = realloc(g_faces, next * sizeof *more);
+                if (!more) break;
+                memset(more + g_face_cap, 0, (next - g_face_cap) * sizeof *more);
+                g_faces = more;
+                g_face_cap = next;
+            }
+            g_faces[g_face_n].big = big != 0;
+            (void)wcscpy_s(g_faces[g_face_n++].id, KEY, id);
+            need_load = true;
+        }
         i += n + 1;
     }
     ReleaseSRWLockExclusive(&g_mu);
-    (void)PostMessageW(g_me, DO_ICONS, 0, 0);
+    if (need_load) (void)PostMessageW(g_me, DO_ICONS, 0, 0);
 }
 // Its side, or 0 while it isn't there.
 uint32_t bar_icon(const uint8_t *s, size_t len, uint32_t big, uint8_t *px, size_t cap) {

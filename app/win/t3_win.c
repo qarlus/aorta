@@ -38,6 +38,29 @@ static uint32_t g_peers;
 static volatile LONG g_want;                      // 0 nobody looks, 1 only the bar, 2 the panel
 static HANDLE g_here, g_far;
 static Peer *g_peer;                              // Belongs to the thread of the servers
+static BCRYPT_KEY_HANDLE g_peer_key[PEERS];       // Cached P256 handles, owned by look_far
+static uint64_t g_far_hash[PEERS];
+static size_t g_far_len[PEERS];
+static int64_t g_far_at[PEERS];
+static char g_far_etag[PEERS][128];
+static bool g_far_more[PEERS];
+
+static void drop_peer_key(uint32_t i) {
+    if (i < PEERS && g_peer_key[i]) { (void)BCryptDestroyKey(g_peer_key[i]); g_peer_key[i] = NULL; }
+}
+static BCRYPT_KEY_HANDLE peer_key(uint32_t i) {
+    if (i >= PEERS) return NULL;
+    if (!g_peer_key[i]) {
+        (void)BCryptImportKeyPair(BCRYPT_ECDSA_P256_ALG_HANDLE, NULL, BCRYPT_ECCPRIVATE_BLOB, &g_peer_key[i], (PUCHAR)g_peer[i].key, sizeof g_peer[i].key, 0);
+    }
+    return g_peer_key[i];
+}
+static uint64_t fnv64(const void *p, size_t n) {
+    const uint8_t *b = (const uint8_t *)p;
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (size_t i = 0; i < n; i++) h = (h ^ b[i]) * 0x100000001b3ull;
+    return h;
+}
 
 static bool nobody(void) {
     LASTINPUTINFO in = { .cbSize = sizeof in };
@@ -227,32 +250,33 @@ static bool new_key(uint8_t out[sizeof(BCRYPT_ECCKEY_BLOB) + 96]) {
     return ok;
 }
 // The headers that prove a request comes from here, at the end of `head`.
-static bool prove(const Peer *p, const char *method, const char *url, const char *token, char *head, size_t cap) {
+static bool prove(const Peer *p, BCRYPT_KEY_HANDLE cached_k, const char *method, const char *url, const char *token, char *head, size_t cap) {
     static const char k_hex[] = "0123456789abcdef";
     uint8_t chance[16], sig[64], hash[32], ath[32];
     char once[33] = "", said[2048], letters[100];
-    BCRYPT_KEY_HANDLE k = NULL;
+    BCRYPT_KEY_HANDLE k = cached_k;
     ULONG got = 0;
     if (BCryptGenRandom(NULL, chance, sizeof chance, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0 || (token && !sum(token, strlen(token), ath))) return false;
     for (int i = 0; i < 16; i++) { once[2 * i] = k_hex[chance[i] >> 4]; once[2 * i + 1] = k_hex[chance[i] & 15]; }
     size_t n = aorta_t3_proof(TEXT_OF(method), TEXT_OF(url), p->key + sizeof(BCRYPT_ECCKEY_BLOB), 64, TEXT_OF(once), bar_now_s(), ath, token ? 32 : 0, (uint8_t *)said, sizeof said - 1);
     said[n] = 0;
-    if (n == 0 || !sum(said, n, hash) || BCryptImportKeyPair(BCRYPT_ECDSA_P256_ALG_HANDLE, NULL, BCRYPT_ECCPRIVATE_BLOB, &k, (PUCHAR)p->key, sizeof p->key, 0) != 0) return false;
+    if (n == 0 || !sum(said, n, hash)) return false;
+    if (!k && BCryptImportKeyPair(BCRYPT_ECDSA_P256_ALG_HANDLE, NULL, BCRYPT_ECCPRIVATE_BLOB, &k, (PUCHAR)p->key, sizeof p->key, 0) != 0) return false;
     bool ok = BCryptSignHash(k, NULL, hash, sizeof hash, sig, sizeof sig, &got, 0) == 0 && got == sizeof sig;
-    (void)BCryptDestroyKey(k);
+    if (!cached_k) (void)BCryptDestroyKey(k);
     letters[ok ? aorta_t3_letters(sig, sizeof sig, (uint8_t *)letters, sizeof letters - 1) : 0] = 0;
     size_t at = strlen(head);
     return ok && _snprintf_s(head + at, cap - at, _TRUNCATE, token ? "DPoP: %s.%s\r\nAuthorization: DPoP %s\r\n" : "DPoP: %s.%s\r\n", said, letters, token) > 0;
 }
 // The answer, to be freed, and its number. 0: nobody answered.
-int bar_web(const char *method, const char *url, const char *head, const char *body, char **answer, size_t *len) {
+static int bar_web_ex(const char *method, const char *url, const char *head, const char *body, char *etag, size_t etag_cap, char **answer, size_t *len) {
     static HINTERNET volatile g_web;
     HINTERNET s = g_web;
-    wchar_t at[400], host[256], verb[8];
+    wchar_t at[400], host[256], verb[8], wbuf[1024];
     URL_COMPONENTS u = { .dwStructSize = sizeof u, .lpszHostName = host, .dwHostNameLength = ARRAYSIZE(host), .dwUrlPathLength = (DWORD)-1 };
     HINTERNET c = NULL, r = NULL;
     DWORD code = 0, n = sizeof code, got = 0, never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER, packed = WINHTTP_DECOMPRESSION_FLAG_ALL;
-    size_t cap = 65536;
+    size_t cap = 16384;
     *answer = NULL;
     *len = 0;
     if (!s) {
@@ -266,35 +290,53 @@ int bar_web(const char *method, const char *url, const char *head, const char *b
     if (!s || swprintf_s(at, ARRAYSIZE(at), L"%hs", url) < 0 || !WinHttpCrackUrl(at, 0, 0, &u)) return 0;
     (void)swprintf_s(verb, ARRAYSIZE(verb), L"%hs", method);
     size_t hn = strlen(head) + 1;
-    wchar_t *wide = calloc(hn, sizeof *wide);
-    if (wide) (void)MultiByteToWideChar(CP_UTF8, 0, head, -1, wide, (int)hn);
+    wchar_t *wide = hn <= ARRAYSIZE(wbuf) ? wbuf : calloc(hn, sizeof *wide);
+    if (wide) {
+        if (hn <= ARRAYSIZE(wbuf)) wide[0] = 0;
+        (void)MultiByteToWideChar(CP_UTF8, 0, head, -1, wide, (int)hn);
+    }
     c = WinHttpConnect(s, host, u.nPort, 0);
     if (c && wide) r = WinHttpOpenRequest(c, verb, u.lpszUrlPath, NULL, NULL, NULL, u.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0);
     DWORD bn = body ? (DWORD)strlen(body) : 0;
     // What proves who we are goes to this address and nowhere else.
     if (r && WinHttpSetOption(r, WINHTTP_OPTION_REDIRECT_POLICY, &never, sizeof never) && WinHttpSendRequest(r, hn > 1 ? wide : NULL, hn > 1 ? (DWORD)-1 : 0, (void *)body, bn, bn, 0) && WinHttpReceiveResponse(r, NULL)
         && WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, NULL, &code, &n, NULL)) {
-        char *t = malloc(cap);
-        bool whole = false;
-        while (t) {
-            if (*len == cap) {
-                char *more = cap < MOST ? realloc(t, cap * 2) : NULL;
-                if (!more) break;
-                t = more;
-                cap *= 2;
+        if (code == 200 && etag && etag_cap > 1) {
+            wchar_t we[128];
+            DWORD wlen = sizeof we;
+            if (WinHttpQueryHeaders(r, WINHTTP_QUERY_ETAG, NULL, we, &wlen, NULL)) {
+                int m = WideCharToMultiByte(CP_UTF8, 0, we, -1, etag, (int)etag_cap, NULL, NULL);
+                if (m <= 0) etag[0] = 0;
+            } else {
+                etag[0] = 0;
             }
-            if (!WinHttpReadData(r, t + *len, (DWORD)(cap - *len), &got)) break;
-            if (got == 0) { whole = true; break; }
-            *len += got;
         }
-        *answer = t;
-        if (!whole) code = 0;                     // Half an answer is none.
+        if (code != 304) {
+            char *t = malloc(cap);
+            bool whole = false;
+            while (t) {
+                if (*len == cap) {
+                    char *more = cap < MOST ? realloc(t, cap * 2) : NULL;
+                    if (!more) break;
+                    t = more;
+                    cap *= 2;
+                }
+                if (!WinHttpReadData(r, t + *len, (DWORD)(cap - *len), &got)) break;
+                if (got == 0) { whole = true; break; }
+                *len += got;
+            }
+            *answer = t;
+            if (!whole) code = 0;                 // Half an answer is none.
+        }
     }
     if (r) (void)WinHttpCloseHandle(r);
     if (c) (void)WinHttpCloseHandle(c);
     if (wide) SecureZeroMemory(wide, hn * sizeof *wide);
-    free(wide);
+    if (wide != wbuf) free(wide);
     return (int)code;
+}
+int bar_web(const char *method, const char *url, const char *head, const char *body, char **answer, size_t *len) {
+    return bar_web_ex(method, url, head, body, NULL, 0, answer, len);
 }
 static bool refused(int code) { return code >= 400 && code < 500 && code != 408 && code != 429; }
 // Trades a code or an old token for a token. Gives the number of the answer, 200 only for one that is any good.
@@ -305,7 +347,7 @@ static int trade(Peer *p, bool first, const char *what) {
     int code = 0;
     (void)_snprintf_s(url, sizeof url, _TRUNCATE, "%soauth/token", p->address);
     form[aorta_t3_form(first, TEXT_OF(what), (uint8_t *)form, sizeof form - 1)] = 0;
-    if (form[0] && prove(p, "POST", url, NULL, head, sizeof head)) code = bar_web("POST", url, head, form, &t, &n);
+    if (form[0] && prove(p, NULL, "POST", url, NULL, head, sizeof head)) code = bar_web("POST", url, head, form, &t, &n);
     if (code == 200) {
         int64_t until = 0;
         static char token[TOKEN];
@@ -369,7 +411,14 @@ static uint32_t pair(void) {
         else if (new_key(p->key)) {
             int got = trade(p, true, code);
             did = got == 200 ? L_DONE : refused(got) ? L_REFUSED : L_SILENT;
-            if (did == L_DONE) { g_peer[at] = *p; if (at == g_peers) g_peers++; keep(); show_peers(); }
+            if (did == L_DONE) {
+                drop_peer_key(at);
+                g_far_hash[at] = 0; g_far_len[at] = 0; g_far_at[at] = 0; g_far_etag[at][0] = 0;
+                g_peer[at] = *p;
+                if (at == g_peers) g_peers++;
+                keep();
+                show_peers();
+            }
         }
     }
     SecureZeroMemory(link, sizeof link);
@@ -415,7 +464,7 @@ static bool read_lists(uint32_t peer) {
         (void)strcpy_s(head, sizeof head, "x-t3-orchestration-protocol: 2\r\n");
         (void)_snprintf_s(url, sizeof url, _TRUNCATE, "%s%s", p->address, path);
         (void)_snprintf_s(full, sizeof full, _TRUNCATE, "%s?deferWork=1", url);
-        int code = prove(p, "GET", url, p->token, head, sizeof head) ? bar_web("GET", full, head, NULL, &t, &len) : 0;
+        int code = prove(p, peer_key(peer), "GET", url, p->token, head, sizeof head) ? bar_web("GET", full, head, NULL, &t, &len) : 0;
         SecureZeroMemory(head, sizeof head);
         size_t n = code == 200 ? aorta_t3_tasks((const uint8_t *)t, len, list, sizeof list) : 0;
         free(t);
@@ -451,8 +500,9 @@ size_t bar_t3_tasks(BarTasks *from, uint8_t *out, size_t cap) {
     return n + 1;
 }
 
-static uint32_t read_far(Peer *p, uint32_t site, BarAgent rows[ROWS], uint32_t *n) {
+static uint32_t read_far(uint32_t peer, Peer *p, uint32_t site, BarAgent rows[ROWS], uint32_t *n, bool *unchanged) {
     bool fresh = false;
+    *unchanged = false;
     for (int turn = 0; turn < 2; turn++) {
         if (p->until - bar_now_s() < 300 || turn) {
             if (fresh) break;
@@ -467,15 +517,33 @@ static uint32_t read_far(Peer *p, uint32_t site, BarAgent rows[ROWS], uint32_t *
         char url[300], full[400], *t = NULL;
         size_t len = 0;
         static char head[TOKEN + 4096];
-        (void)strcpy_s(head, sizeof head, "x-t3-orchestration-protocol: 2\r\n");
+        int64_t now_s = bar_now_s();
+        bool warm = !g_far_more[peer] && g_site[site].state == T_TOLD && now_s - g_far_at[peer] < 60;
+        if (warm && g_far_etag[peer][0]) (void)_snprintf_s(head, sizeof head, _TRUNCATE, "x-t3-orchestration-protocol: 2\r\nIf-None-Match: %s\r\n", g_far_etag[peer]);
+        else (void)strcpy_s(head, sizeof head, "x-t3-orchestration-protocol: 2\r\n");
         (void)_snprintf_s(url, sizeof url, _TRUNCATE, "%sapi/orchestration/shell", p->address);
         (void)_snprintf_s(full, sizeof full, _TRUNCATE, "%s?omitIdleSubagents=1&omitOlderSettled=1", url);
-        int code = prove(p, "GET", url, p->token, head, sizeof head) ? bar_web("GET", full, head, NULL, &t, &len) : 0;
+        int code = prove(p, peer_key(peer), "GET", url, p->token, head, sizeof head) ? bar_web_ex("GET", full, head, NULL, g_far_etag[peer], sizeof g_far_etag[peer], &t, &len) : 0;
         SecureZeroMemory(head, sizeof head);
-        size_t got = code == 200 ? aorta_t3_threads((const uint8_t *)t, len, bar_now_s(), site, rows, ROWS) : 0;
-        g_overs = code == 200 && got <= ROWS ? (uint32_t)aorta_t3_results((const uint8_t *)t, len, bar_now_s(), g_over, RESULTS) : 0;
+        if (code == 304) { g_overs = 0; *unchanged = true; return T_TOLD; }
+        if (code == 200) {
+            uint64_t h = fnv64(t, len);
+            if (warm && g_far_len[peer] == len && g_far_hash[peer] == h) {
+                free(t);
+                g_overs = 0;
+                *unchanged = true;
+                return T_TOLD;
+            }
+            size_t got = aorta_t3_threads((const uint8_t *)t, len, now_s, site, rows, ROWS);
+            g_overs = got <= ROWS ? (uint32_t)aorta_t3_results((const uint8_t *)t, len, now_s, g_over, RESULTS) : 0;
+            free(t);
+            if (got <= ROWS) { g_far_hash[peer] = h; g_far_len[peer] = len; g_far_at[peer] = now_s; }
+            else { g_far_hash[peer] = 0; g_far_len[peer] = 0; g_far_at[peer] = 0; }
+            *n = got > ROWS ? 0 : (uint32_t)got;
+            return got > ROWS ? T_NEW : T_TOLD;
+        }
         free(t);
-        if (code == 200) { *n = got > ROWS ? 0 : (uint32_t)got; return got > ROWS ? T_NEW : T_TOLD; }
+        g_overs = 0;
         // The clocks may differ about when the token runs out.
         if (code != 401) return code == 403 ? T_ENDED : refused(code) ? T_NEW : T_SILENT;
     }
@@ -498,7 +566,21 @@ static DWORD WINAPI look_far(void *arg) {
         g_drop[0] = 0;
         ReleaseSRWLockExclusive(&g_mu);
         if (drop[0]) {
-            for (uint32_t i = 0; i < g_peers; i++) if (strcmp(g_peer[i].id, drop) == 0) { memmove(g_peer + i, g_peer + i + 1, (g_peers - i) * sizeof *g_peer); g_peers--; break; }
+            for (uint32_t i = 0; i < g_peers; i++) if (strcmp(g_peer[i].id, drop) == 0) {
+                drop_peer_key(i);
+                memmove(g_peer + i, g_peer + i + 1, (g_peers - i) * sizeof *g_peer);
+                if (i + 1 < PEERS) {
+                    memmove(g_peer_key + i, g_peer_key + i + 1, (PEERS - 1 - i) * sizeof *g_peer_key);
+                    memmove(g_far_hash + i, g_far_hash + i + 1, (PEERS - 1 - i) * sizeof *g_far_hash);
+                    memmove(g_far_len + i, g_far_len + i + 1, (PEERS - 1 - i) * sizeof *g_far_len);
+                    memmove(g_far_at + i, g_far_at + i + 1, (PEERS - 1 - i) * sizeof *g_far_at);
+                    memmove(g_far_etag + i, g_far_etag + i + 1, (PEERS - 1 - i) * sizeof g_far_etag[0]);
+                    memmove(g_far_more + i, g_far_more + i + 1, (PEERS - 1 - i) * sizeof *g_far_more);
+                }
+                g_peers--;
+                g_peer_key[g_peers] = NULL; g_far_hash[g_peers] = 0; g_far_len[g_peers] = 0; g_far_at[g_peers] = 0; g_far_etag[g_peers][0] = 0; g_far_more[g_peers] = false;
+                break;
+            }
             SecureZeroMemory(g_peer + g_peers, sizeof *g_peer);
             keep();
             show_peers();
@@ -519,12 +601,14 @@ static DWORD WINAPI look_far(void *arg) {
         for (uint32_t i = 0; want && i < g_peers; i++) {
             if (due[i] <= GetTickCount64()) {
                 uint32_t n = 0;
+                bool unchanged = false;
                 memset(rows, 0, ROWS * sizeof *rows);
-                uint32_t state = read_far(&g_peer[i], i + 1, rows, &n);
+                uint32_t state = read_far(i, &g_peer[i], i + 1, rows, &n, &unchanged);
                 failed[i] = state == T_SILENT ? failed[i] + 1 : 0;
                 // Once may be a hiccup.
-                if (state != T_SILENT || failed[i] > 1 || g_site[i + 1].state == T_NONE) tell(i + 1, state, rows, n);
-                bool more = state == T_TOLD && read_lists(i);
+                if (!unchanged && (state != T_SILENT || failed[i] > 1 || g_site[i + 1].state == T_NONE)) tell(i + 1, state, rows, n);
+                bool more = !unchanged && state == T_TOLD && read_lists(i);
+                g_far_more[i] = more;
                 due[i] = GetTickCount64() + (more ? 1500 : state == T_TOLD ? want == 2 ? OPEN_MS : nobody() ? IDLE_FAR_MS : FAR_MS : state == T_SILENT ? failed[i] > 1 ? FAIL_MS : OPEN_MS : IDLE_MS);
             }
             if (due[i] < next) next = due[i];

@@ -15,8 +15,8 @@ Package {
             include_dirs: ["win"]
             c_flags: ["-std=c23", "-Oz", "-DUNICODE", "-D_UNICODE"]
             libs: ["user32", "kernel32", "gdi32", "ole32", "shell32", "runtimeobject", "delayimp", "advapi32", "version", "powrprof", "dwmapi", "propsys", "shlwapi", "crypt32", "wlanapi", "cfgmgr32", "oleaut32", "taskschd", "secur32", "winhttp", "bcrypt", "winsqlite3", "ws2_32", "pdh", "iphlpapi", "wtsapi32", "dxgi", "rstrtmgr", "dxva2"]
-            // Painted on the CPU, the bar never touches Direct3D or DirectComposition: load them on first use.
-            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS", "-Wl,/DELAYLOAD:d3d12.dll", "-Wl,/DELAYLOAD:dxgi.dll", "-Wl,/DELAYLOAD:dcomp.dll", "-Wl,/DELAYLOAD:shell32.dll", "-Wl,/DELAYLOAD:version.dll", "-Wl,/DELAYLOAD:powrprof.dll", "-Wl,/DELAYLOAD:propsys.dll", "-Wl,/DELAYLOAD:shlwapi.dll", "-Wl,/DELAYLOAD:crypt32.dll", "-Wl,/DELAYLOAD:wlanapi.dll", "-Wl,/DELAYLOAD:cfgmgr32.dll", "-Wl,/DELAYLOAD:secur32.dll", "-Wl,/DELAYLOAD:winhttp.dll", "-Wl,/DELAYLOAD:bcrypt.dll", "-Wl,/DELAYLOAD:winsqlite3.dll", "-Wl,/DELAYLOAD:ws2_32.dll", "-Wl,/DELAYLOAD:pdh.dll", "-Wl,/DELAYLOAD:iphlpapi.dll", "-Wl,/DELAYLOAD:wtsapi32.dll", "-Wl,/DELAYLOAD:rstrtmgr.dll", "-Wl,/DELAYLOAD:dxva2.dll"]
+            // Painted on the CPU, the bar never touches Direct3D or DirectComposition.
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS", "-Wl,/DELAYLOAD:dxgi.dll", "-Wl,/DELAYLOAD:shell32.dll", "-Wl,/DELAYLOAD:version.dll", "-Wl,/DELAYLOAD:powrprof.dll", "-Wl,/DELAYLOAD:propsys.dll", "-Wl,/DELAYLOAD:shlwapi.dll", "-Wl,/DELAYLOAD:crypt32.dll", "-Wl,/DELAYLOAD:wlanapi.dll", "-Wl,/DELAYLOAD:cfgmgr32.dll", "-Wl,/DELAYLOAD:secur32.dll", "-Wl,/DELAYLOAD:winhttp.dll", "-Wl,/DELAYLOAD:bcrypt.dll", "-Wl,/DELAYLOAD:winsqlite3.dll", "-Wl,/DELAYLOAD:ws2_32.dll", "-Wl,/DELAYLOAD:pdh.dll", "-Wl,/DELAYLOAD:iphlpapi.dll", "-Wl,/DELAYLOAD:wtsapi32.dll", "-Wl,/DELAYLOAD:rstrtmgr.dll", "-Wl,/DELAYLOAD:dxva2.dll"]
         }
     }
 }

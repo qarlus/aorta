@@ -461,7 +461,7 @@ pub fn main() -> u8 {
             }
             s.safe_stale = false
             if s.tidy_at != 0 && User32.ticks() > s.tidy_at && !s.tall && s.open == .None && s.hover == 0u32 && s.drag == 0u32 {
-                if slim(mut r, s.wide) { s.tidy_at = 0; Sys.tidy() }
+                if slim(mut r, s.wide) { s.tidy_at = 0; let _ = std.mem.trim_heap(); Sys.tidy() }
             }
             r.set_idle_wait_ms(next_wait_ms(s))
         }

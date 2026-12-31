@@ -48,8 +48,8 @@ Copy-Item -Recurse (Join-Path $root 'app') $app
 $env:BLOOD_CC = $clang
 $env:BLOOD_TOOLCHAIN = 'local'
 # The linker reads this: a list of what is where in the program, for `tools\where.ps1`.
-$env:_LINK_ = '/MAP:"{0}"' -f [IO.Path]::ChangeExtension($Out, '.map')
+$env:_LINK_ = '/OPT:REF /OPT:ICF /MAP:"{0}"' -f [IO.Path]::ChangeExtension($Out, '.map')
 Push-Location $Blood
-try { & $compiler build aorta.main --opt=z -o $Out } finally { Pop-Location }
+try { & $compiler build aorta.main --opt=z --lto=full -o $Out } finally { Pop-Location }
 if ($LASTEXITCODE) { throw 'The build failed.' }
 "Built $Out"

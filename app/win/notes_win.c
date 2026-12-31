@@ -383,21 +383,23 @@ static bool look_there(uint32_t *ids, uint32_t *count) {
 }
 
 static bool refresh(const uint32_t *ids, uint32_t count) {
-    static Note next[MAX_NOTES];
+    uint32_t cap = count < MAX_NOTES ? count : MAX_NOTES;
+    Note *next = cap ? calloc(cap, sizeof *next) : NULL;
+    if (cap && !next) return false;
     // Once Windows forgets one so do we: a later one may get its number.
     uint32_t kept = 0;
     for (uint32_t i = 0; i < g_gone_n; i++) for (uint32_t k = 0; k < count; k++) if (ids[k] == g_gone[i]) { g_gone[kept++] = g_gone[i]; break; }
     g_gone_n = kept;
     uint32_t n = 0, missing = 0;
     void *db = open_list();
-    if (!db) return false;
-    for (uint32_t i = 0; i < count && n < MAX_NOTES; i++) {
+    if (!db) { free(next); return false; }
+    for (uint32_t i = 0; i < count && n < cap; i++) {
         if (is_gone(ids[i])) continue;
         memset(&next[n], 0, sizeof next[n]);
         if (read_note(db, ids[i], &next[n])) n++; else missing++;
     }
     (void)q.close(db);
-    qsort(next, n, sizeof *next, newest_first);
+    if (n > 1) qsort(next, n, sizeof *next, newest_first);
     for (uint32_t i = 0; i < n; i++) {
         uint32_t from = MAX_NOTES;
         for (uint32_t k = 0; k < i && from == MAX_NOTES; k++) if (_wcsicmp(next[k].app, next[i].app) == 0) from = k;
@@ -430,6 +432,7 @@ static bool refresh(const uint32_t *ids, uint32_t count) {
     ReleaseSRWLockExclusive(&g_mu);
     if (same) for (uint32_t i = 0; i < n; i++) free(next[i].px);
     else bar_changed();
+    free(next);
     return missing == 0;
 }
 
