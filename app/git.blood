@@ -1,0 +1,341 @@
+/// What GitHub knows of the user: commits by day, the last of them, and open pull requests. `win/git_win.c` runs the user's own `gh`
+/// with what is put together here and hands back what it said, on a thread of its own. Everything asked for here only reads.
+namespace aorta
+
+/// Days that are shown: eighteen weeks.
+const GIT_DAYS: u64 = 126
+const GIT_COMMITS: u64 = 6
+const GIT_PULLS: u64 = 3
+
+/// Same layouts as `BarCommit`, `BarPull` and `BarGit` in `win/bar_win.h`. `at`: seconds since 1970.
+@repr(C) @derive(Copy)
+pub struct GitCommit { at: i64 = 0, text: [u8; 160] = [0u8; 160], repo: [u8; 104] = [0u8; 104], oid: [u8; 48] = [0u8; 48] }
+/// `asked`: it waits for the user's review. `word`: one of `PULL_`.
+@repr(C) @derive(Copy)
+pub struct GitPull { asked: u32 = 0, word: u32 = 0, number: u32 = 0, spare: u32 = 0, text: [u8; 160] = [0u8; 160], repo: [u8; 104] = [0u8; 104] }
+/// `day`: the last of `days`, counted from 1970 on the clock here, and `days[k]` is k days before it. `own`: commits in private
+/// repositories, by day modulo `GIT_DAYS`. `from`: what is asked for now begins there. `whole`: the calendar has the private ones already.
+@repr(C) @derive(Copy)
+pub struct Git {
+    asked: i64 = 0, day: i64 = 0, from: i64 = 0
+    state: u32 = 0, whole: u32 = 0, n: u32 = 0, pulls: u32 = 0, open: u32 = 0, waiting: u32 = 0
+    days: [u32; 126] = [0u32; 126], own: [u32; 126] = [0u32; 126]
+    id: [u8; 64] = [0u8; 64]
+    commit: [GitCommit; 6] = [GitCommit {}; 6]
+    pull: [GitPull; 3] = [GitPull {}; 3]
+}
+/// `Git.state`. Same numbers as in `win/git_win.c`.
+const GH_TOLD: u32 = 1
+const GH_MISSING: u32 = 2
+const GH_OUT: u32 = 3
+const GH_SILENT: u32 = 4
+
+const PULL_OPEN: u32 = 0
+const PULL_REVIEW: u32 = 1
+const PULL_FAILED: u32 = 2
+const PULL_CHANGES: u32 = 3
+const PULL_DRAFT: u32 = 4
+const PULL_RUNNING: u32 = 5
+const PULL_APPROVED: u32 = 6
+const PULL_WORDS: [str; 7] = ["Open", "Review", "Failing", "Changes", "Draft", "Checking", "Approved"]
+
+// ---- Asking ----
+
+const GIT_ONE: str = "query{viewer{id contributionsCollection{restrictedContributionsCount commitContributionsByRepository(maxRepositories:100){repository{isPrivate}} contributionCalendar{weeks{contributionDays{date contributionCount}}}}}}"
+const GIT_HISTORY: str = "author:{id:$$id},since:$$since){pageInfo{hasNextPage endCursor} nodes{committedDate messageHeadline oid}}"
+const GIT_PULL: str = "{issueCount nodes{... on PullRequest{title number isDraft reviewDecision repository{nameWithOwner} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}"
+/// Whose repositories: the user's own, those they work on with others, and those of their organizations.
+const GIT_WHOSE: str = "[OWNER,COLLABORATOR,ORGANIZATION_MEMBER]"
+
+/// The question as `gh` takes it. 0: who the user is and their calendar. 1: commits and pull requests. 2: more commits of the
+/// repository in `next`, which is its id, a space, and the place to go on from.
+fn git_say(step: u32, g: Git, next: str) -> Option<str> {
+    let api = "api graphql --hostname github.com -f"
+    if step == 0u32 { return .Some("${api} \"query=${GIT_ONE}\"") }
+    let who = "-f \"id=${name_of(g.id)}\" -f \"since=${rfc_of(g.from)}\""
+    if step == 1u32 {
+        let repos = "repositories(first:40,affiliations:${GIT_WHOSE},ownerAffiliations:${GIT_WHOSE},orderBy:{field:PUSHED_AT,direction:DESC}){nodes{id nameWithOwner isPrivate isFork defaultBranchRef{target{... on Commit{history(first:100,${GIT_HISTORY}}}}}}"
+        let query = "query($$id:ID!,$$since:GitTimestamp!,$$mine:String!,$$asked:String!){viewer{${repos}} mine:search(first:3,type:ISSUE,query:$$mine)${GIT_PULL} asked:search(first:3,type:ISSUE,query:$$asked)${GIT_PULL}}"
+        return .Some("${api} \"query=${query}\" ${who} -f \"mine=is:pr is:open author:@me archived:false sort:updated\" -f \"asked=is:pr is:open review-requested:@me archived:false sort:updated\"")
+    }
+    let at = next.find(" ") catch { _ => return .None }
+    let query = "query($$id:ID!,$$since:GitTimestamp!,$$repo:ID!,$$after:String!){node(id:$$repo){... on Repository{id nameWithOwner isPrivate isFork defaultBranchRef{target{... on Commit{history(first:100,after:$$after,${GIT_HISTORY}}}}}}}"
+    .Some("${api} \"query=${query}\" ${who} -f \"repo=${next[0..at]}\" -f \"after=${next[at + 1..next.len()]}\"")
+}
+/// It goes into a command line, between double quotes.
+fn git_plain(t: str) -> bool {
+    let b = std.bytes.of_str(t)
+    if b.len() == 0 { return false }
+    for x in b { if !harmless(x) && x != '=' && x != '+' && x != '/' && x != ' ' && x != ':' { return false } }
+    true
+}
+/// A name like "ada/shop", for an address.
+fn git_repo(t: str) -> bool {
+    let b = std.bytes.of_str(t)
+    if b.len() < 3 || b.len() > 100 { return false }
+    let cuts: u64 = 0
+    for x in b { if x == '/' { cuts += 1 } else if !harmless(x) { return false } }
+    cuts == 1
+}
+
+// ---- Days ----
+
+fn two_of(n: i64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
+/// Year, month and day of a day counted from 1970.
+fn date_from(day: i64) -> [i64; 3] {
+    let z = day + 719468
+    let era = z / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    [yoe + era * 400 + (if m <= 2 { 1i64 } else { 0i64 }), m, doy - (153 * mp + 2) / 5 + 1]
+}
+fn day_from(y: i64, m: i64, d: i64) -> i64 {
+    let yy = if m <= 2 { y - 1 } else { y }
+    let era = yy / 400
+    let yoe = yy - era * 400
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1
+    era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
+}
+fn rfc_of(at: i64) -> str {
+    let d = date_from(at / 86400)
+    let t = at % 86400
+    "${d[0]}-${two_of(d[1])}-${two_of(d[2])}T${two_of(t / 3600)}:${two_of(t / 60 % 60)}:${two_of(t % 60)}Z"
+}
+/// How many there were `ago` days before `today`, also when the last answer is from an earlier day.
+fn git_on(g: Git, today: i64, ago: u64) -> u32 {
+    let k = ago.to_i64() - (today - g.day)
+    if k < 0 || k >= GIT_DAYS.to_i64() { return 0u32 }
+    g.days[k.to_u64()] + (if g.whole != 0u32 { 0u32 } else { g.own[((g.day - k) % GIT_DAYS.to_i64()).to_u64()] })
+}
+/// How strong each day is, 0 to 4: by how many of the days with commits had fewer, so that one wild day doesn't make all others pale.
+fn git_levels(g: Git, today: i64) -> [u8; 126] {
+    let out: [u8; 126] = [0u8; 126]
+    let all: [u32; 126] = [0u32; 126]
+    let n: u32 = 0
+    for k in 0..GIT_DAYS { all[k] = git_on(g, today, k); if all[k] > 0u32 { n += 1u32 } }
+    for k in 0..GIT_DAYS {
+        if all[k] == 0u32 { continue }
+        let upto: u32 = 0
+        for x in all { if x > 0u32 && x <= all[k] { upto += 1u32 } }
+        out[k] = ((upto * 4u32 + n - 1u32) / n).to_u8()
+    }
+    out
+}
+
+// ---- Reading ----
+
+fn git_in(c: std.json.Cursor, path: [str]) -> Option<std.json.Cursor> {
+    let at = part_of(c, path[0]) ?? return .None
+    for i in 1..path.len() { at = part_of(at, path[i]) ?? return .None }
+    .Some(at)
+}
+/// Begins a look: who the user is, and what GitHub's calendar says.
+fn git_first(mut g: Git, text: [u8], now: i64, ahead: i64) {
+    let v = git_in(std.json.Cursor.new(text), ["data", "viewer"]) ?? return
+    let id = text_in(v, "id")
+    if !git_plain(id) || id.len() > 60 { return }
+    let all = part_of(v, "contributionsCollection") ?? return
+    let weeks = git_in(all, ["contributionCalendar", "weeks"]) ?? return
+    let today = (now + ahead) / 86400
+    // Once a day everything, later on only the last week.
+    let back: i64 = if g.day == today && name_of(g.id) == id { 7 } else { GIT_DAYS.to_i64() - 1 }
+    g.day = today
+    g.from = (today - back) * 86400 - ahead
+    for k in 0..back + 1 { g.own[((today - k) % GIT_DAYS.to_i64()).to_u64()] = 0u32 }
+    let kept: u64 = 0
+    for i in 0..g.n.to_u64() { if g.commit[i].at < g.from && back == 7 { g.commit[kept] = g.commit[i]; kept += 1 } }
+    g.n = kept.to_u32()
+    put(mut g.id, id)
+    g.days = [0u32; 126]
+    // It leaves private work out unless `gh` was signed in with the right to see it.
+    g.whole = flag((number_in(all, "restrictedContributionsCount") ?? 0.0) > 0.0)
+    if part_of(all, "commitContributionsByRepository") is .Some(found) {
+        let rs = found
+        loop {
+            let r = (rs.next_elem() catch { _ => .None }) ?? break
+            if part_of(r, "repository") is .Some(one) { if yes(one, "isPrivate") { g.whole = 1u32 } }
+        }
+    }
+    loop {
+        let w = (weeks.next_elem() catch { _ => .None }) ?? break
+        let ds = part_of(w, "contributionDays") ?? continue
+        loop {
+            let d = (ds.next_elem() catch { _ => .None }) ?? break
+            let (y, a) = digits(std.bytes.of_str(text_in(d, "date")), 0)
+            let b = std.bytes.of_str(text_in(d, "date"))
+            if a != 4 || b.len() != 10 { continue }
+            let k = today - day_from(y, digits(b, 5).0, digits(b, 8).0)
+            if k >= 0 && k < GIT_DAYS.to_i64() { g.days[k.to_u64()] = (number_in(d, "contributionCount") ?? 0.0).to_u32() }
+        }
+    }
+    g.state = GH_TOLD
+}
+/// The commits of one repository. Gives the line for `git_say` if there are more of them that have to be counted.
+fn git_repo_in(mut g: Git, r: std.json.Cursor, ahead: i64) -> str {
+    let name = text_in(r, "nameWithOwner")
+    let counts = g.whole == 0u32 && yes(r, "isPrivate") && !yes(r, "isFork")
+    // One without a single commit has no branch.
+    let h = git_in(r, ["defaultBranchRef", "target", "history"]) ?? return ""
+    if part_of(h, "nodes") is .Some(found) {
+        let cs = found
+        loop {
+            let c = (cs.next_elem() catch { _ => .None }) ?? break
+            let at = time_in(c, "committedDate")
+            if at < g.from { continue }
+            let k = g.day - (at + ahead) / 86400
+            if counts && k >= 0 && k < GIT_DAYS.to_i64() { g.own[((g.day - k) % GIT_DAYS.to_i64()).to_u64()] += 1u32 }
+            git_keep(mut g, at, name, one_line(text_in(c, "messageHeadline")), text_in(c, "oid"))
+        }
+    }
+    let p = part_of(h, "pageInfo") ?? return ""
+    let next = "${text_in(r, "id")} ${text_in(p, "endCursor")}"
+    if counts && yes(p, "hasNextPage") && git_plain(next) { next } else { "" }
+}
+/// Puts a commit among the last ones, if it is one of those. The same one can be in a fork too.
+fn git_keep(mut g: Git, at: i64, repo: str, text: str, oid: str) {
+    if !git_repo(repo) || oid.len() == 0 || oid.len() > 47 || !git_plain(oid) { return }
+    let n = g.n.to_u64()
+    for i in 0..n { if name_of(g.commit[i].oid) == oid { return } }
+    let to = n
+    while to > 0 && g.commit[to - 1].at < at { to -= 1 }
+    if to >= GIT_COMMITS { return }
+    let k = std.num.min<u64>(n, GIT_COMMITS - 1)
+    g.n = (k + 1).to_u32()
+    while k > to { g.commit[k] = g.commit[k - 1]; k -= 1 }
+    let c = GitCommit { at }
+    put(mut c.repo, repo)
+    put(mut c.text, if text.len() > 0 { text } else { "Without a message" })
+    put(mut c.oid, oid)
+    g.commit[to] = c
+}
+fn pull_word(p: std.json.Cursor, asked: bool) -> u32 {
+    if asked { return PULL_REVIEW }
+    let checks = ""
+    if git_in(p, ["commits", "nodes"]) is .Some(found) {
+        let cs = found
+        if (cs.next_elem() catch { _ => .None }) is .Some(c) { if git_in(c, ["commit", "statusCheckRollup"]) is .Some(r) { checks = text_in(r, "state") } }
+    }
+    let review = text_in(p, "reviewDecision")
+    if checks == "FAILURE" || checks == "ERROR" { PULL_FAILED } else if review == "CHANGES_REQUESTED" { PULL_CHANGES } else if yes(p, "isDraft") { PULL_DRAFT } else if checks == "PENDING" || checks == "EXPECTED" { PULL_RUNNING } else if review == "APPROVED" { PULL_APPROVED } else { PULL_OPEN }
+}
+/// The answer about commits and pull requests. Gives a line for each repository that has more.
+fn git_second(mut g: Git, text: [u8], ahead: i64) -> str {
+    let out = ""
+    let c = part_of(std.json.Cursor.new(text), "data") ?? return out
+    let rs = git_in(c, ["viewer", "repositories", "nodes"]) ?? return out
+    loop {
+        let r = (rs.next_elem() catch { _ => .None }) ?? break
+        let next = git_repo_in(mut g, r, ahead)
+        if next.len() > 0 { out.push("${next}\n") }
+    }
+    g.pulls = 0u32
+    for (key, asked) in [("asked", true), ("mine", false)] {
+        let all = part_of(c, key) ?? continue
+        let n = (number_in(all, "issueCount") ?? 0.0).to_u32()
+        if asked { g.waiting = n } else { g.open = n }
+        let ps = part_of(all, "nodes") ?? continue
+        loop {
+            let p = (ps.next_elem() catch { _ => .None }) ?? break
+            let i = g.pulls.to_u64()
+            let repo = if part_of(p, "repository") is .Some(r) { text_in(r, "nameWithOwner") } else { "" }
+            if i >= GIT_PULLS || !git_repo(repo) { continue }
+            let one = GitPull { asked: flag(asked), word: pull_word(p, asked), number: (number_in(p, "number") ?? 0.0).to_u32() }
+            put(mut one.text, one_line(text_in(p, "title")))
+            put(mut one.repo, repo)
+            g.pull[i] = one
+            g.pulls += 1u32
+        }
+    }
+    g.state = GH_TOLD
+    out
+}
+/// Why there is no answer.
+fn git_why(said: str, code: i32) -> u32 {
+    if code == 4i32 || said.contains("gh auth login") || said.contains("HTTP 401") || said.contains("Bad credentials") { GH_OUT } else { GH_SILENT }
+}
+
+// ---- For the C side ----
+
+@export("aorta_git_say")
+pub fn aorta_git_say(step: u32, g: Git, next: [u8], mut out: [u8]) -> u64 { hand(mut out, git_say(step, g, std.text.from_utf8_lossy(next)) ?? "") }
+/// `ahead`: seconds the clock here is ahead of the one in Greenwich. `g.state` is `GH_TOLD` if that was an answer.
+@export("aorta_git_heard")
+pub fn aorta_git_heard(step: u32, text: [u8], now: i64, ahead: i64, mut g: Git, mut out: [u8]) -> u64 {
+    g.state = 0u32
+    if step == 0u32 { git_first(mut g, text, now, ahead); return 0 }
+    if step == 1u32 { return hand(mut out, git_second(mut g, text, ahead)) }
+    let r = git_in(std.json.Cursor.new(text), ["data", "node"]) ?? return 0
+    g.state = GH_TOLD
+    hand(mut out, git_repo_in(mut g, r, ahead))
+}
+@export("aorta_git_why")
+pub fn aorta_git_why(said: [u8], code: i32) -> u32 { git_why(std.text.from_utf8_lossy(said), code) }
+/// The script for a terminal to sign in. It rings `bell` once that is done.
+@export("aorta_git_fix")
+pub fn aorta_git_fix(exe: [u8], bell: [u8], mut out: [u8]) -> u64 {
+    let e = quote(std.text.from_utf8_lossy(exe)) ?? return 0
+    let b = quote(std.text.from_utf8_lossy(bell)) ?? return 0
+    hand(mut out, "Set-Location ~; & ${e} auth login --hostname github.com; $$code = $$LASTEXITCODE; try { [void][Threading.EventWaitHandle]::OpenExisting(${b}).Set() } catch {}; if ($$code -ne 0) { pause }")
+}
+
+// ---- Tests ----
+
+test "days since 1970 and back" {
+    assert day_from(1970, 1, 1) == 0 && day_from(2026, 12, 31) == 20818 && date_from(20818) == [2026, 12, 31]
+    for d in [0i64, 58, 59, 60, 789, 11016, 11017, 20818, 21243] { let t = date_from(d); assert day_from(t[0], t[1], t[2]) == d }
+    assert rfc_of(20818 * 86400 + 3661) == "2026-12-31T01:01:01Z"
+}
+const GIT_T0: str = "{\"data\":{\"viewer\":{\"id\":\"MDQ6=\",\"contributionsCollection\":{\"restrictedContributionsCount\":0,\"commitContributionsByRepository\":[{\"repository\":{\"isPrivate\":false}}],\"contributionCalendar\":{\"weeks\":[{\"contributionDays\":[{\"date\":\"2025-12-31\",\"contributionCount\":9},{\"date\":\"2026-12-30\",\"contributionCount\":2}]},{\"contributionDays\":[{\"date\":\"2026-12-31\",\"contributionCount\":1}]}]}}}}}"
+const GIT_T1: str = "{\"data\":{\"viewer\":{\"repositories\":{\"nodes\":[{\"id\":\"R_1\",\"nameWithOwner\":\"ada/shop\",\"isPrivate\":true,\"isFork\":false,\"defaultBranchRef\":{\"target\":{\"history\":{\"pageInfo\":{\"hasNextPage\":true,\"endCursor\":\"abc 99\"},\"nodes\":[{\"committedDate\":\"2026-12-31T09:00:00Z\",\"messageHeadline\":\"Till\\n opens\",\"oid\":\"aa1\"},{\"committedDate\":\"2026-12-29T23:30:00Z\",\"messageHeadline\":\"\",\"oid\":\"aa2\"}]}}}},{\"id\":\"R_2\",\"nameWithOwner\":\"ada/new\",\"isPrivate\":false,\"isFork\":false,\"defaultBranchRef\":null},{\"id\":\"R_3\",\"nameWithOwner\":\"ada/open\",\"isPrivate\":false,\"isFork\":false,\"defaultBranchRef\":{\"target\":{\"history\":{\"pageInfo\":{\"hasNextPage\":true,\"endCursor\":\"x\"},\"nodes\":[{\"committedDate\":\"2026-12-30T09:00:00Z\",\"messageHeadline\":\"Docs\",\"oid\":\"bb1\"},{\"committedDate\":\"2026-12-31T09:00:00Z\",\"messageHeadline\":\"Till\",\"oid\":\"aa1\"}]}}}}]}},\"mine\":{\"issueCount\":40,\"nodes\":[{\"title\":\"Faster till\",\"number\":7,\"isDraft\":false,\"reviewDecision\":null,\"repository\":{\"nameWithOwner\":\"ada/shop\"},\"commits\":{\"nodes\":[{\"commit\":{\"statusCheckRollup\":{\"state\":\"FAILURE\"}}}]}},{\"title\":\"Later\",\"number\":8,\"isDraft\":true,\"reviewDecision\":\"\",\"repository\":{\"nameWithOwner\":\"ada/shop\"},\"commits\":{\"nodes\":[{\"commit\":{\"statusCheckRollup\":null}}]}},{}]},\"asked\":{\"issueCount\":1,\"nodes\":[{\"title\":\"Look here\",\"number\":3,\"repository\":{\"nameWithOwner\":\"bob/lib\"}}]}}}"
+test "a look at GitHub" {
+    let now: i64 = 20818 * 86400 + 36000
+    let g = Git {}
+    git_first(mut g, std.bytes.of_str(GIT_T0), now, 3600)
+    assert g.state == GH_TOLD && g.whole == 0u32 && g.day == 20818 && g.from == (20818 - 125) * 86400 - 3600 && name_of(g.id) == "MDQ6="
+    let next = git_second(mut g, std.bytes.of_str(GIT_T1), 3600)
+    // Only private ones are counted on top of the calendar, half past eleven being the next day here.
+    assert next == "R_1 abc 99\n" && git_on(g, 20818, 0) == 2u32 && git_on(g, 20818, 1) == 3u32 && git_on(g, 20818, 2) == 0u32 && git_on(g, 20819, 1) == 2u32 && git_on(g, 20819, 0) == 0u32
+    assert g.n == 3u32 && name_of(g.commit[0].text) == "Till  opens" && name_of(g.commit[1].repo) == "ada/open" && name_of(g.commit[2].text) == "Without a message"
+    assert g.pulls == 3u32 && g.open == 40u32 && g.waiting == 1u32 && g.pull[0].asked == 1u32 && g.pull[1].word == PULL_FAILED && g.pull[1].number == 7u32 && g.pull[2].word == PULL_DRAFT
+    // Again on the same day: only the last week, and nothing counts twice.
+    git_first(mut g, std.bytes.of_str(GIT_T0), now + 60, 3600)
+    assert g.from == (20818 - 7) * 86400 - 3600 && g.n == 0u32
+    let _ = git_second(mut g, std.bytes.of_str(GIT_T1), 3600)
+    assert git_on(g, 20818, 0) == 2u32 && git_on(g, 20818, 1) == 3u32 && g.n == 3u32
+    g.whole = 1u32
+    assert git_on(g, 20818, 1) == 2u32
+}
+test "what is no answer from GitHub" {
+    let g = Git {}
+    git_first(mut g, std.bytes.of_str("{\"data\":{\"viewer\":null}}"), 0, 0)
+    let _ = git_second(mut g, std.bytes.of_str("<html>"), 0)
+    assert g.state == 0u32
+    assert git_why("To get started with GitHub CLI, please run:  gh auth login", 4i32) == GH_OUT && git_why("HTTP 401: Bad credentials", 1i32) == GH_OUT && git_why("dial tcp: no such host", 1i32) == GH_SILENT
+}
+test "how strong a day is" {
+    let g = Git { day: 100, whole: 1u32 }
+    assert git_levels(g, 100)[0] == 0u8
+    g.days[0] = 400u32
+    assert git_levels(g, 100)[0] == 4u8
+    g.days[1] = 1u32
+    g.days[2] = 2u32
+    g.days[3] = 3u32
+    let l = git_levels(g, 100)
+    assert l[0] == 4u8 && l[1] == 1u8 && l[2] == 2u8 && l[3] == 3u8 && l[4] == 0u8
+}
+test "nothing gets out of the quotes" {
+    let g = Git { from: 0 }
+    put(mut g.id, "U_1")
+    let one = git_say(1u32, g, "") ?? ""
+    let more = git_say(2u32, g, "R_1 abc 99") ?? ""
+    assert one.contains("-f \"since=1970-01-01T00:00:00Z\"") && more.contains("-f \"repo=R_1\" -f \"after=abc 99\"") && git_say(2u32, g, "R_1").is_none()
+    assert !git_plain("a\"b") && !git_plain("") && !git_repo("ada") && !git_repo("ada/a b") && git_repo("ada/shop.js")
+    for t in [one, more] {
+        let n: i64 = 0
+        for b in std.bytes.of_str(t) { if b == '{' { n += 1 } else if b == '}' { n -= 1 } }
+        assert n == 0
+    }
+}

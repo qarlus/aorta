@@ -76,8 +76,8 @@ fn about(mut v: ui.View<Msg>, s: State, name: str, does: str, w: f32) {
         if does.len() > 0 { line(mut v, "d", does, 11.5, 0u8, pen(s, 0.5)) }
     }
 }
-/// Every setting on every page is this tall, and the fullest page (ten pills) just fits: see `CARD_NAME`. Nothing here scrolls.
-const SET_ROW: f32 = 40.0
+/// Every setting on every page is this tall, and the fullest page (eleven pills) just fits: see `CARD_NAME`. Nothing here scrolls.
+const SET_ROW: f32 = 38.0
 /// A field in such a row.
 const SET_FIELD: f32 = 30.0
 const CARD_NAME: f32 = 22.0
@@ -187,11 +187,11 @@ fn button(mut v: ui.View<Msg>, s: State, key: str, label: str, body: |mut ui.Vie
 
 fn home_at_end(s: State) -> bool { !has(s, P_HOME) || s.order.len() > 0 && (s.order[0] == B_HOME || s.order[s.order.len() - 1] == B_HOME) }
 
-const PILL_NAMES: [str; 10] = ["Start", "Apps", "Status", "Music", "Background programs", "Home", "AI Usage", "T3 Code", "Discord, while in voice", "Passwords"]
+const PILL_NAMES: [str; 11] = ["Start", "Apps", "Status", "Music", "Background programs", "Home", "AI Usage", "T3 Code", "Discord, while in voice", "Passwords", "GitHub"]
 /// A pill in the settings: its place, and whether it is there at all. From left to right in the bar is from top to bottom here.
 fn pill_row(mut v: ui.View<Msg>, s: State, i: u64) {
     let k = s.order[i]
-    let which = if k == B_MUSIC { P_MUSIC } else if k == B_TRAY { P_TRAY } else if k == B_HOME { P_HOME } else if k == B_AI { P_AI } else if k == B_T3 { P_T3 } else if k == B_TALK { P_VOICE } else if k == B_VAULT { P_VAULT } else { PREFS.to_u32() }
+    let which = if k == B_MUSIC { P_MUSIC } else if k == B_TRAY { P_TRAY } else if k == B_HOME { P_HOME } else if k == B_AI { P_AI } else if k == B_T3 { P_T3 } else if k == B_TALK { P_VOICE } else if k == B_VAULT { P_VAULT } else if k == B_GIT { P_GIT } else { PREFS.to_u32() }
     let up = if i > 0 { s.order[i - 1] } else { k }
     let down = if i + 1 < s.order.len() { s.order[i + 1] } else { k }
     v.row_at("pill", k, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), align: .Center, gap: 2.0, pad: ui.Insets { left: 6.0, right: 12.0, top: 0.0, bottom: 0.0 } }) { mut v =>
@@ -354,6 +354,7 @@ fn doing_now(s: State) -> str {
         .Weather => "the weather"
         .T3 => "T3 Code"
         .Vault => "passwords"
+        .Git => "GitHub"
     }
     "Aorta ${VERSION}, ${where} open"
 }

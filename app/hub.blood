@@ -1,0 +1,168 @@
+/// GitHub in the bar: its mark as a pill, and a panel with the days of the last weeks, the last commits and open pull requests.
+/// What is asked and what the answers mean is in `git.blood`.
+namespace aorta
+
+pub extern service GitHub {
+    /// 0 nobody looks, 1 only the bar, 2 the panel is open.
+    fn want(what: u32) = "bar_git_want"
+    fn again() = "bar_git_again"
+    /// Opens a terminal in which `gh` signs in, and asks it again after that.
+    fn fix() = "bar_git_fix"
+    fn rev() -> u32 = "bar_git_rev"
+    /// Whether it is being asked right now.
+    fn read(mut out: Git) -> u32 = "bar_git_read"
+}
+
+fn today_from(s: State) -> i64 { day_from(s.now.year.to_i64(), s.now.month.to_i64(), s.now.day.to_i64()) }
+fn sync_git(mut s: State) needs { GitHub } {
+    s.git_rev = GitHub.rev()
+    s.git_busy = GitHub.read(mut s.git) != 0u32
+    s.git_day = today_from(s)
+    s.git_levels = git_levels(s.git, s.git_day)
+}
+fn git_shown(s: State) -> bool { has(s, P_GIT) && (s.open == .Git || (s.git.state != 0u32 && s.git.state != GH_MISSING)) }
+fn git_go(mut s: State, page: str) needs { Apps } {
+    Apps.start(std.bytes.of_str("https://github.com/${page}"), 1u32)
+    s.open = .None
+}
+
+/// Orange while somebody waits for the user's review, pale until the first commit of the day.
+fn git_pill(mut v: ui.View<Msg>, s: State) {
+    let call = s.git.waiting > 0u32 && !s.mark_call.is_none()
+    let mark = if call { s.mark_call } else { s.mark }
+    if !mark.is_none() { v.image_styled("mark", ui.Size { w: even(s, 18.0), h: even(s, 18.0) }, mark, v.style(ui.Style { opacity: if call || git_on(s.git, s.git_day, 0) > 0u32 { 0.95 } else { 0.55 } })) }
+}
+
+// ---- The panel ----
+
+const DAY_SIDE: f32 = 12.0
+const DAY_STEP: f32 = 15.0
+const GIT_WEEKS: u64 = 18
+const GIT_GRID: f32 = 7.0 * DAY_STEP + 5.0
+const COMMIT_ROW: f32 = 38.0
+/// Commits on the panel.
+const COMMITS_SEEN: u64 = 5
+fn commits_seen(s: State) -> u64 { std.num.min<u64>(s.git.n.to_u64(), COMMITS_SEEN) }
+fn git_height(s: State) -> f32 {
+    let h = 2.0 * BRIM + LINE + 28.0
+    if s.git.state != GH_TOLD { return h + 110.0 }
+    h += GIT_GRID + CAP + (if s.git.n > 0u32 { commits_seen(s).to_f32() * COMMIT_ROW } else { LINE })
+    if s.git.pulls > 0u32 { h += CAP + s.git.pulls.to_f32() * LINE }
+    h
+}
+/// The day of the week, 0 for the one that weeks begin with here.
+fn week_place(s: State, day: i64) -> u64 { ((day + (if has(s, P_SUNDAY) { 4 } else { 3 })) % 7).to_u64() }
+/// The calendar counts pull requests, issues and reviews too.
+fn commits_text(n: u32) -> str { if n == 0u32 { "Nothing" } else if n == 1u32 { "1 contribution" } else { "${n} contributions" } }
+/// "3 today · 14 this week"
+fn git_sum(s: State) -> str {
+    if s.git.state != GH_TOLD { return if s.git_busy { "asking…" } else { "" } }
+    let week: u32 = 0
+    for k in 0..week_place(s, s.git_day) + 1 { week += git_on(s.git, s.git_day, k) }
+    let today = git_on(s.git, s.git_day, 0)
+    if week == 0u32 { "nothing this week" } else if today == 0u32 { "${week} this week" } else { "${today} today · ${week} this week" }
+}
+fn level_color(s: State, l: u8) -> ui.Color {
+    if l == 0u8 { return tone(s, 34u8) }
+    ui.Color.mix_srgb(base(s), green(s), if l == 1u8 { 0.34 } else if l == 2u8 { 0.55 } else if l == 3u8 { 0.77 } else { 1.0 })
+}
+/// A square for each day, a column for each week, this one last. Gives what the pointer is on.
+fn git_days(mut v: ui.View<Msg>, s: State, a: f32) -> str {
+    let out = ""
+    let now = week_place(s, s.git_day)
+    let pad = std.f32.round((SLIM_IN - GIT_WEEKS.to_f32() * DAY_STEP + DAY_STEP - DAY_SIDE) / 2.0)
+    v.row("days", ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(GIT_GRID), pad: ui.Insets { left: pad, right: 0.0, top: 2.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: a }) }) { mut v =>
+        for w in 0..GIT_WEEKS {
+            v.col_ix(w, ui.Box { w: .Fixed(DAY_STEP), h: .Fixed(7.0 * DAY_STEP) }) { mut v =>
+                for d in 0..7u64 {
+                    let ago = (GIT_WEEKS - 1 - w).to_i64() * 7 + now.to_i64() - d.to_i64()
+                    if ago < 0 || ago >= GIT_DAYS.to_i64() { continue }
+                    let color = level_color(s, s.git_levels[ago.to_u64()])
+                    let day = date_from(s.git_day - ago)
+                    if v.hover_within(v.id_at("day", d)) {
+                        out = "${commits_text(git_on(s.git, s.git_day, ago.to_u64()))} on ${DAYS[((s.git_day - ago + 3) % 7).to_u64()]} ${day[2]} ${SHORT_MONTHS[((day[1] + 11) % 12).to_u64()]}"
+                    }
+                    // The gaps belong to the squares, so that the words below don't flicker on the way.
+                    v.row_at("day", d, ui.Box { w: .Fixed(DAY_STEP), h: .Fixed(DAY_STEP), style: v.style(ui.Style { hover_opacity: .Some(0.7) }) }) { mut v =>
+                        v.on_click(.GitShow { page: "search?type=commits&q=author%3A%40me+committer-date%3A${day[0]}-${two_of(day[1])}-${two_of(day[2])}" })
+                        v.describe_click_label("${day[2]} ${SHORT_MONTHS[((day[1] + 11) % 12).to_u64()]}: ${commits_text(git_on(s.git, s.git_day, ago.to_u64()))}")
+                        v.rect("s", ui.Box { w: .Fixed(DAY_SIDE), h: .Fixed(DAY_SIDE), style: v.style(ui.Style { radius: 3.0, bg: .Some(color) }) })
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+fn since_text(s: State, at: i64) -> str { ago((std.num.max<i64>(s.ai_now - at, 0) / 60).to_u32()) }
+/// The name of a repository without whose it is.
+fn repo_name(repo: str) -> str {
+    let at = repo.find("/") catch { _ => return repo.clone() }
+    repo[at + 1..repo.len()].clone()
+}
+fn commit_row(mut v: ui.View<Msg>, s: State, i: u64, a: f32) -> bool {
+    let c = s.git.commit[i]
+    let over = v.hover_within(v.id_at("commit", i))
+    let look = line_look(mut v, s, a, false)
+    v.row_at("commit", i, ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(COMMIT_ROW), gap: 8.0, align: .Center, pad: ui.Insets.xy(INSET, 0.0), style: look }) { mut v =>
+        v.on_click(.GitCommitShow { ix: i })
+        v.describe_click_label("Commit: ${name_of(c.text)}")
+        v.col("t", ui.Box { w: .Fixed(SLIM_IN - 2.0 * INSET - 48.0), gap: 1.0 }) { mut v =>
+            line(mut v, "n", name_of(c.text), 12.5, ui.FACE_MEDIUM, pen(s, 0.95))
+            line(mut v, "r", repo_name(name_of(c.repo)), 11.0, 0u8, pen(s, 0.45))
+        }
+        v.row("w", ui.Box { w: .Fixed(40.0), justify: .End }) { mut v => line(mut v, "l", since_text(s, c.at), 11.5, 0u8, pen(s, 0.45)) }
+    }
+    over
+}
+fn pull_color(s: State, word: u32) -> ui.Color { if word == PULL_REVIEW || word == PULL_CHANGES { orange(s) } else if word == PULL_FAILED { ill_red(s) } else if word == PULL_APPROVED { green(s) } else { pen(s, 0.45) } }
+fn git_pull_row(mut v: ui.View<Msg>, s: State, i: u64, a: f32) -> bool {
+    let p = s.git.pull[i]
+    let over = v.hover_within(v.id_at("pull", i))
+    let look = line_look(mut v, s, a, false)
+    v.row_at("pull", i, ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(LINE), gap: 8.0, align: .Center, pad: ui.Insets.xy(INSET, 0.0), style: look }) { mut v =>
+        let word = PULL_WORDS[p.word.to_u64() % 7]
+        let end = std.f32.ceil(v.measure_text(word, ui.Font.sized(11.5, ui.FACE_MEDIUM))) + 3.0
+        v.on_click(.GitPullShow { ix: i })
+        v.describe_click_label("Pull request: ${name_of(p.text)}, ${word}")
+        v.row("n", ui.Box { w: .Fixed(SLIM_IN - 2.0 * INSET - 8.0 - end) }) { mut v => line(mut v, "l", name_of(p.text), 12.5, if p.asked != 0u32 { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, pen(s, 0.95)) }
+        v.row("s", ui.Box { w: .Fixed(end), justify: .End }) { mut v => line(mut v, "l", word, 11.5, ui.FACE_MEDIUM, pull_color(s, p.word)) }
+    }
+    over
+}
+fn git_panel(mut v: ui.View<Msg>, s: State, q: f32) {
+    let g = s.git
+    frame(mut v, "in", SLIM) { mut v =>
+        head(mut v, s, "GitHub", git_sum(s), SLIM_IN, part(s, q, 0, 5)) { mut v =>
+            mini(mut v, s, "again", "arrow.clockwise", "Ask again", .GitAgain)
+            mini(mut v, s, "site", "arrow.up.right.square", "Open GitHub", .GitShow { page: "" })
+        }
+        if g.state != GH_TOLD {
+            v.col("none", ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(110.0), gap: 8.0, align: .Center, justify: .Center, style: v.style(ui.Style { opacity: part(s, q, 1, 5) }) }) { mut v =>
+                if g.state == GH_OUT {
+                    nothing(mut v, s, "person", "Not signed in", "Aorta asks the gh tool, which keeps your sign-in", SLIM_IN, 64.0)
+                    words_button(mut v, s, "in", "Sign in", true, .GitFix)
+                } else if g.state == GH_MISSING { nothing(mut v, s, "terminal", "The gh tool isn't here", "Get it from cli.github.com", SLIM_IN, 64.0) } else if g.state == GH_SILENT { nothing(mut v, s, "globe", "GitHub doesn't answer", "Aorta tries again in a moment", SLIM_IN, 64.0) } else { nothing(mut v, s, "timer", "Asking GitHub", "The first time takes a little longer", SLIM_IN, 64.0) }
+            }
+            foot(mut v, s, SLIM_IN, part(s, q, 4, 5)) { mut v => line(mut v, "t", "Only reads, and only for you", 11.5, 0u8, pen(s, 0.5)) }
+            return
+        }
+        let more = git_days(mut v, s, part(s, q, 1, 5))
+        v.col("commits", ui.Box { w: .Fixed(SLIM_IN), style: v.style(ui.Style { opacity: part(s, q, 2, 5) }) }) { mut v =>
+            heading(mut v, s, "cap", "Commits", SLIM_IN)
+            for i in 0..commits_seen(s) { if commit_row(mut v, s, i, 1.0) { more = "${name_of(g.commit[i].repo)} · ${letters_in(name_of(g.commit[i].oid), 7)}" } }
+            if g.n == 0u32 { v.row("none", ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(LINE), align: .Center, pad: ui.Insets.xy(INSET, 0.0) }) { mut v => line(mut v, "t", "None in the last weeks", 12.5, 0u8, pen(s, 0.5)) } }
+        }
+        if g.pulls > 0u32 {
+            v.col("pulls", ui.Box { w: .Fixed(SLIM_IN), style: v.style(ui.Style { opacity: part(s, q, 3, 5) }) }) { mut v =>
+                heading(mut v, s, "cap", "Pull requests", SLIM_IN)
+                for i in 0..g.pulls.to_u64() { if git_pull_row(mut v, s, i, 1.0) { more = "${name_of(g.pull[i].repo)} #${g.pull[i].number}" } }
+            }
+        }
+        foot(mut v, s, SLIM_IN, part(s, q, 4, 5)) { mut v =>
+            let rest = g.open + g.waiting
+            v.row("t", ui.Box { w: .Fill }) { mut v => line(mut v, "l", if more.len() > 0 { more } else if s.git_busy { "Asking GitHub…" } else { "Told ${if s.ai_now - g.asked < 60 { "just now" } else { "${since_text(s, g.asked)} ago" }}" }, 11.5, 0u8, pen(s, if more.len() > 0 { 0.6 } else { 0.45 })) }
+            if more.len() == 0 && rest > g.pulls { words_button(mut v, s, "all", "All ${rest} open", false, .GitShow { page: "pulls" }) }
+        }
+    }
+}

@@ -2,7 +2,7 @@ namespace aorta
 
 @derive(Copy, Eq) pub enum Win { Bar, Man, Safe }
 /// The island that is open as a panel, if any.
-@derive(Copy, Eq) pub enum Panel { None, Answer, Voice, Start, Menu, Controls, Music, Home, Days, Tray, Ai, T3, Weather, Shot, Vault }
+@derive(Copy, Eq) pub enum Panel { None, Answer, Voice, Start, Menu, Controls, Music, Home, Days, Tray, Ai, T3, Weather, Shot, Vault, Git }
 pub enum Msg {
     None, Tick, Song, Press, Mute, Close, Shrink
     Show { panel: Panel }
@@ -84,6 +84,11 @@ pub enum Msg {
     SafeStep { by: i64 }
     SafeWheel { by: i64 }
     SafeSide { by: i64 }
+    /// Opens a commit, a pull request, or a page of GitHub; asks it again, and lets `gh` sign in.
+    GitCommitShow { ix: u64 }
+    GitPullShow { ix: u64 }
+    GitShow { page: str }
+    GitAgain, GitFix
     /// Opens a thread of T3 Code. Forgets a server.
     Thread { ix: u64 }
     T3Drop { site: u32 }
@@ -174,8 +179,9 @@ pub struct State {
     title: str = ""
     artist: str = ""
     cover: ui.ImageId = ui.ImageId.none()
-    /// GitHub's mark, once the settings have been open.
+    /// GitHub's mark, and in orange, for when somebody waits for the user there.
     mark: ui.ImageId = ui.ImageId.none()
+    mark_call: ui.ImageId = ui.ImageId.none()
     tray: Vec<Shown> = []
     players: Vec<Player> = []
     /// What else it could come out of.
@@ -274,7 +280,7 @@ pub struct State {
     home_tab: u64 = 0
     /// What `Desk.quiet` says, while the notifications are on screen.
     quiet: u32 = 0
-    set: [u32; 56] = [0u32; 56]
+    set: [u32; 57] = [0u32; 57]
     /// How Windows and the wallpaper look, and what the C side was told of it.
     hue: Hue = Hue {}
     hue_rev: u32 = 0
@@ -335,6 +341,12 @@ pub struct State {
     sites: Vec<Site> = []
     t3_rev: u32 = 0
     pairing: u32 = 0
+    /// What GitHub knows, whether it is being asked, how strong each day is, and today, counted from 1970.
+    git: Git = Git {}
+    git_busy: bool = false
+    git_levels: [u8; 126] = [0u8; 126]
+    git_day: i64 = 0
+    git_rev: u32 = 0
     /// The managers, their logins while the panel or the window is open, the lines of the panel, the first on screen, the chosen one, and the one that waits for the
     /// master password, with what of it is to be copied.
     vault: VaultInfo = VaultInfo {}
@@ -390,8 +402,8 @@ pub struct State {
     ask: u32 = 0
     pass: str = ""
     pass_shown: bool = false
-    pull: u64 = 10
-    moved: u64 = 10
+    pull: u64 = 11
+    moved: u64 = 11
     held_from: f32 = 0.0
     held_x: f32 = 0.0
     focus: bool = false

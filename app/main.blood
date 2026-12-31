@@ -1,7 +1,7 @@
 namespace aorta
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.17.0"
+const VERSION: str = "0.18.0"
 const WIDE: f32 = 2900.0
 /// Rows that fit in Start.
 const ROWS: u64 = 10
@@ -13,7 +13,7 @@ const DARK: u32 = 100
 fn panel_code(p: Panel) -> u64 {
     match p {
         .None => 0u64, .Answer => 1u64, .Voice => 2u64, .Start => 3u64, .Menu => 4u64, .Controls => 5u64, .Music => 6u64
-        .Home => 7u64, .Days => 8u64, .Tray => 9u64, .Ai => 10u64, .T3 => 11u64, .Weather => 12u64, .Shot => 13u64, .Vault => 14u64
+        .Home => 7u64, .Days => 8u64, .Tray => 9u64, .Ai => 10u64, .T3 => 11u64, .Weather => 12u64, .Shot => 13u64, .Vault => 14u64, .Git => 15u64
     }
 }
 
@@ -117,7 +117,7 @@ fn on_page(s: State, page: u64) -> bool { s.open == .Home && s.home_tab == 2 && 
 fn turned(s: State, p: Panel) -> bool { (s.open == p) != (s.was_open == p) }
 
 /// Tells the window and the C side what the open panel needs. Runs between turns.
-fn follow(mut s: State, host: u64) needs { Dimmer, Sys, Apps, Net, Far, Files, Ai, T3, Log, Cli, Vault } {
+fn follow(mut s: State, host: u64) needs { Dimmer, Sys, Apps, Net, Far, Files, Ai, T3, Log, Cli, Vault, GitHub } {
     // Home has it all; only what waits for the user is still there afterwards.
     if s.open == .Home && telling(s) { s.news = s.news.filter({ n => news_stays(n) }) }
     if s.open == .Home || s.open == .Answer || s.open == .Shot { s.home_is = s.open }
@@ -148,8 +148,9 @@ fn follow(mut s: State, host: u64) needs { Dimmer, Sys, Apps, Net, Far, Files, A
     let ai_wh = ai_which(s)
     let t3_w = if !has(s, P_T3) { 0u32 } else if s.open == .T3 || on_page(s, PAGE_T3) { 2u32 } else { 1u32 }
     let vault_w = vault_wants(s)
+    let git_w = if !has(s, P_GIT) { 0u32 } else if s.open == .Git { 2u32 } else { 1u32 }
     let far_a = if s.open == .Controls && s.sub == .Far { s.who } else { 0u32 }
-    let wkey: u64 = dim_w.to_u64() | (net_w.to_u64() << 2) | (flag(far_on).to_u64() << 4) | (far_w.to_u64() << 5) | (ai_w.to_u64() << 7) | (ai_wh.to_u64() << 9) | (t3_w.to_u64() << 17) | (far_a.to_u64() << 20) | (vault_w.to_u64() << 52)
+    let wkey: u64 = dim_w.to_u64() | (net_w.to_u64() << 2) | (flag(far_on).to_u64() << 4) | (far_w.to_u64() << 5) | (ai_w.to_u64() << 7) | (ai_wh.to_u64() << 9) | (t3_w.to_u64() << 17) | (far_a.to_u64() << 20) | (vault_w.to_u64() << 52) | (git_w.to_u64() << 62)
     if wkey != s.want_key {
         s.want_key = wkey
         Dimmer.want(dim_w)
@@ -158,6 +159,7 @@ fn follow(mut s: State, host: u64) needs { Dimmer, Sys, Apps, Net, Far, Files, A
         Ai.want(ai_w, ai_wh)
         T3.want(t3_w)
         Vault.want(vault_w)
+        GitHub.want(git_w)
         Far.ask(far_a)
     }
     let wide = Sys.frame(host, flag(s.tall))
@@ -176,7 +178,7 @@ fn follow(mut s: State, host: u64) needs { Dimmer, Sys, Apps, Net, Far, Files, A
 }
 
 /// Fetches what has other news since the last turn and has no pictures. Says whether that shows.
-fn hear(mut s: State) -> bool needs { Looks, Update, Net, Far, Ai, Dimmer, Sky, Zones, T3, Sys, User32, Desk, Vault } {
+fn hear(mut s: State) -> bool needs { Looks, Update, Net, Far, Ai, Dimmer, Sky, Zones, T3, Sys, User32, Desk, Vault, GitHub } {
     let again = sync_hue(mut s)
     if again { s.safe_stale = true }
     if Update.rev() != s.update.rev { Update.read(mut s.update); again = true }
@@ -186,6 +188,7 @@ fn hear(mut s: State) -> bool needs { Looks, Update, Net, Far, Ai, Dimmer, Sky, 
     if Sky.rev() != s.sky_rev { sync_sky(mut s); again = true }
     if Zones.rev() != s.zones_rev { sync_zones(mut s); again = true }
     if T3.rev() != s.t3_rev { sync_t3(mut s); again = true }
+    if GitHub.rev() != s.git_rev || today_from(s) != s.git_day { sync_git(mut s); again = true }
     if Vault.rev() != s.vault.rev || (s.open == .Vault) != s.vault_open || s.safe != s.safe_was { sync_vault(mut s); again = true }
     if Dimmer.rev() != s.quick_rev {
         s.quick_rev = Dimmer.rev()
@@ -246,6 +249,7 @@ fn signs_of(mut s: State, mut sh: ui.Window) -> bool needs { ui.WindowHost } {
         for k in 0..s.logos.len() { drop_image(mut sh, mut s.logos[k]) }
         for k in 0..SKY_PICS { drop_image(mut sh, mut s.skies[k]); drop_image(mut sh, mut s.skies_big[k]) }
         drop_image(mut sh, mut s.mark)
+        drop_image(mut sh, mut s.mark_call)
     }
     let again = false
     if s.skies[0].is_none() && s.sky.is_some() {
@@ -261,7 +265,11 @@ fn signs_of(mut s: State, mut sh: ui.Window) -> bool needs { ui.WindowHost } {
         s.logos[LOGO_CALL] = sh.replace_image(s.logos[LOGO_CALL], inked(logo_pixels(LOGO_T3), orange_ink(light)), LOGO_SIDE, LOGO_SIDE)
         again = true
     }
-    if s.mark.is_none() && s.open == .Home && s.home_tab == 2 {
+    if s.mark_call.is_none() && s.git.waiting > 0u32 && git_shown(s) {
+        s.mark_call = sh.replace_image(s.mark_call, inked(mark_pixels(), orange_ink(light)), MARK_SIDE, MARK_SIDE)
+        again = true
+    }
+    if s.mark.is_none() && (git_shown(s) || (s.open == .Home && s.home_tab == 2)) {
         s.mark = sh.replace_image(s.mark, dyed(mark_pixels(), light), MARK_SIDE, MARK_SIDE)
         again = true
     }
@@ -297,7 +305,7 @@ fn slim(mut r: ui.app.Runner<Win, Msg>, wide: f32) -> bool {
 }
 
 /// Once a turn while the passwords have a window.
-fn safe_follow(mut s: State, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost, Vault, Shots, Dimmer, Sky, Zones, User32, Sys, Apps, Desk, Clips, Net, Far, Files, Update, Ai, T3, Talk, Log, Cli, Tasks } {
+fn safe_follow(mut s: State, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost, Vault, Shots, Dimmer, Sky, Zones, User32, Sys, Apps, Desk, Clips, Net, Far, Files, Update, Ai, T3, Talk, Log, Cli, Tasks, GitHub } {
     if !has(s, P_VAULT) { safe_close(mut s); return }
     let was = (s.safe_place[2], s.safe_place[3])
     if Vault.place(mut s.safe_place) != 0u32 { s.safe_placed = true }
@@ -311,7 +319,7 @@ fn safe_follow(mut s: State, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHo
 }
 
 pub fn main() -> u8 {
-    provide { Looks, Shots, Dimmer, Sky, Zones, ui.WindowHost, User32, Sys, Apps, Desk, Clips, Net, Far, Order, Files, Update, Ai, T3, Talk, Log, Cli, Tasks, Vault } {
+    provide { Looks, Shots, Dimmer, Sky, Zones, ui.WindowHost, User32, Sys, Apps, Desk, Clips, Net, Far, Order, Files, Update, Ai, T3, Talk, Log, Cli, Tasks, Vault, GitHub } {
         let asked = Tasks.asked()
         if asked != 0u32 { if asked == 1u32 { task_manager() }; return 0u8 }
         if Desk.helper() != 0u32 { return 0u8 }
@@ -375,7 +383,7 @@ pub fn main() -> u8 {
             if s.safe { safe_follow(mut s, mut r) }
             let before = s.open
             if s.open != s.was_open {
-                if s.open == .Ai || s.open == .T3 { s.ai_now = Ai.now() }
+                if s.open == .Ai || s.open == .T3 || s.open == .Git { s.ai_now = Ai.now() }
                 if s.open == .Home || s.open == .Answer { let _ = age_told(mut s) }
             }
             follow(mut s, r.window_handle(.Bar))

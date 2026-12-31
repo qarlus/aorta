@@ -142,6 +142,7 @@ static int run_with(wchar_t *line, const wchar_t *dir, const wchar_t *extra, DWO
     return (int)code;
 }
 static int run(wchar_t *line, const wchar_t *dir, const wchar_t *extra, DWORD ms, char **out, char **err) { return run_with(line, dir, extra, ms, out, err, NULL); }
+int bar_ask_program(wchar_t *line, const wchar_t *extra, uint32_t ms, char **out, char **err) { return run(line, NULL, extra, ms, out, err); }
 static bool boxd_program(wchar_t exe[MAX_PATH]) {
     return under(L"USERPROFILE", L".local\\bin\\boxd.exe", exe) || SearchPathW(NULL, L"boxd.exe", NULL, MAX_PATH, exe, NULL) > 0;
 }

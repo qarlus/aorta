@@ -103,7 +103,7 @@ void bar_starts_look(void);
 uint32_t bar_bottom(void);
 
 // The settings, see settings.blood. Same order as the P_ constants in settings.blood.
-enum { P_BOTTOM, P_REPLACE, P_ROOM, P_HIDE, P_WIN, P_KEYS, P_MIDDLE, P_MUSIC, P_TRAY, P_CONTROLS, P_BELL, P_ICONS, P_H12, P_SECONDS, P_DATE, P_SUNDAY, P_ACCENT, P_SHADE, P_FOCUS, P_CLIPS, P_PEEK, P_CENTER, P_FAR, P_HOME, P_SIZE, P_NEWS, P_DRIVES, P_UPDATES, P_AI, P_CODEX, P_CLAUDE, P_AGY, P_VIBE, P_GROK, P_GO, P_T3, P_AI_EACH, P_WEATHER, P_UNITS, P_RECENT, P_VOICE, P_ALWAYS, P_TALK, P_SWITCH, P_TASKS, P_SHOT, P_F11, P_THEME, P_POPUPS, P_VAULT, P_BITWARDEN, P_PROTON, P_VAULT_LOCK, P_VAULT_HOW, P_SECRETS, P_MENUS, P_N };
+enum { P_BOTTOM, P_REPLACE, P_ROOM, P_HIDE, P_WIN, P_KEYS, P_MIDDLE, P_MUSIC, P_TRAY, P_CONTROLS, P_BELL, P_ICONS, P_H12, P_SECONDS, P_DATE, P_SUNDAY, P_ACCENT, P_SHADE, P_FOCUS, P_CLIPS, P_PEEK, P_CENTER, P_FAR, P_HOME, P_SIZE, P_NEWS, P_DRIVES, P_UPDATES, P_AI, P_CODEX, P_CLAUDE, P_AGY, P_VIBE, P_GROK, P_GO, P_T3, P_AI_EACH, P_WEATHER, P_UNITS, P_RECENT, P_VOICE, P_ALWAYS, P_TALK, P_SWITCH, P_TASKS, P_SHOT, P_F11, P_THEME, P_POPUPS, P_VAULT, P_BITWARDEN, P_PROTON, P_VAULT_LOCK, P_VAULT_HOW, P_SECRETS, P_MENUS, P_GIT, P_N };
 uint32_t bar_pref(uint32_t i);
 int bar_room(void);                               // Points from the edge that belong to the bar.
 void bar_desk_prefs(void);                        // Settings have changed: put the bar and the taskbar where they say.
@@ -312,7 +312,16 @@ size_t aorta_t3_proof(const uint8_t *method, size_t method_n, const uint8_t *url
 size_t aorta_t3_letters(const uint8_t *b, size_t n, uint8_t *out, size_t cap);
 size_t aorta_t3_form(uint32_t first, const uint8_t *token, size_t token_n, uint8_t *out, size_t cap);
 size_t aorta_t3_token(const uint8_t *text, size_t text_n, int64_t now, int64_t *until, uint8_t *out, size_t cap);
+// Same layout as `aorta.GitCommit`, `aorta.GitPull` and `aorta.Git`, see git.blood: what GitHub knows of the user.
+typedef struct BarCommit { int64_t at; char text[160], repo[104], oid[48]; } BarCommit;
+typedef struct BarPull { uint32_t asked, word, number, spare; char text[160], repo[104]; } BarPull;
+typedef struct BarGit { int64_t asked, day, from; uint32_t state, whole, n, pulls, open, waiting, days[126], own[126]; char id[64]; BarCommit commit[6]; BarPull pull[3]; } BarGit;
+size_t aorta_git_say(uint32_t step, const BarGit *g, const uint8_t *next, size_t next_n, uint8_t *out, size_t cap);
+size_t aorta_git_heard(uint32_t step, const uint8_t *text, size_t text_n, int64_t now, int64_t ahead, BarGit *g, uint8_t *out, size_t cap);
+uint32_t aorta_git_why(const uint8_t *said, size_t said_n, int32_t code);
+size_t aorta_git_fix(const uint8_t *exe, size_t exe_n, const uint8_t *bell, size_t bell_n, uint8_t *out, size_t cap);
 void bar_terminal(const wchar_t *name, const wchar_t *script); // A script of PowerShell without a double quote, in a window. Takes a moment.
+int bar_ask_program(wchar_t *line, const wchar_t *extra, uint32_t ms, char **out, char **err); // A program without a window, with one more NAME=value. Its exit code, or -1. What it says is to be freed, and may be NULL.
 wchar_t *bar_env_with(const wchar_t *extra);      // Our environment and one more NAME=value, to be freed.
 bool bar_spawn(LPTHREAD_START_ROUTINE f, void *arg, uint32_t stack_kb);  // A thread nobody waits for. False: there is none.
 void bar_drop(void *p);                           // Releases a COM object, if there is one.

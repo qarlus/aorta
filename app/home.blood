@@ -4,7 +4,7 @@ namespace aorta
 
 const HOME_W: f32 = 712.0
 /// Between the header and the foot, and in all.
-const BODY_H: f32 = 392.0
+const BODY_H: f32 = 408.0
 const HOME_H: f32 = 2.0 * BRIM + 36.0 + BODY_H + 4.0 + 28.0
 const LEFT_W: f32 = 380.0
 const RIGHT_W: f32 = HOME_W - 2.0 * BRIM - 17.0 - LEFT_W

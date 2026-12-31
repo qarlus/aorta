@@ -13,7 +13,7 @@ fn pressed(s: State, key: u32) -> Msg {
     .None
 }
 
-fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky, Zones, User32, Sys, Apps, Desk, Clips, Net, Far, Files, Update, Ai, T3, Talk, Log, Cli, Tasks, Vault } {
+fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky, Zones, User32, Sys, Apps, Desk, Clips, Net, Far, Files, Update, Ai, T3, Talk, Log, Cli, Tasks, Vault, GitHub } {
     match m {
         .None => {}
         .Man { .. } => {}
@@ -132,6 +132,11 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky
                 s.open = .None
             }
         }
+        .GitCommitShow { ix } => if ix < s.git.n.to_u64() { git_go(mut s, "${name_of(s.git.commit[ix].repo)}/commit/${name_of(s.git.commit[ix].oid)}") }
+        .GitPullShow { ix } => if ix < s.git.pulls.to_u64() { git_go(mut s, "${name_of(s.git.pull[ix].repo)}/pull/${s.git.pull[ix].number}") }
+        .GitShow { page } => git_go(mut s, page)
+        .GitAgain => GitHub.again()
+        .GitFix => { GitHub.fix(); s.open = .None }
         .Thread { ix } => if ix < s.agents.len() {
             s.agents[ix].fresh = 0u32
             T3.open(std.bytes.of_str(name_of(s.agents[ix].id)), s.agents[ix].site)
