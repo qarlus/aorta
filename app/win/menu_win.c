@@ -325,6 +325,7 @@ uint32_t bar_menu_pick(HMENU menu, void *cm, POINT at) {
     if (open(&m, menu, at, 0)) {
         MSG g;
         g_front = m.l[0].win;
+        NotifyWinEvent(EVENT_SYSTEM_MENUPOPUPSTART, m.l[0].win, OBJID_WINDOW, 0); // The bar closes its panel for that.
         (void)SetTimer(m.l[0].win, T_FRONT, 100, NULL);
         while (!m.over && GetMessageW(&g, NULL, 0, 0) > 0) { (void)TranslateMessage(&g); (void)DispatchMessageW(&g); }
         g_front = NULL;

@@ -33,8 +33,14 @@ static void CALLBACK fronted(HWINEVENTHOOK hook, DWORD ev, HWND h, LONG obj, LON
     InterlockedIncrement(&g_front_rev);
     bar_changed();
 }
+// A click for one of our menus on the desktop never gets there, so what is in front may stay the same.
+static void CALLBACK menu_came(HWINEVENTHOOK hook, DWORD ev, HWND h, LONG obj, LONG kid, DWORD tid, DWORD ms) {
+    wchar_t name[16];
+    if (g_open && GetClassNameW(h, name, ARRAYSIZE(name)) && wcscmp(name, L"AortaMenu") == 0) fronted(hook, ev, h, obj, kid, tid, ms);
+}
 
 void bar_front_start(void) {
+    (void)SetWinEventHook(EVENT_SYSTEM_MENUPOPUPSTART, EVENT_SYSTEM_MENUPOPUPSTART, NULL, menu_came, 0, 0, WINEVENT_OUTOFCONTEXT);
     (void)SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL, fronted, 0, 0, WINEVENT_OUTOFCONTEXT);
 }
 uint32_t bar_front_rev(void) { return (uint32_t)g_front_rev; }

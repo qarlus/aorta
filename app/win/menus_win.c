@@ -11,6 +11,7 @@
 #include <shobjidl.h>
 #include <uiautomationclient.h>
 #include <stdio.h>
+#include <dwmapi.h>
 
 #define OURS ((ULONG_PTR)0x414f5254)
 typedef struct Hue { volatile LONG light, accent, base; } Hue;
@@ -117,17 +118,48 @@ done:
     SysFreeString(id);
     return at;
 }
+// What of the view is there, by the places its files have. For when something see-through is above it, like the room around the pills.
+static int beneath(IUIAutomation2 *u, const Place *p, POINT at, IUIAutomationElement **out) {
+    IUIAutomationElement *all = NULL;
+    IUIAutomationElementArray *files = NULL;
+    IUIAutomationCacheRequest *ask = NULL;
+    IUIAutomationCondition *any = NULL;
+    VARIANT kind = { .vt = VT_I4, .lVal = UIA_ListItemControlTypeId };
+    RECT r;
+    int n = 0, got = 0;
+    if (FAILED(IFolderView2_ItemCount(p->folder, SVGIO_ALLVIEW, &n)) || n > 500) return 0;
+    if (SUCCEEDED(IUIAutomation2_ElementFromHandle(u, p->view, &all)) && SUCCEEDED(IUIAutomation2_CreateCacheRequest(u, &ask)) && SUCCEEDED(IUIAutomationCacheRequest_AddProperty(ask, UIA_BoundingRectanglePropertyId))
+        && SUCCEEDED(IUIAutomation2_CreatePropertyCondition(u, UIA_ControlTypePropertyId, kind, &any)) && SUCCEEDED(IUIAutomationElement_FindAllBuildCache(all, TreeScope_Descendants, any, ask, &files)) && files) {
+        got = 2;
+        n = 0;
+        (void)IUIAutomationElementArray_get_Length(files, &n);
+        for (int i = 0; i < n && got == 2; i++) {
+            IUIAutomationElement *e = NULL;
+            if (FAILED(IUIAutomationElementArray_GetElement(files, i, &e)) || !e) continue;
+            if (SUCCEEDED(IUIAutomationElement_get_CachedBoundingRectangle(e, &r)) && PtInRect(&r, at)) { *out = e; got = 1; } else bar_drop(e);
+        }
+    }
+    bar_drop(files); bar_drop(any); bar_drop(ask); bar_drop(all);
+    return got;
+}
 // Selects what is under the pointer, as Windows does before its menu comes. 1: a file, 2: the empty room, 0: something else, like the head of a column.
 static int select_at(const Place *p, POINT at) {
     IUIAutomation2 *u = NULL;
     IUIAutomationElement *e = NULL, *up;
     IUIAutomationTreeWalker *walk = NULL;
-    int got = 0;
+    DWORD theirs = 0;
+    int got = 0, whose = 0;
     if (FAILED(CoCreateInstance(&k_auto, NULL, CLSCTX_INPROC_SERVER, &k_auto2, (void **)&u))) return 0;
     (void)IUIAutomation2_put_ConnectionTimeout(u, 700);
     (void)IUIAutomation2_put_TransactionTimeout(u, 700);
     (void)IUIAutomation2_get_RawViewWalker(u, &walk);
     if (FAILED(IUIAutomation2_ElementFromPoint(u, at, &e))) e = NULL;
+    (void)GetWindowThreadProcessId(p->view, &theirs);
+    if (!e || FAILED(IUIAutomationElement_get_CurrentProcessId(e, &whose)) || (DWORD)whose != theirs) {
+        bar_drop(e);
+        e = NULL;
+        if (beneath(u, p, at, &e) == 2) got = 2;
+    }
     for (int i = 0; walk && e && i < 5 && !got; i++) {
         IUIAutomationSelectionItemPattern *s = NULL;
         CONTROLTYPEID kind = 0;
@@ -237,8 +269,19 @@ static IContextMenu *menu_of(IUnknown *folder_item, bool inside) { // Of the fol
     bar_drop(it);
     return cm;
 }
+// There is one menu at a time, that of the last click.
+static volatile LONG g_last;
+static SRWLOCK g_one = SRWLOCK_INIT;
+static uint32_t show(HMENU m, IContextMenu *cm, POINT at, LONG turn) {
+    uint32_t id = 0;
+    while (g_last == turn && !TryAcquireSRWLockExclusive(&g_one)) { bar_menu_close(); Sleep(5); }
+    if (g_last != turn) return 0;
+    id = bar_menu_pick(m, cm, at);
+    ReleaseSRWLockExclusive(&g_one);
+    return id;
+}
 // Gives false if Windows has to do it.
-static bool menu(Place *p, POINT at) {
+static bool menu(Place *p, POINT at, LONG turn) {
     IShellItemArray *some = NULL;
     IShellItem *folder = NULL, *one = NULL;
     IContextMenu *cm = NULL;
@@ -263,7 +306,7 @@ static bool menu(Place *p, POINT at) {
         ok = SUCCEEDED(IContextMenu_QueryContextMenu(cm, m, 0, 1, MENU_OURS - 1, what == 1 ? CMF_EXPLORE | CMF_CANRENAME | CMF_ITEMMENU : CMF_EXPLORE)) && GetMenuItemCount(m) > 0;
         if (ok && what == 2) add_ours(m, p, in[0] && (IsClipboardFormatAvailable(CF_HDROP) || IsClipboardFormatAvailable(RegisterClipboardFormatW(CFSTR_SHELLIDLIST)) || IsClipboardFormatAvailable(RegisterClipboardFormatW(CFSTR_FILEDESCRIPTORW))));
     }
-    uint32_t id = ok ? bar_menu_pick(m, cm, at) : 0;
+    uint32_t id = ok ? show(m, cm, at, turn) : 0;
     HWND owner = id ? CreateWindowExW(WS_EX_TOOLWINDOW, L"AortaMenus", L"Aorta", WS_POPUP, at.x, at.y, 0, 0, NULL, NULL, GetModuleHandleW(NULL), NULL) : NULL;
     if (id == MENU_PASTE) {
         IContextMenu *whole = menu_of((IUnknown *)folder, false);
@@ -293,7 +336,40 @@ static bool menu(Place *p, POINT at) {
     bar_drop(with); bar_drop(cm); bar_drop(one); bar_drop(some); bar_drop(folder);
     return ok;
 }
+// A menu Windows has open, if any: it isn't told of a click that we keep for ourselves, and would stay beside ours.
+static volatile LONG g_let;                       // A click went on to Explorer, which may have opened the newer kind
+static BOOL CALLBACK is_theirs(HWND h, LPARAM out) {
+    wchar_t name[60];
+    if (!IsWindowVisible(h) || !GetClassNameW(h, name, ARRAYSIZE(name))) return TRUE;
+    if (wcscmp(name, L"#32768") != 0) {
+        DWORD cloaked = 0, pid = 0, shell = 0;
+        // What tips are shown in, too: only looked for after such a click.
+        if (!g_let || (wcscmp(name, L"Xaml_WindowedPopupClass") != 0 && wcscmp(name, L"Microsoft.UI.Content.PopupWindowSiteBridge") != 0)) return TRUE;
+        (void)GetWindowThreadProcessId(h, &pid);
+        (void)GetWindowThreadProcessId(GetShellWindow(), &shell);
+        if (pid != shell || (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) && cloaked)) return TRUE;
+    }
+    *(HWND *)out = h;
+    return FALSE;
+}
+static HWND theirs_open(void) { HWND h = NULL; (void)EnumWindows(is_theirs, (LPARAM)&h); return h; }
+static bool close_theirs(void) {                  // False: it won't go.
+    HWND h;
+    for (int i = 0; (h = theirs_open()) != NULL; i++) {
+        GUITHREADINFO g = { .cbSize = sizeof g };
+        if (i == 6) return false;
+        if (i < 2 && GetGUIThreadInfo(GetWindowThreadProcessId(h, NULL), &g) && g.hwndMenuOwner) (void)PostMessageW(g.hwndMenuOwner, WM_CANCELMODE, 0, 0);
+        else {
+            INPUT k[2] = { { .type = INPUT_KEYBOARD, .ki = { .wVk = VK_ESCAPE, .dwExtraInfo = OURS } }, { .type = INPUT_KEYBOARD, .ki = { .wVk = VK_ESCAPE, .dwFlags = KEYEVENTF_KEYUP, .dwExtraInfo = OURS } } };
+            (void)SendInput(2, k, sizeof *k);
+        }
+        for (int n = 0; n < 15 && IsWindow(h) && IsWindowVisible(h); n++) Sleep(10);
+    }
+    (void)InterlockedExchange(&g_let, 0);
+    return true;
+}
 static void as_windows_does(void) {
+    (void)InterlockedExchange(&g_let, 1);
     INPUT i[2] = { { .type = INPUT_MOUSE, .mi = { .dwFlags = MOUSEEVENTF_RIGHTDOWN, .dwExtraInfo = OURS } }, { .type = INPUT_MOUSE, .mi = { .dwFlags = MOUSEEVENTF_RIGHTUP, .dwExtraInfo = OURS } } };
     if (GetSystemMetrics(SM_SWAPBUTTON)) { i[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN; i[1].mi.dwFlags = MOUSEEVENTF_LEFTUP; }
     (void)SendInput(2, i, sizeof *i);
@@ -308,10 +384,13 @@ static DWORD WINAPI click(void *arg) {
     (void)OleInitialize(NULL);
     if (SUCCEEDED(SHCreateThreadRef(&refs, &mine))) (void)SHSetThreadRef(mine);
     if (g_hue) bar_hue_tell((uint32_t)g_hue->light, (uint32_t)g_hue->accent, (uint32_t)g_hue->base);
-    if (is_view(WindowFromPoint(at), &p)) {
+    LONG turn = InterlockedIncrement(&g_last);
+    bar_menu_close();
+    // One that won't go gets the click after all, and closes for that.
+    if (close_theirs() && is_view(WindowFromPoint(at), &p)) {
         INPUT nothing = { .type = INPUT_MOUSE, .mi = { .dwExtraInfo = OURS } };
         if (GetForegroundWindow() != p.root && SendInput(1, &nothing, sizeof nothing) == 1) (void)SetForegroundWindow(p.root);
-        if (!menu(&p, at)) as_windows_does();
+        if (!menu(&p, at, turn) && g_last == turn) as_windows_does();
     } else as_windows_does();
     bar_drop(p.folder); bar_drop(p.shell); bar_drop(p.browser);
     // Some of what was started still needs this thread, a page of properties for one.
@@ -343,9 +422,10 @@ static LRESULT CALLBACK mouse(int code, WPARAM w, LPARAM l) {
     }
     bool press = w == WM_LBUTTONDOWN || w == WM_RBUTTONDOWN || w == WM_MBUTTONDOWN || w == WM_XBUTTONDOWN;
     if (press && bar_menu_open() && !bar_menu_over(i->pt)) bar_menu_close();
-    if (w == WM_RBUTTONDOWN && !bar_menu_over(i->pt) && GetAsyncKeyState(VK_SHIFT) >= 0) {
+    if (w == WM_RBUTTONDOWN && !bar_menu_over(i->pt)) {
         Place p = { 0 };
-        if (is_view(WindowFromPoint(i->pt), &p)) { g_down = true; g_from = i->pt; return 1; }
+        if (GetAsyncKeyState(VK_SHIFT) < 0) (void)InterlockedExchange(&g_let, 1);
+        else if (is_view(WindowFromPoint(i->pt), &p)) { g_down = true; g_from = i->pt; return 1; }
     }
     if (w == WM_RBUTTONUP && g_down) { g_down = false; (void)PostMessageW(g_me, M_CLICK, 0, MAKELPARAM(g_from.x, g_from.y)); return 1; }
     return CallNextHookEx(NULL, code, w, l);
