@@ -162,7 +162,7 @@ void bar_menus(bool on);
 void bar_menus_hue(void);
 void bar_menus_run(const wchar_t *line);
 void bar_hue_tell(uint32_t light, uint32_t accent, uint32_t base);
-uint32_t bar_menu_pick(HMENU menu, void *cm, POINT at); // cm: the IContextMenu it is of, if any
+uint32_t bar_menu_pick(HMENU menu, void *cm, POINT at, volatile LONG *last, LONG turn); // cm: the IContextMenu it is of, if any
 bool bar_menu_open(void);
 void bar_menu_close(void);
 bool bar_menu_over(POINT p);

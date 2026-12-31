@@ -27,7 +27,7 @@ static const PROPERTYKEY k_by[] = { // What a folder can be sorted by: name, dat
 static const struct { const wchar_t *name; UINT mode; int size; } k_views[] = {
     { L"E&xtra large icons", FVM_ICON, 256 }, { L"La&rge icons", FVM_ICON, 96 }, { L"&Medium icons", FVM_ICON, 48 }, { L"Smal&l icons", FVM_SMALLICON, 16 }, { L"&List", FVM_LIST, 16 }, { L"&Details", FVM_DETAILS, 16 }, { L"Tile&s", FVM_TILE, 48 },
 };
-enum { M_CLICK = WM_APP + 1, M_KEYS };
+enum { M_CLICK = WM_APP + 1, M_LOOK, M_LEFT, T_LEFT = 1 };
 
 static HWND g_me;                                 // Of the helper: a window nobody sees
 static Hue *g_hue;
@@ -142,8 +142,9 @@ static int beneath(IUIAutomation2 *u, const Place *p, POINT at, IUIAutomationEle
     bar_drop(files); bar_drop(any); bar_drop(ask); bar_drop(all);
     return got;
 }
-// Selects what is under the pointer, as Windows does before its menu comes. 1: a file, 2: the empty room, 0: something else, like the head of a column.
-static int select_at(const Place *p, POINT at) {
+// What is under the pointer. 1: a file, 2: the empty room, 0: something else, like the head of a column.
+// With `choose` it is selected, too, as Windows does before its menu comes.
+static int select_at(const Place *p, POINT at, bool choose) {
     IUIAutomation2 *u = NULL;
     IUIAutomationElement *e = NULL, *up;
     IUIAutomationTreeWalker *walk = NULL;
@@ -167,6 +168,7 @@ static int select_at(const Place *p, POINT at) {
         (void)IUIAutomationElement_get_CurrentControlType(e, &kind);
         if (kind == UIA_HeaderControlTypeId || kind == UIA_HeaderItemControlTypeId || kind == UIA_ScrollBarControlTypeId || kind == UIA_ThumbControlTypeId) break;
         if (kind == UIA_ListItemControlTypeId || kind == UIA_DataItemControlTypeId) {
+            if (!choose) { got = 1; break; }
             if (SUCCEEDED(IUIAutomationElement_GetCurrentPatternAs(e, UIA_SelectionItemPatternId, &k_choice, (void **)&s)) && s) {
                 (void)IUIAutomationSelectionItemPattern_get_CurrentIsSelected(s, &on);
                 int n = on ? 0 : number_of(p, e);
@@ -270,13 +272,13 @@ static IContextMenu *menu_of(IUnknown *folder_item, bool inside) { // Of the fol
     return cm;
 }
 // There is one menu at a time, that of the last click.
-static volatile LONG g_last;
+static volatile LONG g_last;                      // Goes up with every press, wherever it is
 static SRWLOCK g_one = SRWLOCK_INIT;
 static uint32_t show(HMENU m, IContextMenu *cm, POINT at, LONG turn) {
     uint32_t id = 0;
     while (g_last == turn && !TryAcquireSRWLockExclusive(&g_one)) { bar_menu_close(); Sleep(5); }
     if (g_last != turn) return 0;
-    id = bar_menu_pick(m, cm, at);
+    id = bar_menu_pick(m, cm, at, &g_last, turn);
     ReleaseSRWLockExclusive(&g_one);
     return id;
 }
@@ -289,7 +291,7 @@ static bool menu(Place *p, POINT at, LONG turn) {
     Site site = { .sp = { &k_sp }, .nm = { &k_nm } };
     wchar_t in[MAX_PATH] = L"", *path = NULL;
     DWORD n = 0;
-    int what = find(p) ? select_at(p, at) : 0;
+    int what = find(p) ? select_at(p, at, true) : 0;
     if (!what) return false;
     site.view = p->shell;
     if (what == 2) (void)IFolderView2_SelectItem(p->folder, -1, SVSI_DESELECTOTHERS);
@@ -408,24 +410,51 @@ static DWORD WINAPI click(void *arg) {
 
 static bool g_down;                               // The right button is held, and Explorer doesn't know.
 static POINT g_from;
+static DWORD g_looker;
+static volatile LONG g_press, g_on_file;          // The number of the last press, and of the last one that was on a file
+// Only a file can be dragged. A hand is never quite still: in the empty room it stays a click, however far the mouse goes.
+static DWORD WINAPI look(void *arg) {
+    MSG m;
+    (void)arg;
+    (void)OleInitialize(NULL);
+    while (GetMessageW(&m, NULL, 0, 0) > 0) {
+        Place p = { 0 };
+        POINT at = { (short)LOWORD(m.lParam), (short)HIWORD(m.lParam) };
+        if (m.message != M_LOOK) { (void)DispatchMessageW(&m); continue; }
+        if ((LONG)m.wParam == g_press && is_view(WindowFromPoint(at), &p) && find(&p) && select_at(&p, at, false) == 1) (void)InterlockedExchange(&g_on_file, (LONG)m.wParam);
+        bar_drop(p.folder); bar_drop(p.shell); bar_drop(p.browser);
+    }
+    OleUninitialize();
+    return 0;
+}
 static LRESULT CALLBACK mouse(int code, WPARAM w, LPARAM l) {
     const MSLLHOOKSTRUCT *i = (const MSLLHOOKSTRUCT *)l;
     if (code != HC_ACTION || i->dwExtraInfo == OURS) return CallNextHookEx(NULL, code, w, l);
     if (w == WM_MOUSEMOVE) {
-        if (g_down && (abs(i->pt.x - g_from.x) > GetSystemMetrics(SM_CXDRAG) || abs(i->pt.y - g_from.y) > GetSystemMetrics(SM_CYDRAG))) {
+        if (g_down && g_on_file == g_press && (abs(i->pt.x - g_from.x) > GetSystemMetrics(SM_CXDRAG) || abs(i->pt.y - g_from.y) > GetSystemMetrics(SM_CYDRAG))) {
             // Files dragged with the right button: Explorer gets the press after all.
             INPUT d = { .type = INPUT_MOUSE, .mi = { .dwFlags = GetSystemMetrics(SM_SWAPBUTTON) ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_RIGHTDOWN, .dwExtraInfo = OURS } };
             g_down = false;
+            (void)InterlockedExchange(&g_let, 1);
             (void)SendInput(1, &d, sizeof d);
         }
         return CallNextHookEx(NULL, code, w, l);
     }
     bool press = w == WM_LBUTTONDOWN || w == WM_RBUTTONDOWN || w == WM_MBUTTONDOWN || w == WM_XBUTTONDOWN;
-    if (press && bar_menu_open() && !bar_menu_over(i->pt)) bar_menu_close();
+    if (press && !(bar_menu_open() && bar_menu_over(i->pt))) { // One that is still being made doesn't come any more.
+        (void)InterlockedIncrement(&g_last);
+        bar_menu_close();
+        (void)PostMessageW(g_me, M_LEFT, 0, MAKELPARAM(i->pt.x, i->pt.y));
+    }
     if (w == WM_RBUTTONDOWN && !bar_menu_over(i->pt)) {
         Place p = { 0 };
         if (GetAsyncKeyState(VK_SHIFT) < 0) (void)InterlockedExchange(&g_let, 1);
-        else if (is_view(WindowFromPoint(i->pt), &p)) { g_down = true; g_from = i->pt; return 1; }
+        else if (is_view(WindowFromPoint(i->pt), &p)) {
+            g_down = true;
+            g_from = i->pt;
+            (void)PostThreadMessageW(g_looker, M_LOOK, (WPARAM)InterlockedIncrement(&g_press), MAKELPARAM(i->pt.x, i->pt.y));
+            return 1;
+        }
     }
     if (w == WM_RBUTTONUP && g_down) { g_down = false; (void)PostMessageW(g_me, M_CLICK, 0, MAKELPARAM(g_from.x, g_from.y)); return 1; }
     return CallNextHookEx(NULL, code, w, l);
@@ -448,7 +477,28 @@ static DWORD WINAPI listen(void *arg) {
 
 // ---- The helper ----
 
+// A menu of Explorer that stays although the user went on in another program: it goes a moment later.
+static HWND g_left;
+static HWND left_open(POINT at) {
+    DWORD shell = 0, theirs = 0, pid = 0;
+    HWND h = WindowFromPoint(at);
+    (void)GetWindowThreadProcessId(h, &pid);
+    (void)GetWindowThreadProcessId(GetShellWindow(), &shell);
+    for (h = NULL; (h = FindWindowExW(NULL, h, L"#32768", NULL)) != NULL;) if (IsWindowVisible(h) && GetWindowThreadProcessId(h, &theirs) && theirs != pid && (theirs == shell || bar_testing())) return h;
+    return NULL;
+}
+static void close_left(HWND h) {
+    GUITHREADINFO g = { .cbSize = sizeof g };
+    if (IsWindowVisible(h) && GetGUIThreadInfo(GetWindowThreadProcessId(h, NULL), &g) && g.hwndMenuOwner) (void)PostMessageW(g.hwndMenuOwner, WM_CANCELMODE, 0, 0);
+}
+
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == M_LEFT && h == g_me) {
+        g_left = left_open((POINT){ (short)LOWORD(l), (short)HIWORD(l) });
+        if (g_left) (void)SetTimer(h, T_LEFT, 150, NULL); else (void)KillTimer(h, T_LEFT);
+        return 0;
+    }
+    if (m == WM_TIMER && w == T_LEFT) { (void)KillTimer(h, T_LEFT); close_left(g_left); return 0; }
     if (m == M_CLICK && h == g_me) {
         (void)InterlockedIncrement(&g_busy);
         HANDLE t = CreateThread(NULL, 1024 * 1024, click, (void *)(DWORD_PTR)(DWORD)l, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
@@ -493,6 +543,8 @@ void bar_menus_run(const wchar_t *line) {
     (void)RegisterClassW(&(WNDCLASSW){ .lpfnWndProc = proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"AortaMenus" });
     g_me = CreateWindowExW(WS_EX_TOOLWINDOW, L"AortaMenus", NULL, WS_POPUP, 0, 0, 0, 0, NULL, NULL, GetModuleHandleW(NULL), NULL);
     IContextMenu *kept = warm();
+    HANDLE eyes = CreateThread(NULL, 1024 * 1024, look, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, &g_looker);
+    if (eyes) (void)CloseHandle(eyes);
     t = g_me ? CreateThread(NULL, 64 * 1024, listen, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, &id) : NULL;
     while (t) {
         DWORD r = MsgWaitForMultipleObjects(2, end, FALSE, INFINITE, QS_ALLINPUT);

@@ -308,8 +308,8 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM lp) {
     }
 }
 
-// Shows `menu` at `at` and waits. Gives the number of what was picked, 0 for nothing.
-uint32_t bar_menu_pick(HMENU menu, void *cm, POINT at) {
+// Shows `menu` at `at` and waits, unless `*last` is no longer `turn`. Gives the number of what was picked, 0 for nothing.
+uint32_t bar_menu_pick(HMENU menu, void *cm, POINT at, volatile LONG *last, LONG turn) {
     static volatile LONG made;
     UINT dx = 96, dy = 96;
     Menu m = { .cm = cm, .behind = NULL };
@@ -325,6 +325,8 @@ uint32_t bar_menu_pick(HMENU menu, void *cm, POINT at) {
     if (open(&m, menu, at, 0)) {
         MSG g;
         g_front = m.l[0].win;
+        MemoryBarrier();
+        m.over = *last != turn;                   // From here on whoever closes it finds it.
         NotifyWinEvent(EVENT_SYSTEM_MENUPOPUPSTART, m.l[0].win, OBJID_WINDOW, 0); // The bar closes its panel for that.
         (void)SetTimer(m.l[0].win, T_FRONT, 100, NULL);
         while (!m.over && GetMessageW(&g, NULL, 0, 0) > 0) { (void)TranslateMessage(&g); (void)DispatchMessageW(&g); }
