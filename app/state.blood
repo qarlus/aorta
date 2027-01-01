@@ -358,7 +358,7 @@ pub struct State {
     /// The tool whose limits were asked for with a press.
     ai_look: u64 = 99
     ai_now: i64 = 0
-    logos: [ui.ImageId; 11] = [ui.ImageId.none(); 11]
+    logos: [ui.ImageId; 17] = [ui.ImageId.none(); 17]
     /// A key for OpenCode Go was typed here once.
     go_key: bool = false
     /// The threads of T3 Code, the computers they are on, and how connecting one goes.

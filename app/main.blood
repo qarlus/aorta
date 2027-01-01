@@ -1,7 +1,7 @@
 namespace aorta
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.21.2"
+const VERSION: str = "0.21.3"
 const WIDE: f32 = 2900.0
 /// Notifications shown at once.
 const SHORT: f32 = 60.0
@@ -265,6 +265,7 @@ fn signs_of(mut s: State, mut sh: ui.Window) -> bool needs { ui.WindowHost } {
     }
     if s.logos[0].is_none() && (ai_count(s) > 0 || t3_shown(s) || s.open == .Vault || on_page(s, PAGE_AI) || on_page(s, PAGE_VAULT)) {
         for k in 0..LOGOS.len() { s.logos[k] = sh.replace_image(s.logos[k], dyed(logo_pixels(k), light), LOGO_SIDE, LOGO_SIDE) }
+        if light { for k in 0..AIS { s.logos[LOGO_PALE + k] = sh.replace_image(s.logos[LOGO_PALE + k], logo_pixels(k), LOGO_SIDE, LOGO_SIDE) } }
         s.logos[LOGO_CALL] = sh.replace_image(s.logos[LOGO_CALL], inked(logo_pixels(LOGO_T3), orange_ink(light)), LOGO_SIDE, LOGO_SIDE)
         again = true
     }

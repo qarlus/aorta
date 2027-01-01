@@ -35,6 +35,8 @@ const LOGO_ANY: u64 = 6
 const LOGO_T3: u64 = 7
 /// T3 Code's once more, in orange.
 const LOGO_CALL: u64 = 10
+/// Those of the tools in white, for a drop that is nearly full in the light look.
+const LOGO_PALE: u64 = 11
 /// Of the managers in `keeper.blood`, in their order.
 const LOGO_VAULT: u64 = 8
 const LOGO_SIDE: u64 = 48
@@ -111,65 +113,133 @@ fn logo(mut v: ui.View<Msg>, s: State, k: u64, size: f32, a: f32) {
 
 // ---- In the bar ----
 
-/// The one that is nearest to a limit, of those that told. `AIS`: none has.
-fn ai_most(s: State) -> u64 {
-    let best = AIS
-    for k in 0..AIS { if ai_shown(s, k) && s.ai[k].state == A_TOLD && (best == AIS || fullest(s.ai[k], s.ai_now) > fullest(s.ai[best], s.ai_now)) { best = k } }
-    best
+/// Whether one has a drop of its own beside the one for all: it runs low, and there are others.
+fn ai_low_on(s: State, k: u64) -> bool { ai_shown(s, k) && s.ai[k].state == A_TOLD && fullest(s.ai[k], s.ai_now) >= 0.8 && ai_count(s) > 1 }
+/// The fullest of those in the one drop. Below 0: there is none, or none has told.
+fn ai_rest(s: State) -> f32 {
+    let most: f32 = -1.0
+    for k in 0..AIS { if ai_shown(s, k) && !ai_low_on(s, k) && s.ai[k].state == A_TOLD { most = std.num.max<f32>(most, fullest(s.ai[k], s.ai_now)) } }
+    most
 }
-fn ai_word(s: State) -> str { let k = ai_most(s); if k < AIS { percent(fullest(s.ai[k], s.ai_now)) } else { "" } }
+/// Where everything in the pill is. `own`: how far each has come out of the drop for all. `all`: how much of that one is there, `told`: of its number.
+struct Drops {
+    own: [f32; 6] = [0.0; 6]
+    all: f32 = 1.0
+    told: f32 = 0.0
+    x: [f32; 6] = [0.0; 6]
+    /// 1: it grows where it is, for another is between it and the one it came from.
+    apart: [f32; 6] = [0.0; 6]
+    number: f32 = 0.0
+    wide: f32 = 0.0
+}
+/// How things are going to be.
+fn ai_goal(s: State) -> Drops {
+    let g = Drops {}
+    let low: u64 = 0
+    for k in 0..AIS { if ai_low_on(s, k) { g.own[k] = 1.0; low += 1 } }
+    // Nothing is known of the others, or there are none left.
+    if low > 0 && ai_rest(s) < 0.0 { g.all = 0.0 }
+    if low == 0 && ai_rest(s) >= 0.0 { g.told = 1.0 }
+    g
+}
+fn ai_level(s: State, k: u64) -> str { percent(fullest(s.ai[k], s.ai_now)) }
+fn ai_lay(mut v: ui.View<Msg>, s: State, mut g: Drops) {
+    let d = dial(s)
+    let left = (pill_high(s) - d) / 2.0
+    let at = left + d * g.all
+    let before: f32 = 0.0
+    for k in 0..AIS {
+        let e = g.own[k]
+        if e <= 0.0 { continue }
+        let gap = if before > 0.0 { z(s, 5.0) + z(s, 4.0) * ui.clamp01(before) } else { z(s, 5.0) * g.all }
+        let slot = at + gap
+        g.apart[k] = ui.clamp01(before)
+        g.x[k] = slot - (slot - left) * (1.0 - e) * (1.0 - g.apart[k])
+        at += (gap + d + z(s, 4.0) + wide(mut v, s, ai_level(s, k), 60.0)) * e
+        before = std.num.max<f32>(before, e)
+    }
+    g.number = at + left + z(s, 2.0)
+    let words = if ai_rest(s) >= 0.0 { left + z(s, 2.0) + wide(mut v, s, percent(ai_rest(s)), 60.0) } else { 0.0 }
+    let some = std.num.max<f32>(g.told, ui.clamp01(before))
+    g.wide = at + words * g.told + left + (z(s, 11.0) - left) * some
+}
 fn ai_width(mut v: ui.View<Msg>, s: State) -> f32 {
-    if !has(s, P_AI_EACH) { return dial_width(mut v, s, ai_word(s)) }
+    if !has(s, P_AI_EACH) {
+        let g = ai_goal(s)
+        ai_lay(mut v, s, mut g)
+        return g.wide
+    }
     let n = std.num.max<u64>(ai_count(s), 1).to_f32()
     n * dial(s) + (n - 1.0) * z(s, 5.0) + pill_high(s) - dial(s)
 }
-/// A sign for AI in general, in a ring with a part for each tool, as full as its tightest limit. The number is the fullest's. Or a ring for each.
-fn ai_pill(mut v: ui.View<Msg>, s: State) {
-    if !has(s, P_AI_EACH) {
-        let levels: [f32; 6] = [0.0; 6]
-        let inks: [ui.Color; 6] = [pen(s, 0.6); 6]
-        let n: u64 = 0
-        for k in 0..AIS {
-            if !ai_shown(s, k) { continue }
-            let full = fullest(s.ai[k], s.ai_now)
-            levels[n] = v.spring("ai.ring${k}", ui.clamp01(full), motion.REFLOW)
-            if s.ai[k].state == A_TOLD { inks[n] = ai_color(s, full) }
-            n += 1
-        }
-        let k = ai_most(s)
-        let full = if k < AIS { fullest(s.ai[k], s.ai_now) } else { 0.0 }
-        dial_pill(mut v, s, ai_word(s), if full >= 0.8 { ai_color(s, full) } else { pen(s, 0.95) }, { mut v, d => parts_ring(mut v, d, levels, inks, std.num.max<u64>(n, 1)) }, { mut v, pt => logo(mut v, s, LOGO_ANY, pt, if k < AIS { 0.95 } else { 0.65 }) })
-        return
-    }
-    v.row("rings", ui.Box { w: .Hug, h: .Fixed(pill_high(s)), gap: z(s, 5.0), align: .Center }) { mut v =>
-        for k in 0..AIS {
-            if !ai_shown(s, k) { continue }
-            let u = s.ai[k]
-            let level = v.spring("ai.ring${k}", ui.clamp01(fullest(u, s.ai_now)), motion.REFLOW)
-            let d = dial(s)
-            v.stack_ix(k, ui.Box { w: .Fixed(d), h: .Fixed(d) }) { mut v =>
-                ring(mut v, "r", d, 2.0, level, if u.state == A_TOLD { ai_color(s, fullest(u, s.ai_now)) } else { pen(s, 0.5) })
-                v.row("c", ui.Box { w: .Fixed(d), h: .Fixed(d), align: .Center, justify: .Center }) { mut v => logo(mut v, s, k, even(s, 16.0), if u.state == A_TOLD { 0.95 } else { 0.4 }) }
-            }
-        }
+
+const MOVING_DROP: f32 = 8.0
+const MOVING_NECK: f32 = 9.0
+/// A glass drop, as full as `level`; below 0 there is nothing in it. What lies within the drop `behind` points to its left isn't seen.
+fn glass_drop(mut v: ui.View<Msg>, s: State, key: str, d: f32, level: f32, color: ui.Color, ahead: f32, shines: bool, behind: f32) {
+    let light: f32 = if is_light(s) { 1.0 } else { 0.0 }
+    let still: f32 = if level < 0.0 { 1.0 } else { 0.0 }
+    v.canvas(key, ui.Size { w: d, h: d }) { mut c, _t =>
+        c.tri(ui.canvas.Pt.new(0.0, 0.0), ui.canvas.Pt.new(d, d), ui.canvas.Pt.new(d / 2.0 - behind, d / 2.0), ui.Color { r: MOVING_DROP / 16.0, g: ahead, b: light, a: 1.0 }, ui.Color { r: std.num.max<f32>(level, 0.0), g: if shines { 1.0 } else { 0.0 }, b: still, a: 1.0 }, color, MOVING)
     }
 }
-
-/// A ring of `n` parts, each filled on its own.
-fn parts_ring(mut v: ui.View<Msg>, d: f32, levels: [f32; 6], inks: [ui.Color; 6], n: u64) {
-    v.canvas("r", ui.Size { w: d, h: d }) { mut c, _t =>
-        let mid = ui.canvas.Pt.new(d / 2.0, d / 2.0)
-        let r = d / 2.0 - 1.5
-        let turn = 6.2831855 / n.to_f32()
-        // Round ends reach over by half a line, so the gap is that much wider.
-        let gap: f32 = if n > 1 { 4.6 / r } else { 0.0 }
-        for q in 0..n {
-            let from = -1.5707964 + turn * q.to_f32() + gap / 2.0
-            let long = turn - gap
-            c.arc(mid, r, from, from + long, ui.canvas.StrokeStyle { width: 2.0, ink: inks[q].with_alpha(0.25), caps: 3u32 })
-            if levels[q] > 0.004 { c.arc(mid, r, from, from + long * levels[q], ui.canvas.StrokeStyle { width: 2.0, ink: inks[q], caps: 3u32 }) }
+/// Puts something at `x` in the pill.
+fn ai_put(mut v: ui.View<Msg>, s: State, key: str, x: f32, wide: f32, what: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { w: .Fixed(wide), h: .Fixed(pill_high(s)), align: .Center, pad: ui.Insets { left: std.num.max<f32>(x, 0.0), right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v => what(mut v) }
+}
+/// One drop for all tools, as full as the fullest of them. One that runs low drips off it, with its logo and number, and runs back into it
+/// once there is enough again. Or a drop for each.
+fn ai_pill(mut v: ui.View<Msg>, s: State) {
+    let d = dial(s)
+    if has(s, P_AI_EACH) {
+        v.row("drops", ui.Box { w: .Hug, h: .Fixed(pill_high(s)), gap: z(s, 5.0), align: .Center }) { mut v =>
+            for k in 0..AIS {
+                if !ai_shown(s, k) { continue }
+                let ok = s.ai[k].state == A_TOLD
+                v.stack_ix(k, ui.Box { w: .Fixed(d), h: .Fixed(d) }) { mut v => ai_drop(mut v, s, k, d, if ok { 0.95 } else { 0.4 }, 1000.0) }
+            }
+            if ai_count(s) == 0 { glass_drop(mut v, s, "none", d, -1.0, pen(s, 0.5), 0.0, true, 1000.0) }
         }
+        return
     }
+    let g = ai_goal(s)
+    for k in 0..AIS { g.own[k] = ui.clamp01(v.spring("ai.own${k}", g.own[k], motion.REFLOW)) }
+    g.all = ui.clamp01(v.spring("ai.all", g.all, motion.REFLOW))
+    g.told = ui.clamp01(v.spring("ai.told", g.told, motion.REFLOW))
+    ai_lay(mut v, s, mut g)
+    let left = (pill_high(s) - d) / 2.0
+    let rest = ai_rest(s)
+    // A number that is on its way out may reach past the end.
+    let far = g.wide + z(s, 80.0)
+    let level = v.spring("ai.rest", ui.clamp01(rest), motion.REFLOW)
+    v.stack("all", ui.Box { w: .Fixed(g.wide), h: .Fixed(pill_high(s)) }) { mut v =>
+        for k in 0..AIS {
+            let e = g.own[k]
+            if e < 0.01 { continue }
+            let (x, near) = (g.x[k], g.apart[k] < 0.5 && g.all > 0.5)
+            let size = d * (1.0 - g.apart[k] * (1.0 - e))
+            let full = fullest(s.ai[k], s.ai_now)
+            // It hangs on to the one it comes from, until that gets too far.
+            if near && e < 0.99 {
+                let w = x - left + d
+                ai_put(mut v, s, "neck${k}", left, far, { mut v => v.canvas("n", ui.Size { w, h: d }) { mut c, _t =>
+                    c.tri(ui.canvas.Pt.new(0.0, 0.0), ui.canvas.Pt.new(w, d), ui.canvas.Pt.new(0.0, d), ui.Color { r: MOVING_NECK / 16.0, g: 0.0, b: 0.0, a: 1.0 }, ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }, ai_color(s, full), MOVING)
+                } })
+            }
+            ai_put(mut v, s, "own${k}", x + (d - size) / 2.0, far, { mut v => v.stack("d", ui.Box { w: .Fixed(size), h: .Fixed(size) }) { mut v => ai_drop(mut v, s, k, size, 0.95 * ui.clamp01((e - 0.55) / 0.35), if near { x - left } else { 1000.0 }) } })
+            ai_put(mut v, s, "how${k}", x + d + z(s, 4.0), far, { mut v => line(mut v, "n", ai_level(s, k), type_pt(s), ui.FACE_SEMIBOLD, ai_color(s, full).with_alpha(ui.clamp01(e * 2.0 - 1.0))) })
+        }
+        if g.all > 0.02 { let size = d * g.all; ai_put(mut v, s, "one", left, far, { mut v => glass_drop(mut v, s, "o", size, if rest < 0.0 { -1.0 } else { level }, ai_color(s, rest), 0.0, true, 1000.0) }) }
+        if g.told > 0.5 && rest >= 0.0 { ai_put(mut v, s, "much", g.number, far, { mut v => line(mut v, "n", percent(rest), type_pt(s), ui.FACE_SEMIBOLD, (if rest >= 0.8 { ai_color(s, rest) } else { pen(s, 0.95) }).with_alpha(0.95 * (g.told * 2.0 - 1.0))) }) }
+    }
+}
+/// The drop of one tool, with its logo in it.
+fn ai_drop(mut v: ui.View<Msg>, s: State, k: u64, d: f32, a: f32, behind: f32) {
+    let ok = s.ai[k].state == A_TOLD
+    let full = fullest(s.ai[k], s.ai_now)
+    let level = v.spring("ai.ring${k}", ui.clamp01(full), motion.REFLOW)
+    glass_drop(mut v, s, "g", d, if ok { level } else { -1.0 }, ai_color(s, full), k.to_f32() * 0.17, false, behind)
+    if a > 0.01 { v.row("c", ui.Box { w: .Fixed(d), h: .Fixed(d), align: .Center, justify: .Center }) { mut v => logo(mut v, s, if is_light(s) && ok && full >= 0.8 { LOGO_PALE + k } else { k }, even(s, 16.0) * d / dial(s), a) } }
 }
 
 // ---- The panel ----
@@ -333,7 +403,7 @@ fn used_text(plan: str, level: f32) -> str {
 fn ai_page(mut v: ui.View<Msg>, s: State) {
     card(mut v, s, "bar", "In the bar") { mut v =>
         flip(mut v, s, "ai", "Show AI usage", "How much of your plans is used", P_AI)
-        choice(mut v, s, "each", "Icons", "One for all your tools, or one for each", P_AI_EACH, ["One", "Each"], 84.0)
+        choice(mut v, s, "each", "Icons", "One drop, and beside it what runs low. Or one for each", P_AI_EACH, ["One", "Each"], 84.0)
     }
     card(mut v, s, "tools", "Tools") { mut v => ai_tools(mut v, s) }
 }

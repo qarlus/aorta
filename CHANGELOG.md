@@ -1,5 +1,10 @@
 # What's new in Aorta
 
+## 0.21.3 (2027-01-01)
+
+- AI usage in the bar is a glass drop that fills up with what you have used, and the liquid in it moves a little. When a tool has used 80% of a limit it drips off the large drop, with its logo and number beside it, and runs back once the limit resets.
+- *AI Usage* in the settings can show a drop for every tool instead, with its logo in it.
+
 ## 0.21.2 (2027-01-01)
 
 - AI usage has one sign in the bar for all your tools, in place of the logo of a single one. The ring around it has a part for each tool, as full as what it has used, and the number beside it is the fullest's.

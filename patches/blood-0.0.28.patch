@@ -29,10 +29,10 @@ index 7f33bc1..4fc27b4 100644
  }
 diff --git a/pkg/ui/win/cpu_raster.h b/pkg/ui/win/cpu_raster.h
 new file mode 100644
-index 0000000..52f4270
+index 0000000..bb04676
 --- /dev/null
 +++ b/pkg/ui/win/cpu_raster.h
-@@ -0,0 +1,2022 @@
+@@ -0,0 +1,2074 @@
 +// CPU renderer for slim overlay windows (bars, docks, HUD strips), and for the ordinary windows of
 +// a program that sets BLOOD_UI_PAINT_ON_CPU. Included by d3d12_win.c only.
 +// Draws the frame that ui_gpu_render has already partitioned, shaped and snapped, with the formulas
@@ -831,8 +831,11 @@ index 0000000..52f4270
 +// b = (wind in km/h / 200, how round it is / 100, 1 if it stands still), c = the colour of a ring. It is drawn from noise and a few
 +// hundred drops into a picture of its own, and again thirty times a second for as long as it is there: by a timer that draws only
 +// what moves, so that nothing else has to be thought about again.
++// SKY_DROP is a round glass with something in it: ink a = (what, how far its waves are ahead of the others', 1 in the light look), b =
++// (how full it is, 1 if it shines), and it leaves out the circle as large as itself around c. SKY_NECK is what still holds two drops
++// together, at the left and the right end of its box. That one doesn't move by itself.
 +#define TRI_SKY 0x20000000u
-+enum { SKY_CLEAR, SKY_PARTLY, SKY_CLOUDY, SKY_FOG, SKY_RAIN, SKY_SNOW, SKY_STORM, SKY_RING, SKY_MS = 30, SKY_CARDS = 7, SKY_TILE = 256 };
++enum { SKY_CLEAR, SKY_PARTLY, SKY_CLOUDY, SKY_FOG, SKY_RAIN, SKY_SNOW, SKY_STORM, SKY_RING, SKY_DROP, SKY_NECK, SKY_MS = 30, SKY_CARDS = 7, SKY_TILE = 256 };
 +typedef struct CSky {
 +    uint32_t key[6], used, drawn;  // What it shows; when it was last needed, and last drawn
 +    int w, h, th;
@@ -1066,6 +1069,52 @@ index 0000000..52f4270
 +        if (k < 256u) for (int y = 0; y < s->h; y++) { uint32_t *p = first + (size_t)y * (size_t)s->w + (size_t)x; *p = k_lerp(0xFF000814u, *p, k); }
 +    }
 +}
++static void k_glass(CpuDraw *d, const TriInst *t, const RECT *b, const ClipRect *soft, float ahead, bool light, float full, bool shine, float a, float time) {
++    V4 ink = c_v4(&t->ink_c);
++    float R = (t->b[1] - t->a[1]) * 0.5f - 1.5f, mx = (t->a[0] + t->b[0]) * 0.5f, my = (t->a[1] + t->b[1]) * 0.5f, e = 1.0f / (2.0f * d->aa);
++    if (R < 1.0f) return;
++    float swell = full > 0.0f ? R * 0.085f : 0.0f, top = R * (1.0f - 2.0f * (0.06f + 0.86f * c_sat(full))), w = 3.1415927f / R, go = time * 1.7f + ahead * 6.2831853f;
++    for (int x = b->left; x < b->right; x++) {
++        float px = ((float)x + d->sx) * d->ptx, u = px - mx, one = top + sinf(u * w + go) * swell, two = top + sinf(u * w + 2.2f - go * 0.8f) * swell;
++        for (int y = b->top; y < b->bottom; y++) {
++            float py = ((float)y + d->sy) * d->pty, v = py - my, r = c_len(u, v), in = c_sat(0.5f + (R - r) * e);
++            if (in <= 0.0f) continue;
++            float cov = in * c_sat(0.5f + (c_len(px - t->c[0], py - t->c[1]) - R) * e);
++            if (soft) cov *= c_clip(soft, px, py, d->aa);
++            if (cov <= 0.0f) continue;
++            uint32_t *at = &c_row(d, y)[x], p = *at;
++            float g = light ? 0.055f : 0.09f, k = light ? 0.0f : 1.0f;
++            p = c_blend(d->c, p, (V4){ k * g * a * cov, k * g * a * cov, k * g * a * cov, g * a * cov });
++            if (full > 0.0f) {
++                float f = c_sat(0.5f + (v - one) * e), q = c_sat(0.5f + (v - two) * e) * 0.45f, s = f + q * (1.0f - f), lit = 0.30f * f * c_sat(1.0f - (v - one) / (R * 0.5f)) * a;
++                V4 of = { c_mix(ink.r, ink.a, lit), c_mix(ink.g, ink.a, lit), c_mix(ink.b, ink.a, lit), ink.a };
++                p = c_blend(d->c, p, c_mul(of, s * cov));
++            }
++            if (shine) {
++                float sx = u / (R * 0.62f), sy = (v + R * 0.52f) / (R * 0.34f), s = c_sat((1.0f - c_len(sx, sy)) * R * 0.34f * e + 0.5f) * 0.30f * c_sat(0.55f - sy * 0.55f) * a * cov;
++                p = c_blend(d->c, p, (V4){ s, s, s, s });
++            }
++            float s = c_sat(1.0f - fabsf(r - (R - 0.5f))) * (light ? 0.13f : 0.20f) * a * cov;
++            *at = c_blend(d->c, p, (V4){ k * s, k * s, k * s, s });
++        }
++    }
++}
++static void k_neck(CpuDraw *d, const TriInst *t, const RECT *b, const ClipRect *soft) {
++    V4 ink = c_v4(&t->ink_c);
++    float R = (t->b[1] - t->a[1]) * 0.5f - 1.5f, my = (t->a[1] + t->b[1]) * 0.5f, l = t->a[0] + R + 1.5f, r = t->b[0] - R - 1.5f, e = 1.0f / (2.0f * d->aa), k = R * 0.9f * c_sat((r - l) / R);
++    if (k < 0.1f) return;
++    for (int y = b->top; y < b->bottom; y++) {
++        uint32_t *row = c_row(d, y);
++        float py = ((float)y + d->sy) * d->pty;
++        for (int x = b->left; x < b->right; x++) {
++            float px = ((float)x + d->sx) * d->ptx, p = c_len(px - l, py - my) - R, q = c_len(px - r, py - my) - R, h = c_max(k - fabsf(p - q), 0.0f) / k;
++            float cov = c_sat(0.5f - (c_min(p, q) - h * h * k * 0.25f) * e) * c_sat(0.5f + p * e) * c_sat(0.5f + q * e) * c_sat(0.5f + (R - fabsf(py - my)) * e);
++            if (px <= l || px >= r || cov <= 0.0f) continue;
++            if (soft) cov *= c_clip(soft, px, py, d->aa);
++            row[x] = c_blend(d->c, row[x], c_mul(ink, cov));
++        }
++    }
++}
 +static void cpu_sky(CpuDraw *d, const TriInst *t) {
 +    V4 how = c_v4(&t->ink_a), more = c_v4(&t->ink_b);
 +    float a = c_sat(how.a), un = 1.0f / c_max(how.a, 0.002f);
@@ -1075,9 +1124,11 @@ index 0000000..52f4270
 +    const ClipRect *clip = (t->meta[0] != UI_NO_CLIP && t->meta[0] < d->clip_n) ? &d->clips[t->meta[0]] : NULL, *soft = clip;
 +    if (!c_clip_box(d, &b, &soft)) return;
 +    int what = (int)(how.r * un * 16.0f + 0.5f);
-+    bool still = more.b * un > 0.5f;
++    bool still = more.b * un > 0.5f || what == SKY_NECK;
 +    if (!c_take(d, &b, 5u | (uint64_t)(still ? 0u : g_sky.tick) << 8, t, sizeof(*t), clip)) return;
 +    float time = still || g_sky.still ? 7.4f : g_sky.t, round = more.g * un * 100.0f, x0 = t->a[0], y0 = t->a[1], W = t->b[0] - x0, H = t->b[1] - y0;
++    if (what == SKY_DROP) { k_glass(d, t, &b, soft, how.g * un, how.b * un > 0.5f, more.r * un, more.g * un > 0.5f, a, time); return; }
++    if (what == SKY_NECK) { k_neck(d, t, &b, soft); return; }
 +    if (what >= SKY_RING) {
 +        // Two thirds of a ring, fading towards its end
 +        V4 ink = c_v4(&t->ink_c);
@@ -1136,13 +1187,14 @@ index 0000000..52f4270
 +        }
 +    }
 +}
-+// 0 nothing moves, 1 only rings, 2 a card with the weather too
++// What moves fastest: 0 nothing, 1 what is in a drop, 2 a ring, 3 a card with the weather
 +static int c_has_sky(const UiGpu *g) {
 +    int has = 0;
-+    for (uint32_t i = 0, n = g->last_frame.base_t + g->last_frame.ov_t; i < n && has < 2; i++) {
++    for (uint32_t i = 0, n = g->last_frame.base_t + g->last_frame.ov_t; i < n && has < 3; i++) {
 +        if ((g->tris[i].meta[1] & TRI_SKY) == 0u) continue;
-+        V4 how = c_v4(&g->tris[i].ink_a);
-+        has = how.r * 16.0f < ((float)SKY_RING - 0.5f) * how.a ? 2 : 1;
++        V4 how = c_v4(&g->tris[i].ink_a), more = c_v4(&g->tris[i].ink_b);
++        int what = (int)(how.r / c_max(how.a, 0.002f) * 16.0f + 0.5f), is = what < SKY_RING ? 3 : what == SKY_RING ? 2 : what == SKY_DROP && more.b < 0.5f * how.a ? 1 : 0;
++        if (is > has) has = is;
 +    }
 +    return has;
 +}
@@ -2029,8 +2081,8 @@ index 0000000..52f4270
 +    LARGE_INTEGER now;
 +    int has = g && g->cpu && (HWND)g->surf.hwnd == h ? c_has_sky(g) : 0;
 +    if (has) {
-+        // A ring in the bar may turn for hours: half as often is enough for it.
-+        if (!g_sky.still && has != g_sky.has) { g_sky.has = has; (void)SetTimer(h, id, has == 2 ? SKY_MS : 2 * SKY_MS, sky_next); }
++        // What is in the bar may move for hours: half as often is enough for a ring, and a third for a drop, which is slow.
++        if (!g_sky.still && has != g_sky.has) { g_sky.has = has; (void)SetTimer(h, id, has == 3 ? SKY_MS : has == 2 ? 2 * SKY_MS : 3 * SKY_MS, sky_next); }
 +        if (!IsWindowVisible(h)) return;
 +        (void)QueryPerformanceCounter(&now);
 +        g_sky.t = 30.0f + (float)((double)(now.QuadPart - g_sky.from) / (double)g_sky.each);
@@ -2051,7 +2103,7 @@ index 0000000..52f4270
 +    (void)QueryPerformanceFrequency(&each);
 +    g_sky.from = now.QuadPart; g_sky.each = each.QuadPart; g_sky.t = 30.0f; g_sky.tick++;
 +    g_sky.still = !move;
-+    g_sky.has = 2;
++    g_sky.has = 3;
 +    // Without animations it comes once a minute, to see whether all of it can go.
 +    if (SetTimer((HWND)g->surf.hwnd, 0x5C1u, move ? SKY_MS : 60000u, sky_next)) g_sky.g = g;
 +}
