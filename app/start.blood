@@ -17,19 +17,8 @@ fn start_body(s: State) -> f32 { s.start_size[1] - START_AT - 4.0 - LINE - BRIM 
 fn start_cols(s: State) -> u64 { tile_cols(start_in(s)) }
 /// Rows of apps and files on screen, below a heading or above the one for the web.
 fn start_rows(s: State) -> u64 { ((start_body(s) - ROW_H - (if s.query.len() > 0 && s.typed.name.len() > 0 { TYPED_H } else { 0.0 })) / ROW_H).to_u64() }
-/// How much of what Start grows goes to the left: see `pills`.
-fn start_lean(s: State) -> f32 {
-    let at: u64 = 0
-    let home: u64 = PILLS
-    let n: u64 = 0
-    for k in s.order {
-        if !shown(s, k) { continue }
-        if k == B_START { at = n }
-        if k == B_HOME { home = n }
-        n += 1
-    }
-    if !has(s, P_CENTER) || home == PILLS || home == 0 || home + 1 >= n { 0.5 } else if at < home { 1.0 } else { 0.0 }
-}
+/// How much of what Start grows goes to the left: it stays below the middle of its pill.
+fn start_lean(_s: State) -> f32 { 0.5 }
 /// An edge to drag. `x`, `y`: whether it is the left or right one, -1 or 1, and the far one from the bar.
 fn start_edge(mut v: ui.View<Msg>, s: State, key: str, x: f32, y: bool, w: f32, h: f32) {
     let lean = start_lean(s)
@@ -67,7 +56,7 @@ fn typed_card(mut v: ui.View<Msg>, s: State, a: f32, w: f32) {
     let t = s.typed
     let on = s.chosen == TYPED_ROW
     let armed = t.what == Y_POWER && s.armed.to_i64() == t.n && t.n > 101
-    let look = v.style(ui.Style { opacity: a, radius: 15.0, corners: .Squircle, bg: .Some(if armed { red() } else if on { tone(s, 44u8) } else { card_tone(s) }), hover_bg: .Some(if armed { red() } else { tone(s, 46u8) }), pressed_bg: .Some(tone(s, 56u8)) })
+    let look = v.style(ui.Style { opacity: a, radius: 10.0, bg: .Some(if armed { red() } else if on { tone(s, 44u8) } else { card_tone(s) }), hover_bg: .Some(if armed { red() } else { tone(s, 46u8) }), pressed_bg: .Some(tone(s, 56u8)) })
     v.row("typed", ui.Box { w: .Fixed(w), h: .Fixed(TYPED_H - 6.0), gap: 12.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
         if t.what != Y_NONE { v.on_click(.FindRun { row: TYPED_ROW }); v.describe_click_label("${t.name}, ${t.under}") }
         v.row("i", ui.Box { w: .Fixed(34.0), h: .Fixed(34.0), align: .Center, justify: .Center, style: v.style(ui.Style { corners: .Circle, bg: .Some(if armed { snow(0.2) } else { lit_tone(s, 0.0) }) }) }) { mut v => sign(mut v, "s", t.icon, 15.0, if armed { snow(1.0) } else { accent(s) }) }
@@ -86,7 +75,7 @@ const STRIP: f32 = 26.0
 
 /// Where the text field of Start is in the tree, so that opening Start can give it the keyboard.
 fn search_id() -> ui.Id {
-    ui.Id.root().child("root").child("all").child("bar").child("start").child("island").child("panel").child("in").child("body").child("find")
+    ui.Id.root().child("root").child("all").child("bar").child("start").child("island").child("below").child("drop").child("front").child("panel").child("in").child("body").child("find")
 }
 
 /// Four small squares: the sign of Start.
@@ -99,7 +88,7 @@ fn squares(mut v: ui.View<Msg>, s: State, d: f32) {
 
 /// What something in Start that can be pressed looks like.
 fn spot(mut v: ui.View<Msg>, s: State, a: f32, on: bool, r: f32) -> ui.StyleId {
-    v.style(ui.Style { opacity: a, radius: r, corners: .Squircle, bg: .Some(if on { tone(s, 42u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, if on { 42u8 } else { 30u8 })), pressed_bg: .Some(tone(s, 62u8)) })
+    v.style(ui.Style { opacity: a, radius: r, bg: .Some(if on { tone(s, 42u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, if on { 42u8 } else { 30u8 })), pressed_bg: .Some(tone(s, 62u8)) })
 }
 /// A right click on what was just drawn opens the menu of row `i`. `x` and `y`: where it is in the panel.
 fn picks(mut v: ui.View<Msg>, i: u64, x: f32, y: f32) {
@@ -170,7 +159,7 @@ fn start_head(mut v: ui.View<Msg>, s: State, key: str, a: f32, name: str, more: 
         line(mut v, "m", more, 11.5, 0u8, pen(s, 0.45))
         v.space()
         if go.len() > 0 {
-            let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(tone(s, 34u8)), pressed_bg: .Some(tone(s, 46u8)) })
+            let look = v.style(ui.Style { radius: 7.0, hover_bg: .Some(tone(s, 34u8)), pressed_bg: .Some(tone(s, 46u8)) })
             v.row("go", ui.Box { w: .Hug, h: .Fixed(24.0), gap: 5.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: look }) { mut v =>
                 v.on_click(.AllApps { on: all })
                 v.describe_click_label(go)
@@ -255,7 +244,7 @@ fn all_apps(mut v: ui.View<Msg>, s: State, a: f32) {
 fn power(mut v: ui.View<Msg>, s: State, key: str, icon: str, label: str, what: u32) {
     let hot = s.armed == what
     let w = points(mut v, "power.${key}", if hot { 96.0 } else { 34.0 })
-    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(if hot { red() } else { ui.Color.clear() }), hover_bg: .Some(if hot { red() } else { tone(s, 34u8) }), pressed_bg: .Some(tone(s, 46u8)), clip_children: true })
+    let look = v.style(ui.Style { radius: 9.0, bg: .Some(if hot { red() } else { ui.Color.clear() }), hover_bg: .Some(if hot { red() } else { tone(s, 34u8) }), pressed_bg: .Some(tone(s, 46u8)), clip_children: true })
     v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(LINE), gap: 7.0, align: .Center, justify: .Center, style: look }) { mut v =>
         v.on_click(.Power { what })
         v.describe_click_label(label)
@@ -278,7 +267,7 @@ fn pick_menu(mut v: ui.View<Msg>, s: State, e: Entry) {
     let y = std.num.clamp<f32>(s.pick_y, 8.0, start_height(s) - high - 8.0)
     v.col("pick", ui.Box { w: .Fixed(start_width(s)), h: .Fixed(start_height(s)), pad: ui.Insets { left: x, right: 0.0, top: y, bottom: 0.0 } }) { mut v =>
         v.on_click(.PickOff)
-        let look = v.style(ui.Style { opacity: std.num.max<f32>(ui.clamp01(q * 1.6), 0.02), radius: 17.0, corners: .Squircle, bg: .Some(tone(s, 30u8)), color: .Some(pen(s, 1.0)), border_w: 1.0, border: .Some(tone(s, 56u8)), pad: ui.Insets.all(BRIM) })
+        let look = v.style(ui.Style { opacity: std.num.max<f32>(ui.clamp01(q * 1.6), 0.02), pad: ui.Insets.all(BRIM), ..ground(s, if on_glass(s) { base(s) } else { tone(s, 30u8) }, 14.0) })
         v.col("menu", ui.Box { w: .Fixed(MENU_W), h: .Hug, style: look }) { mut v =>
             menu_name(mut v, s, e.name)
             menu_item(mut v, s, "open", "arrow.up.right.square", "Open", .PickDo { what: DO_OPEN })
@@ -292,7 +281,7 @@ fn pick_menu(mut v: ui.View<Msg>, s: State, e: Entry) {
                 hair(mut v, s, "r", MENU_IN)
                 // The second press does it; until then it says what goes.
                 if s.sure.len() > 0 {
-                    let hot = v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(red()), hover_opacity: .Some(0.9), pressed_opacity: .Some(0.75) })
+                    let hot = v.style(ui.Style { radius: 9.0, bg: .Some(red()), hover_opacity: .Some(0.9), pressed_opacity: .Some(0.75) })
                     v.row("sure", ui.Box { w: .Fixed(MENU_IN), h: .Fixed(LINE), gap: 9.0, align: .Center, pad: ui.Insets.xy(INSET, 0.0), style: hot }) { mut v =>
                         v.on_click(.PickDo { what: DO_REMOVE })
                         v.describe_click_label(s.sure)
@@ -320,7 +309,7 @@ fn start_panel(mut v: ui.View<Msg>, s: State, q: f32) {
     v.stack("in", ui.Box { w: .Fixed(start_width(s)), h: .Fixed(start_height(s)) }) { mut v =>
         v.col("body", ui.Box { w: .Fixed(start_width(s)), gap: 4.0, pad: ui.Insets.all(BRIM) }) { mut v =>
             // Never quite invisible: what cannot be seen cannot take the keyboard.
-            let field = v.style(ui.Style { opacity: std.num.max<f32>(part(s, q, 0, 4), 0.02), radius: 13.0, corners: .Squircle, bg: .Some(tone(s, 30u8)), hover_bg: .Some(tone(s, 30u8)), pressed_bg: .Some(tone(s, 30u8)), color: .Some(pen(s, if s.query.len() > 0 { 0.97 } else { 0.5 })), font: ui.Font.sized(13.5, 0u8), pad: ui.Insets.xy(12.0, 8.0) })
+            let field = v.style(ui.Style { opacity: std.num.max<f32>(part(s, q, 0, 4), 0.02), radius: 10.0, gradient: .Some(field_ground(s, 30u8, true)), color: .Some(pen(s, if s.query.len() > 0 { 0.97 } else { 0.5 })), font: ui.Font.sized(13.5, 0u8), pad: ui.Insets.xy(12.0, 8.0) })
             v.field("find", "Search, calculate, or say what to do", s.query, ui.FieldSpec { w: .Fixed(w), h: .Fixed(36.0), style: field }) { move text => .Find { text: move text } }
             v.on_key(.Enter, ui.Mods {}, .FindRun { row: s.chosen })
             v.on_key(.Down, ui.Mods {}, .FindStep { x: 0, y: 1 })
@@ -351,7 +340,7 @@ fn start_panel(mut v: ui.View<Msg>, s: State, q: f32) {
             }
             v.row("low", ui.Box { w: .Fixed(w), h: .Fixed(LINE), gap: 2.0, align: .Center, style: low }) { mut v =>
                 if s.name.len() > 0 {
-                    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, hover_bg: .Some(tone(s, 34u8)), pressed_bg: .Some(tone(s, 46u8)) })
+                    let look = v.style(ui.Style { radius: 9.0, hover_bg: .Some(tone(s, 34u8)), pressed_bg: .Some(tone(s, 46u8)) })
                     v.row("me", ui.Box { w: .Hug, h: .Fixed(LINE), gap: 9.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: look }) { mut v =>
                         v.on_click(.Account)
                         v.describe_click_label("Your account")
@@ -386,7 +375,7 @@ fn task_button(mut v: ui.View<Msg>, s: State, i: u64) {
     let h = w
     let icon = even(s, 26.0)
     let middle = if has(s, P_MIDDLE) { 3u32 } else { 1u32 }
-    let look = v.style(ui.Style { radius: z(s, 13.0), corners: .Squircle, bg: .Some(if on { tone(s, 36u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, if on { 50u8 } else { 42u8 })), pressed_bg: .Some(tone(s, 62u8)) })
+    let look = v.style(ui.Style { radius: key_round(s), bg: .Some(if on { tone(s, 36u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, if on { 50u8 } else { 42u8 })), pressed_bg: .Some(tone(s, 62u8)) })
     // The mark: none for a pin that isn't running, a dot for an open app, a line for the one in use.
     let mark = v.spring("mark.${id}", if on { 14.0 } else if t.windows > 1u32 { 10.0 } else if t.windows > 0u32 { 4.0 } else { 0.0 }, motion.REFLOW)
     v.stack_at("task", id.to_u64(), ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
@@ -425,7 +414,7 @@ fn task_button(mut v: ui.View<Msg>, s: State, i: u64) {
 }
 
 fn tasks(mut v: ui.View<Msg>, s: State, w: f32) {
-    let look = v.style(ui.Style { radius: pill_high(s) / 2.0, corners: .Squircle, bg: .Some(base(s)), color: .Some(pen(s, 1.0)), border_w: 1.0, border: .Some(rim(s)), clip_children: true, pad: ui.Insets.xy(4.0, 0.0) })
+    let look = v.style(ui.Style { pad: ui.Insets.xy(4.0, 0.0), ..ground(s, base(s), pill_round(s)) })
     v.row("tasks", ui.Box { w: .Fixed(w), h: .Fixed(pill_high(s)), align: .Center, style: look }) { mut v =>
         for i in 0..s.tasks.len() { task_button(mut v, s, i) }
     }
@@ -439,7 +428,7 @@ const MENU_IN: f32 = MENU_W - 2.0 * BRIM
 /// A line of a menu. The one in Start lies on a panel and is lighter than that, so what is pointed at has to be lighter still.
 fn menu_look(mut v: ui.View<Msg>, s: State) -> ui.StyleId {
     let over = if s.open == .Start { 50u8 } else { 34u8 }
-    v.style(ui.Style { radius: 12.0, corners: .Squircle, hover_bg: .Some(tone(s, over)), pressed_bg: .Some(tone(s, over + 14u8)) })
+    v.style(ui.Style { radius: 9.0, hover_bg: .Some(tone(s, over)), pressed_bg: .Some(tone(s, over + 14u8)) })
 }
 /// Its sign and its words, `room` for what follows them.
 fn menu_words(mut v: ui.View<Msg>, s: State, icon: str, text: str, room: f32, ink: f32) {
@@ -472,7 +461,7 @@ fn menu(mut v: ui.View<Msg>, s: State) {
     let y = away(s) + pill_high(s) - slip
     let place = ui.Insets { left: x, right: 0.0, top: if s.bottom { 0.0 } else { y }, bottom: if s.bottom { y } else { 0.0 } }
     v.col("place", ui.Box { w: .Fixed(s.wide), h: .Fill, justify: if s.bottom { .End } else { .Start }, pad: place }) { mut v =>
-        let look = v.style(ui.Style { opacity: a, radius: 17.0, corners: .Squircle, bg: .Some(base(s)), color: .Some(pen(s, 1.0)), border_w: 1.0, border: .Some(rim(s)), pad: ui.Insets.all(BRIM) })
+        let look = v.style(ui.Style { opacity: a, pad: ui.Insets.all(BRIM), ..ground(s, base(s), 14.0) })
         v.col("menu", ui.Box { w: .Fixed(MENU_W), h: .Hug, style: look }) { mut v =>
             if s.menu_id == 0u32 {
                 menu_item(mut v, s, "task", "waveform.path.ecg", "Task manager", .ManOpen)

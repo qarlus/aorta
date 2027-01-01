@@ -73,7 +73,7 @@ fn output(mut v: ui.View<Msg>, s: State) {
     let muted = s.sys.muted != 0u32
     let fixed = s.sys.fixed != 0u32
     let at = stands(s, K_ROW)
-    let look = if fixed || at { line_look(mut v, s, 1.0, at) } else { v.style(ui.Style { radius: 12.0 }) }
+    let look = if fixed || at { line_look(mut v, s, 1.0, at) } else { v.style(ui.Style { radius: 9.0 }) }
     v.row("device", ui.Box { w: .Fixed(SUB_W), h: .Fixed(LINE), gap: 10.0, align: .Center, pad: ui.Insets.xy(INSET, 0.0), style: look }) { mut v =>
         if fixed {
             v.on_click(.Mute)
@@ -92,7 +92,7 @@ fn app_row(mut v: ui.View<Msg>, s: State, i: u64) {
     let id = p.id
     let quiet = p.muted || !p.active
     v.row_at("app", id.to_u64(), ui.Box { w: .Fixed(SUB_W), h: .Fixed(LINE), gap: 6.0, align: .Center, pad: ui.Insets { left: 5.0, right: INSET, top: 0.0, bottom: 0.0 } }) { mut v =>
-        let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, border_w: if stands(s, K_APP + id.to_u64()) { 1.5 } else { 0.0 }, border: .Some(accent(s)), hover_bg: .Some(tone(s, 48u8)), pressed_bg: .Some(tone(s, 62u8)) })
+        let look = v.style(ui.Style { radius: 7.0, border_w: if stands(s, K_APP + id.to_u64()) { 1.5 } else { 0.0 }, border: .Some(accent(s)), hover_bg: .Some(tone(s, 48u8)), pressed_bg: .Some(tone(s, 62u8)) })
         v.row("face", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: look }) { mut v =>
             v.on_click(.AppVolume { id, to: -1.0 })
             v.describe_click_label("${p.name}: ${if p.muted { "muted" } else { "on" }}")

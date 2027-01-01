@@ -21,7 +21,7 @@ fn man_far(mut v: ui.View<Msg>, m: Man, w: f32, h: f32) {
 }
 fn far_row(mut v: ui.View<Msg>, m: Man, a: Away, under: str, lit: bool, ill: bool) {
     let on = m.s.who == a.info.id
-    v.row_ix(a.info.id.to_u64(), ui.Box { w: .Fixed(THING_W), h: .Fixed(52.0), gap: 11.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(if on { tone(m.s, 34u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(m.s, 34u8)), pressed_bg: .Some(tone(m.s, 48u8)) }) }) { mut v =>
+    v.row_ix(a.info.id.to_u64(), ui.Box { w: .Fixed(THING_W), h: .Fixed(52.0), gap: 11.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { radius: 9.0, bg: .Some(if on { tone(m.s, 34u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(m.s, 34u8)), pressed_bg: .Some(tone(m.s, 48u8)) }) }) { mut v =>
         v.on_click(mm(.Server { id: a.info.id }))
         v.describe_click_label(a.name)
         rack(mut v, 17.0, if lit { accent(m.s) } else { pen(m.s, 0.4) })
@@ -33,7 +33,7 @@ fn far_row(mut v: ui.View<Msg>, m: Man, a: Away, under: str, lit: bool, ill: boo
 }
 /// A button for something Aorta does with servers.
 fn far_button(mut v: ui.View<Msg>, s: State, key: str, icon: str, text: str, what: u32, id: u32) {
-    let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(tone(s, 34u8)), pressed_bg: .Some(tone(s, 48u8)) })
+    let look = v.style(ui.Style { radius: 7.0, hover_bg: .Some(tone(s, 34u8)), pressed_bg: .Some(tone(s, 48u8)) })
     v.row(key, ui.Box { w: .Hug, h: .Fixed(30.0), gap: 7.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
         v.on_click(.Far { what, id })
         v.describe_click_label(text)

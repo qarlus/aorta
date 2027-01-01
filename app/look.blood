@@ -13,9 +13,17 @@ fn type_pt(s: State) -> f32 { TYPE[pref(s, P_SIZE).to_u64()] }
 fn z(s: State, v: f32) -> f32 { std.f32.round(v * pill_high(s) / 40.0) }
 /// The same as an even number. What is in the middle of a pill, which is even too, is then on whole points and sharp.
 fn even(s: State, v: f32) -> f32 { 2.0 * std.f32.round(v * pill_high(s) / 80.0) }
-/// An island growing into its panel: quick, a little past its size, then still. Closing never bounces.
-const GROW: motion.Token = motion.Token { enter: motion.Spring { duration: 0.36, bounce: 0.22 }, exit: motion.Spring { duration: 0.3, bounce: 0.0 } }
-/// What is inside follows the shape, and is gone before it has closed.
+/// A panel running out of its pill, and back up into it. Neither bounces. `melt_time` makes an even clock of it.
+const GROW: motion.Token = motion.Token { enter: motion.Spring { duration: 0.44, bounce: 0.0 }, exit: motion.Spring { duration: 0.19, bounce: 0.0 } }
+/// How far along in its time a spring without a bounce is, when it has come `q` of its way: (1 + t) * e^-t is what is left.
+fn melt_time(q: f32) -> f32 {
+    if q <= 0.0 { return 0.0 }
+    if q >= 0.9826 { return 1.0 }
+    let (lo, hi) = (0.0f32, 6.0f32)
+    for _ in 0..14u64 { let t = (lo + hi) / 2.0; if 1.0 - (1.0 + t) * std.f32.exp(-t) < q { lo = t } else { hi = t } }
+    lo / 6.0
+}
+/// How a menu comes and goes.
 const SHOW: motion.Token = motion.Token { enter: motion.Spring { duration: 0.62, bounce: 0.0 }, exit: motion.Spring { duration: 0.16, bounce: 0.0 } }
 
 /// What the colours depend on: `win/look_win.c` asks Windows and looks at the wallpaper. Same layout as `BarHue`.
@@ -36,7 +44,7 @@ fn is_light(s: State) -> bool { let t = pref(s, P_THEME); t == 1u32 || t == 2u32
 fn theme_of(s: State) -> ui.tokens.Theme { if is_light(s) { .Light } else { .Dark } }
 /// Whether there are other colours now. The C side is told what it draws with.
 fn sync_hue(mut s: State) -> bool needs { Looks } {
-    let want = flag(pref(s, P_ACCENT) == ACCENT_WALL || pref(s, P_SHADE) == SHADE_WALL || s.open == .Home && s.home_tab == 2 && s.page == PAGE_LOOK)
+    let want = flag(pref(s, P_ACCENT) == ACCENT_WALL || pref(s, P_SHADE) >= SHADE_WALL || s.open == .Home && s.home_tab == 2 && s.page == PAGE_LOOK)
     if want.to_u8() != s.hue_want { s.hue_want = want.to_u8(); Looks.want(want) }
     let rev = Looks.rev()
     let other = rev != s.hue_rev
@@ -76,12 +84,36 @@ fn seen_on(s: State, c: ui.Color) -> ui.Color {
 }
 /// A grey as bright as `c`, a little bluer than grey, or with a breath of the wallpaper when the panels have one.
 fn greyish(s: State, c: u8) -> ui.Color {
+    if on_glass(s) { return veil(s, c) }
     if pref(s, P_SHADE) == SHADE_WALL && s.hue.seen != 0u32 {
         let (h, much) = hue_of(s.hue.wall)
         return solid(of_hue(h, (if is_light(s) { 0.05 } else { 0.24 }) * std.num.min<f32>(much * 2.0, 1.0), (c.to_f32() + 3.0) / 255.0))
     }
     ui.Color.srgb(c, c, c + 4u8, 1.0)
 }
+/// The same for what lies on glass: a breath of white, so that the wallpaper still shows, or of black in the light look.
+fn veil(s: State, c: u8) -> ui.Color {
+    if is_light(s) { return ui.Color.srgb(20u8, 20u8, 40u8, std.num.max<f32>(490.0 - 2.0 * c.to_f32(), 0.0) / 330.0) }
+    snow(std.num.clamp<f32>((ui.Color.srgb(c, c, c, 1.0).r - 0.0035) * 2.2, 0.0, 1.0))
+}
+fn on_glass(s: State) -> bool { pref(s, P_SHADE) == SHADE_GLASS }
+/// What a pill and a panel are made of. Glass is the wallpaper, blurred: Blood's drawing code fills it in where it finds this `rim_alpha`.
+const GLASS_MARK: f32 = 0.0078125
+fn glass_tint(s: State) -> ui.Color { if is_light(s) { ui.Color.srgb(247u8, 247u8, 252u8, 0.81) } else { ui.Color.srgb(22u8, 22u8, 30u8, 0.78) } }
+fn glass_rim(s: State) -> ui.Color { if is_light(s) { ui.Color.srgb(20u8, 20u8, 50u8, 0.16) } else { snow(0.055) } }
+fn ground(s: State, bg: ui.Color, r: f32) -> ui.Style {
+    if on_glass(s) && bg == base(s) { return ui.Style { radius: r, gradient: .Some(ui.Gradient { from: glass_tint(s), to: glass_rim(s), vertical: true, rim_alpha: GLASS_MARK }), border_w: 1.0, color: .Some(pen(s, 1.0)), clip_children: true } }
+    ui.Style { radius: r, bg: .Some(bg), color: .Some(pen(s, 1.0)), border_w: 1.0, border: .Some(rim(s)), clip_children: true }
+}
+/// A field to type in has a line along its foot, in the accent once something is typed. Blood's drawing code knows it by this `rim_alpha`.
+const LINE_MARK: f32 = 0.00390625
+fn field_ground(s: State, c: u8, full: bool) -> ui.Gradient { ui.Gradient { from: tone(s, c), to: if full { accent(s) } else { pen(s, 0.34) }, vertical: true, rim_alpha: LINE_MARK } }
+/// Some of a colour on the ground.
+fn over_ground(s: State, c: ui.Color, much: f32) -> ui.Color { if on_glass(s) { c.with_alpha(much) } else { ui.Color.mix_srgb(base(s), c, much) } }
+/// How round a pill is, and a button in it.
+fn pill_round(s: State) -> f32 { std.f32.round(pill_high(s) * 0.34) }
+fn key_round(s: State) -> f32 { pill_round(s) - 3.0 }
+const PANEL_ROUND: f32 = 16.0
 fn rim(s: State) -> ui.Color { greyish(s, if is_light(s) { 212u8 } else { 44u8 }) }
 /// Solid, for buttons on a card: see-through white comes out much lighter. `c` is how bright it is in the dark look.
 fn tone(s: State, c: u8) -> ui.Color { greyish(s, if is_light(s) { 249u8 - c / 2u8 } else { c }) }
@@ -105,6 +137,12 @@ fn sign(mut v: ui.View<Msg>, key: str, name: str, pt: f32, color: ui.Color) {
     let st = v.style(ui.Style { color: .Some(color) })
     v.system_symbol_styled(key, name, pt + 4.0, pt, 0u8, .StyleInk, st)
 }
+/// What closes or removes: like the one of a window, red under the pointer.
+fn close_red() -> ui.Color { ui.Color.srgb(196u8, 43u8, 28u8, 1.0) }
+fn cross(mut v: ui.View<Msg>, pt: f32, color: ui.Color) {
+    v.system_symbol_styled("i", "xmark", pt + 4.0, pt, 0u8, .StyleInk, v.style(ui.Style { color: .Some(color), hover_color: .Some(snow(1.0)), pressed_color: .Some(snow(1.0)), inherit_hover: true }))
+}
+fn cross_look(mut v: ui.View<Msg>, r: f32) -> ui.StyleId { v.style(ui.Style { radius: r, hover_bg: .Some(close_red()), pressed_bg: .Some(ui.Color.srgb(160u8, 36u8, 24u8, 1.0)) }) }
 
 fn text_style(mut v: ui.View<Msg>, pt: f32, face: u8, color: ui.Color) -> ui.StyleId {
     v.style(ui.Style { font: ui.Font.sized(pt, face), color: .Some(color) })
@@ -122,7 +160,15 @@ fn glyph(mut v: ui.View<Msg>, s: State, key: str, name: str, label: str, box_pt:
 
 /// The same in a colour, for one that is switched on.
 fn glyph_in(mut v: ui.View<Msg>, s: State, key: str, name: str, label: str, box_pt: f32, pt: f32, alpha: f32, color: ui.Color, move msg: Msg) {
-    let look = v.style(ui.Style { opacity: alpha, corners: .Circle, hover_bg: .Some(pen(s, 0.16)), pressed_bg: .Some(pen(s, 0.26)) })
+    if name == "xmark" {
+        v.row(key, ui.Box { w: .Fixed(box_pt), h: .Fixed(box_pt), align: .Center, justify: .Center, style: cross_look(mut v, 7.0) }) { mut v =>
+            v.on_click(msg.clone())
+            v.describe_click_label(label)
+            cross(mut v, pt, color.with_alpha(color.a * alpha))
+        }
+        return
+    }
+    let look = v.style(ui.Style { opacity: alpha, radius: std.num.min<f32>(box_pt * 0.28, 9.0), hover_bg: .Some(pen(s, 0.16)), pressed_bg: .Some(pen(s, 0.26)) })
     v.row(key, ui.Box { w: .Fixed(box_pt), h: .Fixed(box_pt), align: .Center, justify: .Center, style: look }) { mut v =>
         v.on_click(msg.clone())
         v.describe_click_label(label)
@@ -132,21 +178,20 @@ fn glyph_in(mut v: ui.View<Msg>, s: State, key: str, name: str, label: str, box_
 
 /// The X at the end of a row. It keeps its place, but is only seen while the pointer is on that row.
 fn remove(mut v: ui.View<Msg>, s: State, seen: bool, move msg: Msg) {
-    let look = v.style(ui.Style { radius: 8.0, corners: .Squircle, hover_bg: .Some(tone(s, 62u8)), pressed_bg: .Some(tone(s, 78u8)) })
-    v.row("x", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center, style: look }) { mut v =>
+    v.row("x", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center, style: cross_look(mut v, 7.0) }) { mut v =>
         v.on_click(msg.clone())
         v.describe_click_label("Remove")
-        sign(mut v, "i", "xmark", 11.0, if seen { pen(s, 0.9) } else { ui.Color.clear() })
+        cross(mut v, 9.5, if seen { pen(s, 0.75) } else { ui.Color.clear() })
     }
 }
 
-/// A filled circle with a dark sign in it: the one button that matters most.
+/// A filled button with a dark sign in it: the one that matters most.
 fn round(mut v: ui.View<Msg>, s: State, key: str, name: str, label: str, box_pt: f32, pt: f32, fill: ui.Color, move msg: Msg) {
-    let look = v.style(ui.Style { corners: .Circle, bg: .Some(fill), color: .Some(on_pen(s)), hover_opacity: .Some(0.88), pressed_opacity: .Some(0.7) })
+    let look = v.style(ui.Style { radius: std.num.min<f32>(box_pt * 0.28, 10.0), bg: .Some(fill), color: .Some(on_pen(s)), hover_opacity: .Some(0.88), pressed_opacity: .Some(0.7) })
     v.row(key, ui.Box { w: .Fixed(box_pt), h: .Fixed(box_pt), align: .Center, justify: .Center, style: look }) { mut v =>
         v.on_click(msg.clone())
         v.describe_click_label(label)
-        sign(mut v, "i", name, pt, on_pen(s))
+        sign(mut v, "i", name, pt, over_fill(fill, 1.0))
     }
 }
 
@@ -170,14 +215,14 @@ const HAIR: f32 = 11.0
 const CAP: f32 = 26.0
 
 /// Parts that belong together lie on a sheet, a little lighter than the panel.
-fn card_tone(s: State) -> ui.Color { tone(s, 27u8) }
-fn sheet_look(mut v: ui.View<Msg>, s: State, a: f32) -> ui.StyleId { v.style(ui.Style { opacity: a, radius: 16.0, corners: .Squircle, bg: .Some(card_tone(s)) }) }
+fn card_tone(s: State) -> ui.Color { if on_glass(s) && is_light(s) { snow(0.5) } else { tone(s, 27u8) } }
+fn sheet_look(mut v: ui.View<Msg>, s: State, a: f32) -> ui.StyleId { v.style(ui.Style { opacity: a, radius: 12.0, bg: .Some(card_tone(s)) }) }
 fn sheet(mut v: ui.View<Msg>, s: State, key: str, w: f32, h: f32, a: f32, body: |mut ui.View<Msg>| -> ()) {
     v.col(key, ui.Box { w: .Fixed(w), h: .Fixed(h), pad: ui.Insets.all(12.0), style: sheet_look(mut v, s, a) }) { mut v => body(mut v) }
 }
 /// A button that is only words, and a sign if it has one.
 fn quiet_button(mut v: ui.View<Msg>, s: State, key: str, icon: str, text: str, move msg: Msg) {
-    let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(tone(s, 40u8)), pressed_bg: .Some(tone(s, 50u8)) })
+    let look = v.style(ui.Style { radius: 7.0, hover_bg: .Some(tone(s, 40u8)), pressed_bg: .Some(tone(s, 50u8)) })
     v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: look }) { mut v =>
         v.on_click(msg.clone())
         v.describe_click_label(text)
@@ -214,7 +259,7 @@ fn heading(mut v: ui.View<Msg>, s: State, key: str, text: str, w: f32) {
 }
 /// A line that can be pressed: nothing around it until the pointer is there. `at`: the arrows stand on it.
 fn line_look(mut v: ui.View<Msg>, s: State, a: f32, at: bool) -> ui.StyleId {
-    v.style(ui.Style { opacity: a, radius: 12.0, corners: .Squircle, bg: .Some(if at { tone(s, 34u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, 34u8)), pressed_bg: .Some(tone(s, 48u8)), border_w: if at { 1.5 } else { 0.0 }, border: if at { .Some(accent(s)) } else { .None } })
+    v.style(ui.Style { opacity: a, radius: 9.0, bg: .Some(if at { tone(s, 34u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, 34u8)), pressed_bg: .Some(tone(s, 48u8)), border_w: if at { 1.5 } else { 0.0 }, border: if at { .Some(accent(s)) } else { .None } })
 }
 /// A thin line that is full so far.
 fn gauge_bar(mut v: ui.View<Msg>, s: State, key: str, level: f32, w: f32, color: ui.Color) {
@@ -237,33 +282,73 @@ fn ring(mut v: ui.View<Msg>, key: str, size: f32, width: f32, level: f32, color:
 /// A length that eases to its new value. It stops within a tenth of a point, where nobody sees the rest.
 fn points(mut v: ui.View<Msg>, key: str, to: f32) -> f32 { v.spring(key, to * 0.01, motion.REFLOW) / 0.01 }
 
-/// A pill that becomes a panel while it is the open one, and back.
-/// Both contents stay what they are; only the shape between them is sprung.
+/// A pill, and the panel that runs out of it like something thick and gathers below it. Going back it is drawn up into the pill.
+/// Of two at a time only the one that opens is seen.
 fn island(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape, bg: ui.Color, pill: |mut ui.View<Msg>| -> (), panel: |mut ui.View<Msg>, f32| -> ()) {
     let which = panel_of(s, p.pill)
-    let look = v.style(ui.Style { radius: sh.r, corners: .Squircle, bg: .Some(bg), color: .Some(pen(s, 1.0)), border_w: 1.0, border: .Some(rim(s)), clip_children: true })
-    v.stack("island", ui.Box { w: .Fixed(sh.w), h: .Fixed(sh.h), style: look }) { mut v =>
+    let low = pill_high(s)
+    let mine = s.open == which
+    v.stack("island", ui.Box { w: .Fixed(s.wide), h: .Fill }) { mut v =>
         // There from the first turn, so that a field in it can take the keyboard.
-        if s.open == which || sh.q > 0.01 {
-            v.col("panel", ui.Box { w: .Fixed(std.num.max<f32>(sh.full, sh.w)), h: .Fixed(std.num.max<f32>(sh.high, sh.h)) }) { mut v => panel(mut v, sh.q) }
-        }
-        if sh.q < 0.4 {
-            let fade = v.style(ui.Style { opacity: ui.clamp01(1.0 - sh.q * 2.5) })
-            v.col("pill", ui.Box { w: .Fixed(sh.w), h: .Fixed(sh.h), justify: if s.bottom { .End } else { .Start }, style: fade }) { mut v =>
-                v.row("in", ui.Box { w: .Fixed(sh.w), h: .Fixed(pill_high(s)), align: .Center, justify: .Center, gap: z(s, 8.0) }) { mut v =>
-                    // A button takes left presses before the icons inside it, so the tray has one of its own. Beside the clock each sign has one too.
-                    if which != .Tray {
-                        let to: Panel = if p.pill == B_CLOCK { .Days } else if p.pill == B_HOME { .Home } else { which }
-                        // Not connected to Discord, there is nobody to show.
-                        let press: Msg = if to == .Voice && !connected(s) { .VoiceShow } else { .Show { panel: to } }
-                        v.on_click(press.clone())
-                        grab(mut v, s, p, press.clone())
+        if mine || (sh.p > 0.002 && s.open == .None) {
+            let x = std.f32.round(std.num.clamp<f32>(p.x + sh.rest / 2.0 - sh.full / 2.0, GAP, std.num.max<f32>(s.wide - GAP - sh.full, GAP)))
+            let at = ui.Insets { left: x, right: 0.0, top: if s.bottom { 0.0 } else { low }, bottom: if s.bottom { low } else { 0.0 } }
+            let gap = ui.Insets { left: 0.0, right: 0.0, top: if s.bottom { 0.0 } else { DROP }, bottom: if s.bottom { DROP } else { 0.0 } }
+            let settled = ui.clamp01((sh.p - 0.8) / 0.2)
+            v.col("below", ui.Box { w: .Fixed(s.wide), h: .Fill, justify: if s.bottom { .End } else { .Start }, pad: at }) { mut v =>
+                v.stack("drop", ui.Box { w: .Fixed(sh.full), h: .Fixed(sh.high + DROP) }) { mut v =>
+                    v.col("back", ui.Box { w: .Fixed(sh.full), h: .Fixed(sh.high + DROP), pad: gap }) { mut v =>
+                        if settled > 0.0 { v.rect("shade", ui.Box { w: .Fixed(sh.full), h: .Fixed(sh.high), style: v.style(ui.Style { radius: PANEL_ROUND, shadow_blur: 14.0, shadow_dy: 5.0, shadow_alpha: 0.28 * settled }) }) }
                     }
-                    pill(mut v)
+                    v.col("front", ui.Box { w: .Fixed(sh.full), h: .Fixed(sh.high + DROP), pad: gap }) { mut v =>
+                        v.col("panel", ui.Box { w: .Fixed(sh.full), h: .Fixed(sh.high), style: v.style(ground(s, base(s), PANEL_ROUND)) }) { mut v => panel(mut v, sh.q) }
+                    }
+                    if sh.p < 1.0 { melt(mut v, s, p.x + sh.rest / 2.0 - x, sh) }
                 }
             }
         }
+        v.col("top", ui.Box { w: .Fixed(s.wide), h: .Fill, justify: if s.bottom { .End } else { .Start }, pad: ui.Insets { left: std.num.max<f32>(p.x, 0.0), right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+            v.col("pill", ui.Box { w: .Fixed(sh.rest), h: .Fixed(low), style: v.style(ground(s, bg, pill_round(s))) }) { mut v =>
+                let on = v.style(ui.Style { radius: key_round(s), bg: .Some(if mine { tone(s, 48u8) } else { ui.Color.clear() }) })
+                v.stack("all", ui.Box { w: .Fixed(sh.rest), h: .Fixed(low) }) { mut v =>
+                    if mine { v.col("lit", ui.Box { w: .Fixed(sh.rest), h: .Fixed(low), pad: ui.Insets.all(3.0) }) { mut v => v.rect("r", ui.Box { w: .Fixed(sh.rest - 6.0), h: .Fixed(low - 6.0), style: on }) } }
+                    v.row("in", ui.Box { w: .Fixed(sh.rest), h: .Fixed(low), align: .Center, justify: .Center, gap: z(s, 8.0) }) { mut v =>
+                        // A button takes left presses before the icons inside it, so the tray has one of its own. Beside the clock each sign has one too.
+                        if which != .Tray {
+                            let to: Panel = if p.pill == B_CLOCK { .Days } else if p.pill == B_HOME { .Home } else { which }
+                            // Not connected to Discord, there is nobody to show.
+                            let press: Msg = if to == .Voice && !connected(s) { .VoiceShow } else { .Show { panel: to } }
+                            v.on_click(press.clone())
+                            grab(mut v, s, p, press.clone())
+                        }
+                        pill(mut v)
+                    }
+                }
+            }
+            // The menu of the bar itself, from any part of it that has none of its own.
+            v.on_input { move e => match e.kind { .Down { button, .. } => if button is .Right { .Send(.Menu { id: 0u32, x: e.rect.x }) } else { .Pass }, _ => .Pass } }
+        }
     }
-    // The menu of the bar itself, from any part of it that has none of its own.
-    v.on_input { move e => match e.kind { .Down { button, .. } => if button is .Right { .Send(.Menu { id: 0u32, x: e.rect.x }) } else { .Pass }, _ => .Pass } }
+}
+/// Between a pill and its panel.
+const DROP: f32 = 6.0
+/// Cuts the panel to the outline of something that runs: `TRI_MELT` in Blood's drawing code, which says what the numbers are.
+const MELT: u32 = 0x40000000
+fn melt(mut v: ui.View<Msg>, s: State, mid: f32, sh: Shape) {
+    let (w, h) = (sh.full, sh.high + DROP)
+    let how = ui.Color { r: sh.p, g: sh.rest / 2000.0, b: if s.bottom { 1.0 } else { 0.0 }, a: 1.0 }
+    let stuff = if on_glass(s) { glass_tint(s) } else { base(s).with_alpha(1.0) }
+    let edge = if on_glass(s) { glass_rim(s) } else { rim(s) }
+    let top = if s.bottom { h - DROP } else { DROP }
+    v.canvas("melt", ui.Size { w, h }) { mut c, _t =>
+        c.set_overlay(true)
+        c.tri(ui.canvas.Pt.new(0.0, 0.0), ui.canvas.Pt.new(w, h), ui.canvas.Pt.new(mid, top), how, stuff, edge, MELT)
+    }
+}
+
+test "the clock of a spring" {
+    assert melt_time(0.0) == 0.0 && melt_time(1.0) == 1.0
+    let was: f32 = 0.0
+    for i in 1..100u64 { let t = melt_time(i.to_f32() / 100.0); assert t >= was && t <= 1.0; was = t }
+    assert melt_time(0.2642) > 0.16 && melt_time(0.2642) < 0.173
 }

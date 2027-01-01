@@ -160,7 +160,7 @@ fn vault_locked(s: State) -> bool { vault_on(s, VA_BIT) && s.vault.state[VA_BIT]
 fn vault_asks(s: State) -> bool { vault_locked(s) || s.vault_ask.is_some() }
 
 fn vault_id(s: State) -> ui.Id {
-    let top = ui.Id.root().child("root").child("all").child("bar").child("passwords").child("island").child("panel").child("in")
+    let top = ui.Id.root().child("root").child("all").child("bar").child("passwords").child("island").child("below").child("drop").child("front").child("panel").child("in")
     if s.vault_ask.is_some() || !vault_opened(s) { top.child("line").child("box").child("pass") } else { top.child("seek") }
 }
 
@@ -213,7 +213,7 @@ fn rack_row(mut v: ui.View<Msg>, s: State, n: u64) {
     let rack = s.vault_lines[n].rack
     let r = s.racks[rack]
     let open = rack_open(s.racks, s.vault_turned, rack)
-    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(if n == s.vault_at { tone(s, 30u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, 40u8)), pressed_bg: .Some(tone(s, 50u8)) })
+    let look = v.style(ui.Style { radius: 9.0, bg: .Some(if n == s.vault_at { tone(s, 30u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, 40u8)), pressed_bg: .Some(tone(s, 50u8)) })
     v.row_at("rack", rack, ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(KEPT_ROW), gap: 9.0, align: .Center, pad: ui.Insets { left: INSET, right: INSET, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
         v.on_click(.VaultFold { rack })
         v.describe_click_label("${r.name}: ${if open { "close" } else { "open" }}")
@@ -233,7 +233,7 @@ fn kept_row(mut v: ui.View<Msg>, s: State, n: u64) {
     let name = name_of(l.name)
     // Found among all: which project it is of says more than its user.
     let user = if l.kind == KIND_SECRET { if s.vault_query.trim().len() > 0 && ix < s.kept_on.len() { s.kept_on[ix].clone() } else { "" } } else { name_of(l.user) }
-    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(if over { tone(s, 40u8) } else if on { tone(s, 30u8) } else { ui.Color.clear() }), pressed_bg: .Some(tone(s, 50u8)) })
+    let look = v.style(ui.Style { radius: 9.0, bg: .Some(if over { tone(s, 40u8) } else if on { tone(s, 30u8) } else { ui.Color.clear() }), pressed_bg: .Some(tone(s, 50u8)) })
     v.row_at("kept", ix, ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(KEPT_ROW), gap: 9.0, align: .Center, pad: ui.Insets { left: INSET, right: 6.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
         v.on_click(.VaultTake { ix, what: 1u32 })
         let parts = KIND_PARTS[l.kind.to_u64() % 7]

@@ -105,8 +105,8 @@ const PREF: [Pref; 61] = [
     Pref { name: "clock_seconds", first: 0u32, most: 1u32 },
     Pref { name: "show_date", first: 1u32, most: 1u32 },
     Pref { name: "week_starts_sunday", first: 0u32, most: 1u32 },
-    Pref { name: "accent", first: 0u32, most: 6u32 },
-    Pref { name: "background", first: 0u32, most: 4u32 },
+    Pref { name: "accent", first: 6u32, most: 6u32 },
+    Pref { name: "background", first: 5u32, most: 5u32 },
     Pref { name: "focus_minutes", first: 25u32, most: 180u32 },
     Pref { name: "clipboard_history", first: 1u32, most: 1u32 },
     Pref { name: "window_previews", first: 1u32, most: 1u32 },
@@ -181,7 +181,7 @@ test "settings read back" {
 }
 test "settings somebody has typed" {
     let set = prefs_in("accent=2\n  focus_minutes =  50 # long\nbackground = 9\nnonsense\nclock_seconds = x\n = 1\nshow_date = 0")
-    assert set[P_ACCENT.to_u64()] == 2u32 && set[P_FOCUS.to_u64()] == 50u32 && set[P_SHADE.to_u64()] == 0u32 && set[P_SECONDS.to_u64()] == 0u32 && set[P_DATE.to_u64()] == 0u32
+    assert set[P_ACCENT.to_u64()] == 2u32 && set[P_FOCUS.to_u64()] == 50u32 && set[P_SHADE.to_u64()] == 5u32 && set[P_SECONDS.to_u64()] == 0u32 && set[P_DATE.to_u64()] == 0u32
     assert prefs_in("focus_minutes = 0")[P_FOCUS.to_u64()] == 25u32
 }
 

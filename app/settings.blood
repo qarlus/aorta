@@ -46,6 +46,8 @@ fn has(s: State, i: u32) -> bool { s.set[i.to_u64()] != 0u32 }
 /// Of the wallpaper, for `P_ACCENT` and `P_SHADE`.
 const ACCENT_WALL: u32 = 6
 const SHADE_WALL: u32 = 4
+/// The wallpaper itself, blurred.
+const SHADE_GLASS: u32 = 5
 /// The colour of what is switched on.
 fn accent_of(s: State, i: u32) -> ui.Color {
     let light = is_light(s)
@@ -56,7 +58,7 @@ fn accent_of(s: State, i: u32) -> ui.Color {
 fn accent(s: State) -> ui.Color { accent_of(s, pref(s, P_ACCENT)) }
 /// What pills and panels are made of.
 fn shade_of(s: State, i: u32) -> ui.Color {
-    if i == SHADE_WALL && s.hue.seen != 0u32 { return solid(wall_base(s.hue.wall, is_light(s))) }
+    if i >= SHADE_WALL && s.hue.seen != 0u32 { return solid(wall_base(s.hue.wall, is_light(s))) }
     if is_light(s) { return if i == 1u32 { ui.Color.srgb(255u8, 255u8, 255u8, 1.0) } else if i == 2u32 { ui.Color.srgb(234u8, 239u8, 249u8, 1.0) } else if i == 3u32 { ui.Color.srgb(246u8, 246u8, 249u8, 0.84) } else { ui.Color.srgb(243u8, 243u8, 246u8, 1.0) } }
     if i == 1u32 { ui.Color.srgb(0u8, 0u8, 0u8, 1.0) } else if i == 2u32 { ui.Color.srgb(18u8, 20u8, 30u8, 1.0) } else if i == 3u32 { ui.Color.srgb(12u8, 12u8, 14u8, 0.84) } else { coal() }
 }
@@ -65,7 +67,7 @@ fn base(s: State) -> ui.Color { shade_of(s, pref(s, P_SHADE)) }
 const SWITCH_W: f32 = 34.0
 fn switch(mut v: ui.View<Msg>, s: State, key: str, on: bool) {
     let at = v.spring("switch.${key}", if on { 1.0 } else { 0.0 }, motion.REFLOW)
-    let look = v.style(ui.Style { radius: 10.0, bg: .Some(if on { accent(s) } else { tone(s, 66u8) }) })
+    let look = v.style(ui.Style { radius: 8.0, bg: .Some(if on { accent(s) } else { tone(s, 66u8) }) })
     v.row("switch", ui.Box { w: .Fixed(SWITCH_W), h: .Fixed(20.0), align: .Center, pad: ui.Insets { left: 3.0 + 14.0 * ui.clamp01(at), right: 0.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
         v.rect("k", ui.Box { w: .Fixed(14.0), h: .Fixed(14.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(snow(1.0)) }) })
     }
@@ -87,7 +89,7 @@ const CARD_NAME: f32 = 22.0
 fn card(mut v: ui.View<Msg>, s: State, key: str, name: str, body: |mut ui.View<Msg>| -> ()) {
     v.col(key, ui.Box { w: .Fixed(PAGE_W) }) { mut v =>
         if name.len() > 0 { v.row("name", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(CARD_NAME), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => line(mut v, "t", name, 11.5, ui.FACE_SEMIBOLD, pen(s, 0.5)) } }
-        v.col("in", ui.Box { w: .Fixed(PAGE_W), style: v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(card_tone(s)) }) }) { mut v => body(mut v) }
+        v.col("in", ui.Box { w: .Fixed(PAGE_W), style: v.style(ui.Style { radius: 9.0, bg: .Some(card_tone(s)) }) }) { mut v => body(mut v) }
     }
 }
 /// A word on what stands above it.
@@ -95,7 +97,7 @@ fn aside(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color) {
     v.row(key, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(24.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => line(mut v, "t", text, 11.5, 0u8, color) }
 }
 fn toggle(mut v: ui.View<Msg>, s: State, key: str, name: str, does: str, on: bool, move msg: Msg) {
-    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, hover_bg: .Some(tone(s, 34u8)), pressed_bg: .Some(tone(s, 44u8)) })
+    let look = v.style(ui.Style { radius: 9.0, hover_bg: .Some(tone(s, 34u8)), pressed_bg: .Some(tone(s, 44u8)) })
     v.row(key, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: look }) { mut v =>
         v.on_click(msg.clone())
         v.describe_click_label("${name}: ${if on { "on" } else { "off" }}")
@@ -119,10 +121,10 @@ fn choice(mut v: ui.View<Msg>, s: State, key: str, name: str, does: str, which: 
 }
 fn segments(mut v: ui.View<Msg>, s: State, name: str, which: u32, words: [str], each: f32) {
     let n = words.len().to_f32()
-    v.row("all", ui.Box { w: .Fixed(n * each + 4.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 10.0, corners: .Squircle, bg: .Some(tone(s, 34u8)) }) }) { mut v =>
+    v.row("all", ui.Box { w: .Fixed(n * each + 4.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 8.0, bg: .Some(tone(s, 34u8)) }) }) { mut v =>
         for i in 0..words.len() {
             let on = pref(s, which).to_u64() == i
-            let look = v.style(ui.Style { radius: 8.0, corners: .Squircle, bg: .Some(if on { tone(s, 66u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, if on { 66u8 } else { 46u8 })) })
+            let look = v.style(ui.Style { radius: 8.0, bg: .Some(if on { tone(s, 66u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, if on { 66u8 } else { 46u8 })) })
             v.row_ix(i, ui.Box { w: .Fixed(each), h: .Fixed(24.0), align: .Center, justify: .Center, style: look }) { mut v =>
                 v.on_click(.Set { which, to: i.to_u32() })
                 v.describe_click_label("${name}: ${words[i]}")
@@ -225,7 +227,7 @@ fn pill_more(mut v: ui.View<Msg>, s: State, k: u64) {
 /// A small switch that carries its own name: ticked while it is on.
 fn tick(mut v: ui.View<Msg>, s: State, key: str, name: str, which: u32) {
     let on = has(s, which)
-    let look = v.style(ui.Style { radius: 8.0, corners: .Squircle, bg: .Some(tone(s, if on { 50u8 } else { 30u8 })), hover_bg: .Some(tone(s, 58u8)), pressed_bg: .Some(tone(s, 70u8)) })
+    let look = v.style(ui.Style { radius: 8.0, bg: .Some(tone(s, if on { 50u8 } else { 30u8 })), hover_bg: .Some(tone(s, 58u8)), pressed_bg: .Some(tone(s, 70u8)) })
     v.row(key, ui.Box { w: .Hug, h: .Fixed(24.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: look }) { mut v =>
         v.on_click(.Set { which, to: if on { 0u32 } else { 1u32 } })
         v.describe_click_label("${name}: ${if on { "on" } else { "off" }}")
@@ -258,7 +260,7 @@ fn settings_page(mut v: ui.View<Msg>, s: State) {
     } else if s.page == PAGE_LOOK {
         card(mut v, s, "look", "Colours") { mut v =>
             choice(mut v, s, "theme", "Theme", if pref(s, P_THEME) == 2u32 { "Follows Windows" } else { "For the bar and the task manager" }, P_THEME, ["Dark", "Light", "Windows"], 74.0)
-            colours(mut v, s, "shade", "Background", if pref(s, P_SHADE) == SHADE_WALL { "Tinted by your wallpaper" } else { "The last one follows your wallpaper" }, P_SHADE, 5)
+            colours(mut v, s, "shade", "Background", if on_glass(s) { "Glass, with your wallpaper behind it" } else if pref(s, P_SHADE) == SHADE_WALL { "Tinted by your wallpaper" } else { "The last one is glass" }, P_SHADE, 6)
             colours(mut v, s, "accent", "Accent", if pref(s, P_ACCENT) == ACCENT_WALL { "Taken from your wallpaper" } else { "The last one follows your wallpaper" }, P_ACCENT, 7)
         }
     } else if s.page == PAGE_TIME { time_page(mut v, s) } else if s.page == PAGE_T3 { t3_page(mut v, s) } else if s.page == PAGE_AI { ai_page(mut v, s) } else if s.page == PAGE_TALK { talk_page(mut v, s) } else if s.page == PAGE_VAULT { vault_page(mut v, s) } else if s.page == PAGE_NOTES {
@@ -432,6 +434,11 @@ fn told_version(mut s: State) needs { Update, Sys, Desk, User32 } {
     let was = pref(s, P_RAN)
     let took = Update.waiting() != 0u32
     set_pref(mut s, P_RAN, mine)
+    // The look of 0.20 is glass. Who has chosen another accent keeps it.
+    if was < version_code("0.20.0") {
+        set_pref(mut s, P_SHADE, SHADE_GLASS)
+        if pref(s, P_ACCENT) == 0u32 { set_pref(mut s, P_ACCENT, ACCENT_WALL) }
+    }
     if !took && (was == 0u32 || was >= mine) { return }
     let title = "Aorta is now ${VERSION}"
     let id = own_note(mut s, N_UPDATE, "", 0u32, "Aorta", title, "See what is new")
@@ -447,7 +454,7 @@ fn changes_page(mut v: ui.View<Msg>, s: State, h: f32) {
     let bar: f32 = 54.0
     let mine = version_code(VERSION)
     v.col("new", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(h), gap: 8.0 }) { mut v =>
-        v.row("top", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(bar), align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { radius: 14.0, corners: .Squircle, bg: .Some(if has_update(s) { lit_tone(s, 0.0) } else { card_tone(s) }) }) }) { mut v =>
+        v.row("top", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(bar), align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { radius: 12.0, bg: .Some(if has_update(s) { lit_tone(s, 0.0) } else { card_tone(s) }) }) }) { mut v =>
             about(mut v, s, "You have Aorta ${VERSION}", update_words(s), 360.0)
             v.space()
             update_button(mut v, s)
@@ -488,7 +495,7 @@ fn settings_body(mut v: ui.View<Msg>, s: State, w: f32, h: f32, a: f32) {
                 // At the foot of the list, away from what can be set.
                 if i == PAGE_CHANGES { v.space() }
                 let on = s.page == i
-                let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(if on { tone(s, 40u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, if on { 40u8 } else { 28u8 })) })
+                let look = v.style(ui.Style { radius: 7.0, bg: .Some(if on { tone(s, 40u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, if on { 40u8 } else { 28u8 })) })
                 v.row_ix(i, ui.Box { w: .Fixed(PAGES_W), h: .Fixed(26.0), gap: 9.0, align: .Center, pad: ui.Insets.xy(INSET, 0.0), style: look }) { mut v =>
                     v.on_click(.Page { page: i })
                     v.describe_click_label(PAGES[i])

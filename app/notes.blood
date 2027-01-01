@@ -72,7 +72,7 @@ fn has_bell(s: State) -> bool { s.notes.len() > 0 && has(s, P_BELL) }
 fn bell_width(s: State) -> f32 { if !has_bell(s) { 0.0 } else if s.notes.len() > 9 { z(s, 52.0) } else { z(s, 45.0) } }
 fn bell(mut v: ui.View<Msg>, s: State, p: Place) {
     let color = if s.unseen > 0 { orange(s) } else { pen(s, 0.7) }
-    let look = v.style(ui.Style { radius: 13.0, hover_bg: .Some(pen(s, 0.16)), pressed_bg: .Some(pen(s, 0.26)) })
+    let look = v.style(ui.Style { radius: 10.0, hover_bg: .Some(pen(s, 0.16)), pressed_bg: .Some(pen(s, 0.26)) })
     v.row("bell", ui.Box { w: .Fixed(bell_width(s)), h: .Fixed(even(s, 26.0)), gap: z(s, 5.0), align: .Center, justify: .Center, style: look }) { mut v =>
         v.on_click(.Bell)
         grab(mut v, s, p, .Bell)
@@ -201,7 +201,7 @@ fn news(mut v: ui.View<Msg>, s: State, p: Place) {
         if w[1] > 0.0 { v.row("b", ui.Box { w: .Fixed(w[1]), pad: ui.Insets { left: z(s, 8.0), right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v => line(mut v, "t", n.body, type_pt(s), 0u8, pen(s, 0.68)) } }
         if w[2] > 0.0 {
             v.row("go", ui.Box { w: .Fixed(w[2]), h: .Fixed(even(s, 26.0)), pad: ui.Insets { left: z(s, 8.0), right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
-                let look = v.style(ui.Style { radius: even(s, 26.0) / 2.0, bg: .Some(pen(s, 0.94)), hover_bg: .Some(pen(s, 1.0)), pressed_bg: .Some(pen(s, 0.8)) })
+                let look = v.style(ui.Style { radius: key_round(s), bg: .Some(pen(s, 0.94)), hover_bg: .Some(pen(s, 1.0)), pressed_bg: .Some(pen(s, 0.8)) })
                 v.row("c", ui.Box { w: .Fixed(w[2] - z(s, 8.0)), h: .Fixed(even(s, 26.0)), align: .Center, justify: .Center, style: look }) { mut v =>
                     v.on_click(does.clone())
                     grab(mut v, s, p, does.clone())
@@ -212,12 +212,12 @@ fn news(mut v: ui.View<Msg>, s: State, p: Place) {
         }
         if w[3] > 0.0 {
             v.row("off", ui.Box { w: .Fixed(w[3]), h: .Fixed(even(s, 24.0)), pad: ui.Insets { left: z(s, 4.0), right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
-                let look = v.style(ui.Style { corners: .Circle, hover_bg: .Some(pen(s, 0.16)), pressed_bg: .Some(pen(s, 0.26)) })
+                let look = cross_look(mut v, key_round(s))
                 v.row("c", ui.Box { w: .Fixed(even(s, 24.0)), h: .Fixed(even(s, 24.0)), align: .Center, justify: .Center, style: look }) { mut v =>
                     v.on_click(.NewsOff)
                     grab(mut v, s, p, .NewsOff)
                     v.describe_click_label("Not now")
-                    sign(mut v, "i", "xmark", even(s, 10.0), pen(s, 0.75))
+                    cross(mut v, even(s, 10.0), pen(s, 0.75))
                 }
             }
         }
@@ -233,7 +233,7 @@ const SENT_FAILED: u32 = 3
 const ANSWER_W: f32 = 340.0
 const ANSWER_IN: f32 = ANSWER_W - 32.0
 fn answer_id() -> ui.Id {
-    ui.Id.root().child("root").child("all").child("bar").child("home").child("island").child("panel").child("answer").child("say").child("field")
+    ui.Id.root().child("root").child("all").child("bar").child("home").child("island").child("below").child("drop").child("front").child("panel").child("answer").child("say").child("field")
 }
 fn replies(n: Note) -> bool { n.info.flags & T_REPLY != 0u32 }
 /// As many lines as it needs, but not more than five.

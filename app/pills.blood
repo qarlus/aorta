@@ -4,7 +4,8 @@ namespace aorta
 const GAP: f32 = 8.0
 
 /// A pill on its way between `rest` points wide and its panel. `q` is how much of the panel is there.
-@derive(Copy) pub struct Shape { rest: f32 = 0.0, w: f32 = 0.0, h: f32 = 0.0, r: f32 = 0.0, q: f32 = 0.0, high: f32 = 0.0, full: f32 = 0.0 }
+/// `rest`: how wide the pill is. `full`, `high`: the panel. `p`: how far that is in its time, `q`: how much of what is in it can be seen.
+@derive(Copy) pub struct Shape { rest: f32 = 0.0, p: f32 = 0.0, q: f32 = 0.0, high: f32 = 0.0, full: f32 = 0.0 }
 
 /// Where a pill is, and who is beside it, for the pointer that moves it.
 @derive(Copy) pub struct Place {
@@ -71,18 +72,13 @@ fn size_of(mut v: ui.View<Msg>, s: State, k: u64) -> ui.Size {
 fn shape(mut v: ui.View<Msg>, s: State, k: u64, to: f32) -> Shape {
     let key = PILL_KEYS[k]
     let rest = points(mut v, "${key}.rest", to)
-    if k == B_APPS { return Shape { rest, w: rest } }
-    let target: f32 = if s.open == panel_of(s, k) { 1.0 } else { 0.0 }
+    if k == B_APPS { return Shape { rest } }
     let size = size_of(mut v, s, k)
-    let p = v.spring("${key}.shape", target, GROW)
-    // Counted in small steps, so it ends once the rest can no longer be seen instead of drawing on.
-    let q = v.spring("${key}.inside", target * 0.03, SHOW) / 0.03
-    // Start is as large as its edge is dragged to, at once.
-    let high = if k == B_START { size.h } else { points(mut v, "${key}.high", size.h) }
-    let full = if k == B_START { size.w } else { points(mut v, "${key}.full", size.w) }
-    let low = pill_high(s)
-    let h = low + (high - low) * p
-    Shape { rest, w: rest + (full - rest) * p, h, r: std.num.min<f32>(low / 2.0 + (24.0 - low / 2.0) * ui.clamp01(p), h / 2.0), q, high, full: size.w }
+    let p = melt_time(v.spring("${key}.shape", if s.open == panel_of(s, k) { 1.0 } else { 0.0 }, GROW))
+    // Start is as large as its edge is dragged to, at once. And one that opens doesn't grow on the way.
+    let high = points(mut v, "${key}.high", size.h)
+    let full = points(mut v, "${key}.full", size.w)
+    Shape { rest, p, q: ui.clamp01((p - 0.34) / 0.5), high: if k == B_START || p < 1.0 { size.h } else { high }, full: if k == B_START || p < 1.0 { size.w } else { full } }
 }
 
 fn pull(s: State, p: Place, e: ui.DragEvent, done: bool) -> Msg {
@@ -132,27 +128,6 @@ fn pills(mut v: ui.View<Msg>, s: State) {
         x[i] = points(mut v, "${PILL_KEYS[ids[i]]}.x", at)
         at += to[i] + GAP
     }
-    // An open one pushes the others away from the middle.
-    for j in 0..n {
-        let more = shapes[j].w - shapes[j].rest
-        if more == 0.0 { continue }
-        let room = shapes[j].full - shapes[j].rest
-        let left: f32 = if mid == PILLS || j == mid { if room == 0.0 { 0.5 } else { std.f32.round(room / 2.0) / room } } else if j < mid { 1.0 } else { 0.0 }
-        for i in 0..n { x[i] += if i <= j { -more * left } else { more * (1.0 - left) } }
-    }
-    for j in 0..n {
-        if s.open == .None || panel_of(s, ids[j]) != s.open { continue }
-        // Never over the edge of the screen.
-        let off = std.num.max<f32>(std.num.min<f32>(0.0, s.wide - GAP - x[j] - shapes[j].w), GAP - x[j])
-        if off != 0.0 { for i in 0..n { x[i] += off } }
-    }
-    // Pushed past an edge: the whole row moves over, as far as the other end has room.
-    if n > 0 {
-        let over = x[n - 1] + shapes[n - 1].w - (s.wide - GAP)
-        let under = GAP - x[0]
-        let slide = if over > 0.0 && under < 0.0 { -std.num.min<f32>(over, -under) } else if under > 0.0 && over < 0.0 { std.num.min<f32>(under, -over) } else { 0.0 }
-        if slide != 0.0 { for i in 0..n { x[i] += slide } }
-    }
     // The one that was moved last goes over the others.
     let last = n
     for i in 0..n { if ids[i] == s.moved { last = i } }
@@ -164,19 +139,21 @@ fn pills(mut v: ui.View<Msg>, s: State) {
         let p = Place { pill: k, x: x[i] }
         if i > 0 { p.before = ids[i - 1]; p.before_mid = goal[i - 1] + to[i - 1] / 2.0 }
         if i + 1 < n { p.after = ids[i + 1]; p.after_mid = goal[i + 1] + to[i + 1] / 2.0 }
-        let spot = ui.Insets { left: std.num.max<f32>(x[i], 0.0), right: 0.0, top: 0.0, bottom: 0.0 }
-        v.row(PILL_KEYS[k], ui.Box { w: .Fixed(s.wide), h: .Fill, align: if s.bottom { .End } else { .Start }, pad: spot }) { mut v => pill(mut v, s, p, shapes[i]) }
+        if k == B_APPS {
+            let spot = ui.Insets { left: std.num.max<f32>(x[i], 0.0), right: 0.0, top: 0.0, bottom: 0.0 }
+            v.row(PILL_KEYS[k], ui.Box { w: .Fixed(s.wide), h: .Fill, align: if s.bottom { .End } else { .Start }, pad: spot }) { mut v => tasks(mut v, s, shapes[i].rest) }
+        } else { v.stack(PILL_KEYS[k], ui.Box { w: .Fixed(s.wide), h: .Fill }) { mut v => pill(mut v, s, p, shapes[i]) } }
     }
 }
 
 fn pill(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape) {
     if p.pill == B_START {
         island(mut v, s, p, sh, base(s), { mut v => squares(mut v, s, z(s, 7.0)) }, { mut v, q => start_panel(mut v, s, q) })
-    } else if p.pill == B_APPS { tasks(mut v, s, sh.w) } else if p.pill == B_MUSIC {
+    } else if p.pill == B_MUSIC {
         let (title, artist, art) = song_widths(mut v, s)
         let lead = if art > 0.0 { 0.0 } else { z(s, 14.0) }
         island(mut v, s, p, sh, base(s), { mut v =>
-            if !s.cover.is_none() { v.row("cover", ui.Box { w: .Fixed(disc(s)), h: .Fixed(disc(s)), style: v.style(ui.Style { corners: .Circle, clip_children: true }) }) { mut v => v.image("i", ui.Size { w: disc(s), h: disc(s) }, s.cover) } }
+            if !s.cover.is_none() { v.row("cover", ui.Box { w: .Fixed(disc(s)), h: .Fixed(disc(s)), style: v.style(ui.Style { radius: key_round(s), clip_children: true }) }) { mut v => v.image("i", ui.Size { w: disc(s), h: disc(s) }, s.cover) } }
             v.row("title", ui.Box { w: .Fixed(title + lead), pad: ui.Insets { left: lead, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v => line(mut v, "t", s.title, type_pt(s), ui.FACE_SEMIBOLD, pen(s, 0.95)) }
             if artist > 0.0 { v.row("artist", ui.Box { w: .Fixed(artist - z(s, 8.0)) }) { mut v => line(mut v, "t", s.artist, type_pt(s), 0u8, pen(s, 0.55)) } }
             glyph(mut v, s, "play", if s.sys.playing != 0u32 { "pause.fill" } else { "play.fill" }, "Play or pause", disc(s), even(s, 13.0), 0.95, .Media { button: 1u32 })
@@ -212,7 +189,7 @@ fn pill(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape) {
             } else if song_told(s) {
                 let side = even(s, 18.0)
                 v.row("song", ui.Box { w: .Hug, align: .Center, pad: lead }) { mut v =>
-                    v.row("art", ui.Box { w: .Fixed(side), h: .Fixed(side), align: .Center, justify: .Center, style: v.style(ui.Style { radius: z(s, 6.0), corners: .Squircle, clip_children: true }) }) { mut v => if s.cover.is_none() { sign(mut v, "i", "music.note", even(s, 14.0), accent(s)) } else { v.image("i", ui.Size { w: side, h: side }, s.cover) } }
+                    v.row("art", ui.Box { w: .Fixed(side), h: .Fixed(side), align: .Center, justify: .Center, style: v.style(ui.Style { radius: z(s, 6.0), clip_children: true }) }) { mut v => if s.cover.is_none() { sign(mut v, "i", "music.note", even(s, 14.0), accent(s)) } else { v.image("i", ui.Size { w: side, h: side }, s.cover) } }
                 }
             } else {
                 v.row("first", ui.Box { w: .Hug, align: .Center, pad: lead }) { mut v => v.rect("dot", ui.Box { w: .Fixed(even(s, 8.0)), h: .Fixed(even(s, 8.0)), style: v.style(ui.Style { corners: .Circle, bg: .Some(accent(s)) }) }) }
@@ -270,7 +247,7 @@ fn signs(s: State) -> u64 {
 }
 /// A sign in the bar that opens a panel of its own.
 fn door(mut v: ui.View<Msg>, s: State, p: Place, key: str, label: str, move msg: Msg, body: |mut ui.View<Msg>| -> ()) {
-    let look = v.style(ui.Style { corners: .Circle, hover_bg: .Some(pen(s, 0.16)), pressed_bg: .Some(pen(s, 0.26)) })
+    let look = v.style(ui.Style { radius: key_round(s), hover_bg: .Some(pen(s, 0.16)), pressed_bg: .Some(pen(s, 0.26)) })
     v.row(key, ui.Box { w: .Fixed(even(s, 26.0)), h: .Fixed(even(s, 26.0)), align: .Center, justify: .Center, style: look }) { mut v =>
         v.on_click(msg.clone())
         grab(mut v, s, p, msg.clone())

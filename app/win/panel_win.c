@@ -8,6 +8,7 @@
 // In Blood's Windows shell (pkg/ui/win/shell_win.c).
 extern uint64_t blood_ui_win_set_layer_frame(uint64_t host, int32_t x, int32_t y, uint32_t w_pt, uint32_t h_pt);
 extern uint64_t blood_ui_win_hwnd(uint64_t host);
+extern void blood_ui_glass(const uint32_t *rgb, int sw, int sh, int bottom, int lift);
 
 bool bar_spawn(LPTHREAD_START_ROUTINE f, void *arg, uint32_t stack_kb) {
     HANDLE t = CreateThread(NULL, stack_kb * 1024, f, arg, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
@@ -19,7 +20,7 @@ static HWND g_me, g_before;
 static volatile LONG g_left, g_front_rev;
 static bool g_open, g_under;
 static volatile LONG g_hold;
-enum { LOW = 60, TALL = 780, WIDEST = 2900 };      // Points. Home open, and all pills beside it
+enum { LOW = 60, TALL = 830, WIDEST = 2900 };      // Points. The tallest Start below the bar, and its shadow
 
 bool bar_panel_open(void) { return g_open; }
 bool bar_under(void) { return g_under; }
@@ -71,6 +72,9 @@ float bar_frame(uint64_t host, uint32_t tall) {
     if (h > most) h = most;
     int pw = (int)((float)w * scale + 0.5f), ph = (int)((float)h * scale + 0.5f), off = (int)(bar_slide() * (float)bar_room() * scale + 0.5f);
     int now[4] = { (sw - pw) / 2, bar_bottom() ? sh - ph - bar_lift() + off : -off, w, h };
+    static int lay[4];
+    int under[4] = { sw, sh, (int)bar_bottom(), bar_lift() };
+    if (memcmp(under, lay, sizeof lay) != 0) { memcpy(lay, under, sizeof lay); blood_ui_glass(NULL, sw, sh, under[2], under[3]); }
     if (bar_update_after()) now[1] = -20000;      // Not our turn yet
     if (memcmp(now, was, sizeof now) == 0) return (float)w;
     bool same_size = now[2] == was[2] && now[3] == was[3];

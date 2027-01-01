@@ -1,5 +1,14 @@
 # What's new in Aorta
 
+## 0.20.0 (2027-01-01)
+
+- A new look for all of Aorta: panes of glass with your wallpaper showing softly through them, dark and light. The pills stay where they are, and what opens is a panel of its own below.
+- Panels drip open. They run out of their pill in heavy drops and gather into the panel, and are drawn up again when they close. Nothing bounces.
+- Closing something has a proper button: a cross that turns red when you point at it, as on any window.
+- Softer, rounder corners everywhere, tiles that fill with colour when they are on, slimmer sliders, and a line under whatever you can type in.
+- Alt+Tab, the previews of windows and the menus of the bar have the same look.
+- Aorta switches to glass and the colour of your wallpaper by itself this once. The plain backgrounds and your own colour are still under *Look* in the settings.
+
 ## 0.19.0 (2027-01-01)
 
 - Home opens on your week. Click a day for its to-dos and plans, or open the month and the year. To-dos belong to a day now; what wasn't done moves along to today.

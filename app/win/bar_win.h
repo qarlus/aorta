@@ -146,13 +146,16 @@ void bar_switch_letgo(void);
 bool bar_has_button(HWND h);                      // Whether a window belongs in the bar, and so in Alt+Tab
 // What the windows we paint by hand share (draw_win.c)
 typedef struct BarSheet { HDC dc; HBITMAP bitmap; HGDIOBJ old; uint32_t *px; int w, h; } BarSheet;
-typedef struct BarInk { uint32_t ground, on, over, strong, plain, faint, rim; } BarInk; // 0xRRGGBB
+typedef struct BarInk { uint32_t ground, card, on, over, strong, plain, faint, rim; } BarInk; // 0xRRGGBB, or 0xAARRGGBB for a box
 bool bar_sheet(BarSheet *s, int w, int h);        // Of that size; what was on it stays if it has it already.
 void bar_sheet_off(BarSheet *s);
 void bar_sheet_to(const BarSheet *s, HDC to);
 void bar_sheet_paint(const BarSheet *s, HWND h);  // In answer to WM_PAINT
 BarInk bar_ink(void);
+void bar_ground(BarSheet *s, int x, int y);      // All of it: glass if the panels are, for a window at that place on the screen
+void bar_cross(BarSheet *s, HFONT signs, RECT r, int radius, bool hot, uint32_t ink);
 void bar_box(BarSheet *s, RECT r, int radius, uint32_t c);
+void bar_ring(BarSheet *s, RECT r, int radius, int line, uint32_t c);
 void bar_draw_icon(BarSheet *s, const uint8_t *from, uint32_t side, int x, int y, int to);
 HFONT bar_font(int high, int weight, bool signs);
 void bar_words(BarSheet *s, HFONT f, const wchar_t *t, RECT r, uint32_t c, UINT how);

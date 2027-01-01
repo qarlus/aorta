@@ -32,10 +32,16 @@ void bar_sheet_paint(const BarSheet *s, HWND h) {
 
 // ---- On it ----
 
-// As in look.blood: `tone` of 34 and of 62, and `pen`.
+// As in look.blood: `tone` of 34 and of 62, and `pen`. The first byte of `card`, `on` and `over` is how much of them there is: what is beneath shows.
+static uint32_t toward(uint32_t from, uint32_t to, uint32_t part) { // part: of 255
+    uint32_t o = 0;
+    for (int k = 0; k <= 16; k += 8) o |= ((from >> k & 255) * (255 - part) + (to >> k & 255) * part + 127) / 255 << k;
+    return o;
+}
 BarInk bar_ink(void) {
-    return bar_is_light() ? (BarInk){ .ground = bar_base(), .on = 0xE8E8EC, .over = 0xDADADE, .strong = 0x16161B, .plain = 0x2C2C33, .faint = 0x63636C, .rim = 0xD4D4D8 }
-                          : (BarInk){ .ground = bar_base(), .on = 0x222226, .over = 0x3E3E42, .strong = 0xF8F8FA, .plain = 0xDCDCE0, .faint = 0x9A9AA2, .rim = 0x2C2C30 };
+    uint32_t g = bar_base();
+    return bar_is_light() ? (BarInk){ .ground = g, .card = 0x80FFFFFF, .on = 0x12141428, .over = 0x24141428, .strong = 0x16161B, .plain = 0x2C2C33, .faint = 0x5C5C66, .rim = toward(g, 0x141432, 34) }
+                          : (BarInk){ .ground = g, .card = 0x0CFFFFFF, .on = 0x1AFFFFFF, .over = 0x30FFFFFF, .strong = 0xF8F8FA, .plain = 0xDCDCE0, .faint = 0xA4A4AE, .rim = toward(g, 0xFFFFFF, 30) };
 }
 static void blend(BarSheet *s, int x, int y, uint32_t c, uint32_t a) { // c: 0xRRGGBB, a: 0 to 255
     if (x < 0 || y < 0 || x >= s->w || y >= s->h || a == 0) return;
@@ -46,12 +52,36 @@ static void blend(BarSheet *s, int x, int y, uint32_t c, uint32_t a) { // c: 0xR
 }
 // Along the arcs, a pixel gets as much colour as of it is inside, counted at 4 x 4 places.
 void bar_box(BarSheet *s, RECT r, int radius, uint32_t c) {
+    const uint32_t much = c >> 24 ? c >> 24 : 255;
+    c &= 0xFFFFFF;
     if (radius * 2 > r.bottom - r.top) radius = (r.bottom - r.top) / 2;
     for (int y = r.top; y < r.bottom; y++) for (int x = r.left; x < r.right; x++) {
         int dx = x < r.left + radius ? r.left + radius - x : x >= r.right - radius ? x - (r.right - radius) + 1 : 0;
         int dy = y < r.top + radius ? r.top + radius - y : y >= r.bottom - radius ? y - (r.bottom - radius) + 1 : 0;
-        blend(s, x, y, c, bar_corner(dx, dy, radius) * 255 / 16);
+        blend(s, x, y, c, bar_corner(dx, dy, radius) * much / 16);
     }
+}
+// Only the line around one, `line` thick.
+void bar_ring(BarSheet *s, RECT r, int radius, int line, uint32_t c) {
+    const RECT in = { r.left + line, r.top + line, r.right - line, r.bottom - line };
+    for (int y = r.top; y < r.bottom; y++) for (int x = r.left; x < r.right; x++) {
+        if (y >= r.top + radius && y < r.bottom - radius && x == in.left) x = in.right;
+        uint32_t part[2] = { 0 };
+        for (int k = 0; k < 2; k++) {
+            const RECT q = k ? in : r;
+            const int round = k ? radius - line : radius;
+            if (x < q.left || x >= q.right || y < q.top || y >= q.bottom) continue;
+            int dx = x < q.left + round ? q.left + round - x : x >= q.right - round ? x - (q.right - round) + 1 : 0;
+            int dy = y < q.top + round ? q.top + round - y : y >= q.bottom - round ? y - (q.bottom - round) + 1 : 0;
+            part[k] = bar_corner(dx, dy, round);
+        }
+        blend(s, x, y, c, (part[0] - min(part[0], part[1])) * 255 / 16);
+    }
+}
+// What closes something: red with a white cross while the pointer is on it, as on a window.
+void bar_cross(BarSheet *s, HFONT signs, RECT r, int radius, bool hot, uint32_t ink) {
+    if (hot) bar_box(s, r, radius, 0xC42B1C);
+    bar_words(s, signs, L"\xE8BB", r, hot ? 0xFFFFFF : ink, DT_CENTER);
 }
 void bar_draw_icon(BarSheet *s, const uint8_t *from, uint32_t side, int x, int y, int to) {
     if (!from || !side) return;

@@ -143,12 +143,12 @@ fn file_press(mut s: State, what: u32, ix: u64) needs { Tidy, Files, Apps } {
 // ---- On screen ----
 
 fn tick_box(mut v: ui.View<Msg>, s: State, on: bool) {
-    let look = v.style(ui.Style { radius: 6.0, corners: .Squircle, bg: .Some(if on { accent(s) } else { ui.Color.clear() }), border_w: if on { 0.0 } else { 1.5 }, border: .Some(pen(s, 0.35)) })
+    let look = v.style(ui.Style { radius: 6.0, bg: .Some(if on { accent(s) } else { ui.Color.clear() }), border_w: if on { 0.0 } else { 1.5 }, border: .Some(pen(s, 0.35)) })
     v.row("box", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center, style: look }) { mut v => if on { sign(mut v, "c", "checkmark", 10.0, over_fill(accent(s), 1.0)) } }
 }
 /// The sign of a kind on a small tile.
 fn kind_tile(mut v: ui.View<Msg>, s: State, kind: u64, lit: bool) {
-    v.row("tile", ui.Box { w: .Fixed(30.0), h: .Fixed(30.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(if lit { lit_tone(s, 0.0) } else { tone(s, 38u8) }) }) }) { mut v =>
+    v.row("tile", ui.Box { w: .Fixed(30.0), h: .Fixed(30.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 7.0, bg: .Some(if lit { lit_tone(s, 0.0) } else { tone(s, 38u8) }) }) }) { mut v =>
         sign(mut v, "i", KIND_SIGNS[kind], 13.0, if lit { accent(s) } else { pen(s, 0.7) })
     }
 }
@@ -196,7 +196,7 @@ fn downs_part(mut v: ui.View<Msg>, s: State, w: f32, h: f32) {
 fn down_row(mut v: ui.View<Msg>, s: State, i: u64, w: f32) {
     let d = s.downs[i].clone()
     let over = v.hover_within(v.id_at("down", i))
-    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, hover_bg: .Some(tone(s, 32u8)), pressed_bg: .Some(tone(s, 42u8)) })
+    let look = v.style(ui.Style { radius: 9.0, hover_bg: .Some(tone(s, 32u8)), pressed_bg: .Some(tone(s, 42u8)) })
     v.row_at("down", i, ui.Box { w: .Fixed(w), h: .Fixed(FILE_ROW), gap: 11.0, align: .Center, pad: ui.Insets { left: 8.0, right: 6.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
         v.on_click(.File { what: FILE_OPEN, ix: i })
         v.describe_click_label("Open ${d.name}")
@@ -224,7 +224,7 @@ fn sort_part(mut v: ui.View<Msg>, s: State, w: f32, h: f32) {
         v.col("kinds", ui.Box { w: .Fixed(left), h: .Fixed(high), pad: ui.Insets.all(6.0), style: sheet_look(mut v, s, 1.0) }) { mut v =>
             for k in 0..KINDS.len() {
                 let on = counts[k] > 0 && !bit(s.sort_off, k)
-                let look = v.style(ui.Style { opacity: if counts[k] > 0 { 1.0 } else { 0.4 }, radius: 11.0, corners: .Squircle, hover_bg: .Some(tone(s, 38u8)), pressed_bg: .Some(tone(s, 48u8)) })
+                let look = v.style(ui.Style { opacity: if counts[k] > 0 { 1.0 } else { 0.4 }, radius: 8.0, hover_bg: .Some(tone(s, 38u8)), pressed_bg: .Some(tone(s, 48u8)) })
                 v.row_ix(k, ui.Box { w: .Fixed(left - 12.0), h: .Fixed(41.0), gap: 11.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: look }) { mut v =>
                     v.on_click(.File { what: FILE_KIND, ix: k })
                     v.describe_click_label(KINDS[k])
@@ -282,7 +282,7 @@ fn clean_part(mut v: ui.View<Msg>, s: State, w: f32, h: f32) {
         for i in 0..s.drives.len() {
             let d = s.drives[i]
             let on = !bit(s.drive_off, i)
-            let look = v.style(ui.Style { opacity: if on { 1.0 } else { 0.5 }, radius: 14.0, corners: .Squircle, bg: .Some(card_tone(s)), hover_bg: .Some(tone(s, 36u8)), pressed_bg: .Some(tone(s, 44u8)), border_w: if on && n > 1 { 1.5 } else { 0.0 }, border: .Some(accent(s)) })
+            let look = v.style(ui.Style { opacity: if on { 1.0 } else { 0.5 }, radius: 12.0, bg: .Some(card_tone(s)), hover_bg: .Some(tone(s, 36u8)), pressed_bg: .Some(tone(s, 44u8)), border_w: if on && n > 1 { 1.5 } else { 0.0 }, border: .Some(accent(s)) })
             v.col_ix(i, ui.Box { w: .Fixed(each), h: .Fixed(DRIVE_H), gap: 7.0, justify: .Center, pad: ui.Insets.xy(13.0, 0.0), style: look }) { mut v =>
                 v.on_click(.File { what: FILE_DRIVE, ix: i })
                 let letter = std.text.from_utf8_lossy([d.letter.to_u8()])
@@ -306,7 +306,7 @@ fn clean_part(mut v: ui.View<Msg>, s: State, w: f32, h: f32) {
             let runs = false
             for d in 0..s.drives.len() { if bit(s.drive_off, d) { continue }; size += s.drives[d].sizes[g]; if bit(s.drives[d].busy, g) { runs = true } }
             let (name, under) = GROUPS[g]
-            let look = v.style(ui.Style { radius: 10.0, corners: .Squircle, hover_bg: .Some(tone(s, 38u8)), pressed_bg: .Some(tone(s, 48u8)) })
+            let look = v.style(ui.Style { radius: 8.0, hover_bg: .Some(tone(s, 38u8)), pressed_bg: .Some(tone(s, 48u8)) })
             v.row_ix(g, ui.Box { w: .Fixed(w - 12.0), h: .Fixed(GROUP_ROW), gap: 11.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: look }) { mut v =>
                 v.on_click(.File { what: FILE_GROUP, ix: g })
                 v.describe_click_label(name)
@@ -339,7 +339,7 @@ fn large_part(mut v: ui.View<Msg>, s: State, w: f32, h: f32) {
                 let name = path[cut..path.len()].clone()
                 let dir = path[0..std.num.max<u64>(cut, 1) - 1].clone()
                 let over = v.hover_within(v.id_at("big", i))
-                let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, hover_bg: .Some(tone(s, 32u8)), pressed_bg: .Some(tone(s, 42u8)) })
+                let look = v.style(ui.Style { radius: 9.0, hover_bg: .Some(tone(s, 32u8)), pressed_bg: .Some(tone(s, 42u8)) })
                 v.row_at("big", i, ui.Box { w: .Fixed(w), h: .Fixed(FILE_ROW), gap: 11.0, align: .Center, pad: ui.Insets { left: 8.0, right: 8.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
                     v.on_click(.File { what: FILE_BIG_SHOW, ix: i })
                     v.describe_click_label("Show ${name} in its folder")

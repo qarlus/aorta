@@ -133,10 +133,8 @@ static void draw_tile(uint32_t i, BarInk c, uint32_t card) {
     RECT r = tile_at(i), p = picture_of(r), x = cross_of(r);
     bool here = i == g_at, under = (int)i == g_under, two = t->name[0] && wcscmp(t->name, t->title) != 0;
     if (here) {
-        int line = px(2);
-        bar_box(&g_on, r, px(14), c.strong);
-        r = (RECT){ r.left + line, r.top + line, r.right - line, r.bottom - line };
-        bar_box(&g_on, r, px(14) - line, c.on);
+        bar_box(&g_on, r, px(14), c.on);
+        bar_ring(&g_on, r, px(14), px(2), bar_accent());
     } else bar_box(&g_on, r, px(14), card);
     if (!t->live) {                               // As of one that was small before we started
         int side = px(BIG);
@@ -148,16 +146,14 @@ static void draw_tile(uint32_t i, BarInk c, uint32_t card) {
     bar_words(&g_on, g_font, t->title, w, here ? c.strong : c.plain, DT_END_ELLIPSIS);
     if (two) bar_words(&g_on, g_small, t->name, (RECT){ w.left, mid, w.right, mid + px(17) }, c.faint, DT_END_ELLIPSIS);
     if (under) {
-        if (g_cross) bar_box(&g_on, x, px(7), c.over);
-        bar_words(&g_on, g_signs, L"\xE8BB", x, g_cross ? c.strong : c.faint, DT_CENTER);
+        bar_cross(&g_on, g_signs, x, px(7), g_cross, c.faint);
     } else if (i < 9 && !g_typed[0]) bar_words(&g_on, g_small, (wchar_t[]){ (wchar_t)(L'1' + i), 0 }, x, c.faint, DT_CENTER);
 }
 static void draw(void) {
-    bool light = bar_is_light();
     BarInk c = bar_ink();
-    uint32_t card = light ? 0xF1F1F4 : 0x1A1A1E, rows = rows_in_all();
+    uint32_t card = c.card, rows = rows_in_all();
     if (!g_on.dc) return;
-    for (int i = 0, n = g_on.w * g_on.h; i < n; i++) g_on.px[i] = c.ground;
+    bar_ground(&g_on, (g_screen.left + g_screen.right - g_on.w) / 2, (g_screen.top + g_screen.bottom - g_on.h) / 2);
     for (uint32_t i = g_top * g_cols; in_sight(i); i++) draw_tile(i, c, card);
     if (!g_meant_n) bar_words(&g_on, g_font, L"No open window is called that", (RECT){ 0, px(PAD), g_on.w, g_on.h - px(FOOT) }, c.faint, DT_CENTER);
     if (rows > g_rows) {                          // How far down it is
@@ -169,7 +165,8 @@ static void draw(void) {
     x = hint(x, mid, L"1\x2013\x39", L"open", c, c.on);
     x = hint(x, mid, L"Tab", L"next", c, c.on);
     RECT f = { px(PAD), mid - px(FIELD) / 2, min(x, px(PAD + 420)), mid + px(FIELD) / 2 };
-    bar_box(&g_on, f, px(12), card);
+    bar_box(&g_on, f, px(10), card);
+    bar_box(&g_on, (RECT){ f.left + px(6), f.bottom - max(1, px(1)), f.right - px(6), f.bottom }, 0, g_typed[0] ? bar_accent() : c.faint);
     bar_words(&g_on, g_signs, L"\xE721", (RECT){ f.left + px(12), f.top, f.left + px(32), f.bottom }, c.faint, 0);
     RECT t = { f.left + px(38), f.top, f.right - px(12), f.bottom };
     if (g_typed[0]) {                             // The end of it, with a caret behind

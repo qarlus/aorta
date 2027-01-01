@@ -24,7 +24,7 @@ fn week_day(mut v: ui.View<Msg>, s: State, i: u64, day: i64, w: f32) {
     let today = today_of(s)
     let on = day == chosen_day(s)
     let ink = if on { over_fill(accent(s), 1.0) } else if day == today { accent(s) } else { pen(s, if weekday_on(day) > 4 { 0.6 } else { 0.95 }) }
-    let look = v.style(ui.Style { radius: 13.0, corners: .Squircle, bg: .Some(if on { accent(s) } else { ui.Color.clear() }), hover_bg: .Some(if on { accent(s) } else { tone(s, 40u8) }), pressed_bg: .Some(if on { accent(s) } else { tone(s, 50u8) }) })
+    let look = v.style(ui.Style { radius: 10.0, bg: .Some(if on { accent(s) } else { ui.Color.clear() }), hover_bg: .Some(if on { accent(s) } else { tone(s, 40u8) }), pressed_bg: .Some(if on { accent(s) } else { tone(s, 50u8) }) })
     v.col_ix(i, ui.Box { w: .Fixed(w), h: .Fixed(CAL_DAY), align: .Center, justify: .Center, gap: 2.0, style: look }) { mut v =>
         v.on_click(.Day { day })
         v.describe_click_label(day_name(day))
@@ -59,7 +59,7 @@ fn cal_month(mut v: ui.View<Msg>, s: State, w: f32) {
                 let mine = d / 100 == first / 100
                 let fill = accent(s)
                 v.row_ix(i, ui.Box { w: .Fixed(each), h: .Fixed(CAL_ROW), align: .Center, justify: .Center }) { mut v =>
-                    let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(if on { fill } else { ui.Color.clear() }), hover_bg: .Some(if on { fill } else { tone(s, 42u8) }) })
+                    let look = v.style(ui.Style { radius: 7.0, bg: .Some(if on { fill } else { ui.Color.clear() }), hover_bg: .Some(if on { fill } else { tone(s, 42u8) }) })
                     v.stack("d", ui.Box { w: .Fixed(40.0), h: .Fixed(27.0), style: look }) { mut v =>
                         v.on_click(.Day { day: d })
                         v.describe_click_label(day_name(d))
@@ -85,7 +85,7 @@ fn cal_year(mut v: ui.View<Msg>, s: State, w: f32, h: f32) {
             for c in 0..4u64 {
                 let m = r * 4 + c + 1
                 let this = today / 100 == y * 100 + m.to_i64()
-                let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(if this { tone(s, 36u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, 42u8)), pressed_bg: .Some(tone(s, 50u8)) })
+                let look = v.style(ui.Style { radius: 9.0, bg: .Some(if this { tone(s, 36u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, 42u8)), pressed_bg: .Some(tone(s, 50u8)) })
                 v.col_ix(c, ui.Box { w: .Fixed(bw), h: .Fixed(bh), gap: 7.0, pad: ui.Insets.xy(9.0, 9.0), style: look }) { mut v =>
                     v.on_click(.CalMonth { at: y * 12 + m.to_i64() - 1 })
                     v.describe_click_label("${MONTHS[m - 1]} ${y}")
@@ -120,11 +120,11 @@ fn cal_height(s: State) -> f32 {
 fn cal_card(mut v: ui.View<Msg>, s: State, w: f32, h: f32, a: f32) {
     let in_w = w - 2.0 * CAL_PAD
     let at = month_on(s)
-    let look = v.style(ui.Style { opacity: a, radius: 16.0, corners: .Squircle, bg: .Some(card_tone(s)), clip_children: true, pad: ui.Insets.all(CAL_PAD) })
+    let look = v.style(ui.Style { opacity: a, radius: 12.0, bg: .Some(card_tone(s)), clip_children: true, pad: ui.Insets.all(CAL_PAD) })
     v.col("cal", ui.Box { w: .Fixed(w), h: .Fixed(h), style: look }) { mut v =>
         v.row("head", ui.Box { w: .Fixed(in_w), h: .Fixed(CAL_HEAD), gap: 2.0, align: .Center }) { mut v =>
             // The name leads further out: from the week or the month to the year, and back.
-            let name = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(tone(s, 40u8)), pressed_bg: .Some(tone(s, 50u8)) })
+            let name = v.style(ui.Style { radius: 7.0, hover_bg: .Some(tone(s, 40u8)), pressed_bg: .Some(tone(s, 50u8)) })
             v.row("name", ui.Box { w: .Hug, h: .Fixed(28.0), gap: 7.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: name }) { mut v =>
                 v.on_click(.Cal { to: if s.cal == CAL_YEAR { CAL_MONTH } else { CAL_YEAR } })
                 v.describe_click_label(if s.cal == CAL_YEAR { "Back to the month" } else { "The whole year" })
@@ -155,7 +155,7 @@ fn plan_row(mut v: ui.View<Msg>, s: State, i: u64, day: i64, w: f32) {
     let at = s.events[i].at
     let past = day < today || (day == today && at >= 0 && at < now)
     let over = v.hover_within(v.id_at("plan", i))
-    let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(if over { tone(s, 30u8) } else { ui.Color.clear() }) })
+    let look = v.style(ui.Style { radius: 8.0, bg: .Some(if over { tone(s, 30u8) } else { ui.Color.clear() }) })
     v.row_at("plan", i, ui.Box { w: .Fixed(w), h: .Fixed(DO_ROW), gap: 10.0, align: .Center, pad: ui.Insets { left: 10.0, right: 6.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
         v.rect("bar", ui.Box { w: .Fixed(3.0), h: .Fixed(18.0), style: v.style(ui.Style { radius: 1.5, bg: .Some(if past { pen(s, 0.2) } else { accent(s) }) }) })
         v.row("w", ui.Box { w: .Hug }) { mut v => line(mut v, "t", if at < 0 { "All day" } else { time_text(s, at) }, 12.5, ui.FACE_SEMIBOLD, pen(s, if past { 0.4 } else { 0.95 })) }
@@ -168,7 +168,7 @@ fn todo_row(mut v: ui.View<Msg>, s: State, i: u64, day: i64, w: f32) {
     let done = t.done
     let theirs = t.from.len() > 0
     let over = v.hover_within(v.id_at("item", i))
-    let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(if over { tone(s, 30u8) } else { ui.Color.clear() }), pressed_bg: .Some(tone(s, 42u8)) })
+    let look = v.style(ui.Style { radius: 8.0, bg: .Some(if over { tone(s, 30u8) } else { ui.Color.clear() }), pressed_bg: .Some(tone(s, 42u8)) })
     // From before, and still to be done.
     let old = if t.day != 0 && t.day != day { day_short(t.day, today_of(s)) } else { "" }
     let room = w - 78.0 - (if old.len() > 0 { 66.0 } else { 0.0 })
@@ -177,7 +177,7 @@ fn todo_row(mut v: ui.View<Msg>, s: State, i: u64, day: i64, w: f32) {
     v.row_at("item", i, ui.Box { w: .Fixed(w), h: if long { .Hug } else { .Fixed(DO_ROW) }, gap: 11.0, align: .Center, pad: ui.Insets { left: 10.0, right: 6.0, top: if long { 7.0 } else { 0.0 }, bottom: if long { 7.0 } else { 0.0 } }, style: look }) { mut v =>
         v.on_click(if theirs { Msg.TodoGo { ix: i } } else { Msg.TodoDone { ix: i } })
         v.describe_click_label(if theirs { "Open the thread: ${t.text}" } else { t.text })
-        let dot = v.style(ui.Style { radius: 6.0, corners: .Squircle, bg: .Some(if done { accent(s) } else { ui.Color.clear() }), hover_bg: .Some(if done { accent(s) } else { pen(s, 0.2) }), border_w: if done { 0.0 } else { 1.5 }, border: .Some(pen(s, 0.4)) })
+        let dot = v.style(ui.Style { radius: 6.0, bg: .Some(if done { accent(s) } else { ui.Color.clear() }), hover_bg: .Some(if done { accent(s) } else { pen(s, 0.2) }), border_w: if done { 0.0 } else { 1.5 }, border: .Some(pen(s, 0.4)) })
         v.row("dot", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center, style: dot }) { mut v =>
             v.on_click(.TodoDone { ix: i })
             v.describe_click_label(if done { "To do again" } else { "Done" })

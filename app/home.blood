@@ -19,7 +19,7 @@ const TAB_CLIPS: u64 = 3
 const TAB_FILES: u64 = 4
 
 fn seek_id() -> ui.Id {
-    ui.Id.root().child("root").child("all").child("bar").child("home").child("island").child("panel").child("in").child("tab").child("clips").child("seek")
+    ui.Id.root().child("root").child("all").child("bar").child("home").child("island").child("below").child("drop").child("front").child("panel").child("in").child("tab").child("clips").child("seek")
 }
 
 // ---- Days ----
@@ -52,7 +52,7 @@ fn text_box(mut v: ui.View<Msg>, s: State, a: f32, full: bool) -> ui.StyleId { t
 /// `h`: how tall the field is.
 fn text_box_of(mut v: ui.View<Msg>, s: State, a: f32, full: bool, h: f32) -> ui.StyleId {
     // Never quite invisible: what cannot be seen cannot take the keyboard.
-    v.style(ui.Style { opacity: std.num.max<f32>(a, 0.02), radius: 11.0, corners: .Squircle, bg: .Some(tone(s, 32u8)), hover_bg: .Some(tone(s, 38u8)), pressed_bg: .Some(tone(s, 38u8)), color: .Some(pen(s, if full { 0.97 } else { 0.5 })), font: ui.Font.sized(12.5, 0u8), pad: ui.Insets.xy(INSET, (h - 18.0) / 2.0) })
+    v.style(ui.Style { opacity: std.num.max<f32>(a, 0.02), radius: 8.0, gradient: .Some(field_ground(s, 32u8, full)), color: .Some(pen(s, if full { 0.97 } else { 0.5 })), font: ui.Font.sized(12.5, 0u8), pad: ui.Insets.xy(INSET, (h - 18.0) / 2.0) })
 }
 
 /// What a list is of, and how many wait in it.
@@ -89,7 +89,7 @@ fn month(mut v: ui.View<Msg>, s: State, a: f32) {
     v.col("month", ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(MONTH_H), style: v.style(ui.Style { opacity: a }) }) { mut v =>
         head(mut v, s, "${MONTHS[m - 1]} ${y}", "", SLIM_IN, 1.0) { mut v =>
             if s.month != 0 || on_day != today {
-                let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(tone(s, 38u8)) })
+                let look = v.style(ui.Style { radius: 7.0, hover_bg: .Some(tone(s, 38u8)) })
                 v.row("now", ui.Box { w: .Hug, h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: look }) { mut v =>
                     v.on_click(.Day { day: 0 })
                     v.describe_click_label("Back to today")
@@ -113,7 +113,7 @@ fn month(mut v: ui.View<Msg>, s: State, a: f32) {
                         let day = if mine { day_number(y, m, d) } else { (if n < from { before } else { after }) * 100 + d.to_i64() }
                         let on = day == on_day
                         let busy = events_on(s, day) > 0
-                        let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(if on { accent(s) } else { ui.Color.clear() }), hover_bg: .Some(if on { accent(s) } else { tone(s, 38u8) }), border_w: if day == today && !on { 1.0 } else { 0.0 }, border: .Some(accent(s)) })
+                        let look = v.style(ui.Style { radius: 7.0, bg: .Some(if on { accent(s) } else { ui.Color.clear() }), hover_bg: .Some(if on { accent(s) } else { tone(s, 38u8) }), border_w: if day == today && !on { 1.0 } else { 0.0 }, border: .Some(accent(s)) })
                         v.stack("d", ui.Box { w: .Fixed(32.0), h: .Fixed(24.0), style: look }) { mut v =>
                             v.on_click(.Day { day })
                             v.describe_click_label(day_name(day))
@@ -194,7 +194,7 @@ fn clip_row(mut v: ui.View<Msg>, s: State, i: u64, w: f32, small: bool) {
     let on = s.clip_paste && !small && i == s.clip_at
     let row = v.id_at("clip", id.to_u64())
     let over = v.hover_within(row)
-    let look = v.style(ui.Style { radius: 10.0, corners: .Squircle, bg: .Some(if on { tone(s, 52u8) } else if over { tone(s, 38u8) } else { ui.Color.clear() }), pressed_bg: .Some(tone(s, 48u8)) })
+    let look = v.style(ui.Style { radius: 8.0, bg: .Some(if on { tone(s, 52u8) } else if over { tone(s, 38u8) } else { ui.Color.clear() }), pressed_bg: .Some(tone(s, 48u8)) })
     v.row_at("clip", id.to_u64(), ui.Box { w: .Fixed(w), h: .Fixed(if small { 32.0 } else { CLIP_ROW }), gap: 9.0, align: .Center, pad: ui.Insets { left: INSET - 4.0, right: 4.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
         // A picture is on the clipboard already: a press has the card show it. After Win+V it goes where the user was.
         let look = c.kind == 3u32 && !s.clip_paste
@@ -253,7 +253,7 @@ fn music_card(mut v: ui.View<Msg>, s: State, a: f32) {
     sheet(mut v, s, "music", BESIDE_W, MUSIC_H, a) { mut v =>
         let art: f32 = if s.cover.is_none() { 0.0 } else { 48.0 }
         v.row("song", ui.Box { w: .Fill, h: .Fixed(48.0), gap: 12.0, align: .Center }) { mut v =>
-            if art > 0.0 { v.row("cover", ui.Box { w: .Fixed(art), h: .Fixed(art), style: v.style(ui.Style { radius: 10.0, corners: .Squircle, clip_children: true }) }) { mut v => v.image("i", ui.Size { w: art, h: art }, s.cover) } }
+            if art > 0.0 { v.row("cover", ui.Box { w: .Fixed(art), h: .Fixed(art), style: v.style(ui.Style { radius: 8.0, clip_children: true }) }) { mut v => v.image("i", ui.Size { w: art, h: art }, s.cover) } }
             v.col("words", ui.Box { w: .Fixed(BESIDE_W - 24.0 - (if art > 0.0 { art + 12.0 } else { 0.0 })), gap: 1.0 }) { mut v =>
                 line(mut v, "t", s.title, 13.5, ui.FACE_SEMIBOLD, pen(s, 1.0))
                 if s.artist.len() > 0 { line(mut v, "a", s.artist, 12.0, 0u8, pen(s, 0.55)) }
@@ -292,7 +292,7 @@ fn focus_card(mut v: ui.View<Msg>, s: State, a: f32) {
 /// How full something is: its name, a bar and a word. Leads somewhere.
 fn level_row(mut v: ui.View<Msg>, s: State, key: str, name: str, used: f32, all: f32, color: ui.Color, text: str, label: str, move msg: Msg) {
     let level = used / std.num.max<f32>(all, 0.01)
-    let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(tone(s, 38u8)), pressed_bg: .Some(tone(s, 48u8)) })
+    let look = v.style(ui.Style { radius: 7.0, hover_bg: .Some(tone(s, 38u8)), pressed_bg: .Some(tone(s, 48u8)) })
     v.row(key, ui.Box { w: .Fixed(BESIDE_W - 12.0), h: .Fixed(30.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: look }) { mut v =>
         v.on_click(msg.clone())
         v.describe_click_label(label)
@@ -309,7 +309,7 @@ fn here_card(mut v: ui.View<Msg>, s: State, a: f32) {
 }
 fn lately_card(mut v: ui.View<Msg>, s: State, h: f32, a: f32) {
     v.col("lately", ui.Box { w: .Fixed(BESIDE_W), h: .Fixed(h), pad: ui.Insets.all(6.0), style: sheet_look(mut v, s, a) }) { mut v =>
-        let more = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(tone(s, 38u8)) })
+        let more = v.style(ui.Style { radius: 7.0, hover_bg: .Some(tone(s, 38u8)) })
         v.row("top", ui.Box { w: .Fixed(BESIDE_W - 12.0), h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: more }) { mut v =>
             v.on_click(.HomeTab { to: TAB_CLIPS })
             v.describe_click_label("All you copied")

@@ -213,7 +213,7 @@ fn ai_tool(mut v: ui.View<Msg>, s: State, k: u64, a: f32, on: bool) -> bool {
     let ok = u.state == A_TOLD
     let level = fullest(u, s.ai_now)
     let over = v.hover_within(v.id_at("ai", k))
-    let look = v.style(ui.Style { opacity: a, radius: 12.0, corners: .Squircle, bg: .Some(if on { tone(s, 26u8) } else { ui.Color.clear() }) })
+    let look = v.style(ui.Style { opacity: a, radius: 9.0, bg: .Some(if on { tone(s, 26u8) } else { ui.Color.clear() }) })
     v.row_at("ai", k, ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(LINE), gap: 10.0, align: .Center, pad: ui.Insets.xy(INSET, 0.0), style: look }) { mut v =>
         let help = ai_help(k, u.state)
         v.on_click(if help.len() > 0 { .AiFix { which: k } } else { .AiLook { which: k } })
@@ -229,7 +229,7 @@ fn ai_tool(mut v: ui.View<Msg>, s: State, k: u64, a: f32, on: bool) -> bool {
             v.row("x", ui.Box { w: .Fill, gap: 10.0, align: .Center, justify: .End }) { mut v =>
                 line(mut v, "t", ai_brief(u.state), 11.5, 0u8, if u.state == A_SILENT || u.state == A_NO_PLAN { pen(s, 0.5) } else { orange(s) })
                 // The whole line can be clicked, this only says what for.
-                if help.len() > 0 { v.row("do", ui.Box { w: .Hug, h: .Fixed(22.0), align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: v.style(ui.Style { radius: 8.0, corners: .Squircle, bg: .Some(tone(s, if over { 64u8 } else { 40u8 })) }) }) { mut v => line(mut v, "t", help, 11.5, ui.FACE_MEDIUM, pen(s, 0.9)) } }
+                if help.len() > 0 { v.row("do", ui.Box { w: .Hug, h: .Fixed(22.0), align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(tone(s, if over { 64u8 } else { 40u8 })) }) }) { mut v => line(mut v, "t", help, 11.5, ui.FACE_MEDIUM, pen(s, 0.9)) } }
             }
         }
     }
@@ -300,7 +300,7 @@ fn ai_row(mut v: ui.View<Msg>, s: State, k: u64) {
     let which = P_CODEX + k.to_u32()
     let on = has(s, which)
     let u = s.ai[k]
-    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, hover_bg: .Some(tone(s, 34u8)), pressed_bg: .Some(tone(s, 44u8)) })
+    let look = v.style(ui.Style { radius: 9.0, hover_bg: .Some(tone(s, 34u8)), pressed_bg: .Some(tone(s, 44u8)) })
     v.row_at("ai", k, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), gap: 11.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: look }) { mut v =>
         v.on_click(.Set { which, to: if on { 0u32 } else { 1u32 } })
         v.describe_click_label("${AI_NAMES[k]}: ${if on { "on" } else { "off" }}")

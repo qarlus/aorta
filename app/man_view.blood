@@ -16,7 +16,7 @@ fn man_button(mut v: ui.View<Msg>, s: State, key: str, icon: str, text: str, fil
     let grey = !on && is_light(s)
     let off: f32 = if grey { 1.0 } else { 0.4 }
     let ink = if grey { pen(s, 0.42) } else { over_fill(fill, 0.95) }
-    let look = v.style(ui.Style { opacity: if on { 1.0 } else { off }, radius: 9.0, corners: .Squircle, bg: .Some(if grey { pen(s, 0.06) } else { fill }), hover_opacity: .Some(if on { 0.88 } else { off }), pressed_opacity: .Some(if on { 0.7 } else { off }) })
+    let look = v.style(ui.Style { opacity: if on { 1.0 } else { off }, radius: 7.0, bg: .Some(if grey { pen(s, 0.06) } else { fill }), hover_opacity: .Some(if on { 0.88 } else { off }), pressed_opacity: .Some(if on { 0.7 } else { off }) })
     v.row(key, ui.Box { w: .Hug, h: .Fixed(30.0), gap: 7.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: look }) { mut v =>
         v.on_click(mm(if on { msg.clone() } else { .None }))
         v.describe_click_label(text)
@@ -27,7 +27,7 @@ fn man_button(mut v: ui.View<Msg>, s: State, key: str, icon: str, text: str, fil
 
 /// One of the buttons above a page: only its words, until the pointer is there.
 fn man_quiet(mut v: ui.View<Msg>, s: State, key: str, icon: str, text: str, ink: ui.Color, on: bool, move msg: ManMsg) {
-    let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(if on { tone(s, 34u8) } else { ui.Color.clear() }), pressed_bg: .Some(if on { tone(s, 48u8) } else { ui.Color.clear() }) })
+    let look = v.style(ui.Style { radius: 7.0, hover_bg: .Some(if on { tone(s, 34u8) } else { ui.Color.clear() }), pressed_bg: .Some(if on { tone(s, 48u8) } else { ui.Color.clear() }) })
     let ink = if on { ink } else { pen(s, 0.3) }
     v.row(key, ui.Box { w: .Hug, h: .Fixed(30.0), gap: 7.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
         v.on_click(mm(if on { msg.clone() } else { .None }))
@@ -37,11 +37,10 @@ fn man_quiet(mut v: ui.View<Msg>, s: State, key: str, icon: str, text: str, ink:
     }
 }
 fn man_field(mut v: ui.View<Msg>, s: State, empty: bool) -> ui.StyleId {
-    let bg = tone(s, 30u8)
-    v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(bg), hover_bg: .Some(bg), pressed_bg: .Some(bg), color: .Some(pen(s, if empty { 0.5 } else { 0.97 })), font: ui.Font.sized(12.5, 0u8), pad: ui.Insets.xy(11.0, 6.0) })
+    v.style(ui.Style { radius: 7.0, gradient: .Some(field_ground(s, 30u8, !empty)), color: .Some(pen(s, if empty { 0.5 } else { 0.97 })), font: ui.Font.sized(12.5, 0u8), pad: ui.Insets.xy(11.0, 6.0) })
 }
 /// What lies above the rest: menus, questions, and what came of something.
-fn man_card(mut v: ui.View<Msg>, s: State, r: f32, pad: f32) -> ui.StyleId { v.style(ui.Style { radius: r, corners: .Squircle, bg: .Some(tone(s, 20u8)), border_w: 1.0, border: .Some(rim(s)), pad: ui.Insets.all(pad) }) }
+fn man_card(mut v: ui.View<Msg>, s: State, r: f32, pad: f32) -> ui.StyleId { v.style(ui.Style { radius: r, bg: .Some(if on_glass(s) { ui.Color.mix_srgb(paper(s), snow(1.0), if is_light(s) { 0.6 } else { 0.06 }) } else { tone(s, 20u8) }), border_w: 1.0, border: .Some(rim(s)), pad: ui.Insets.all(pad) }) }
 
 /// The pages where something can be ended.
 fn ends(m: Man) -> bool { [T_PROCS, T_ALL, T_USERS, T_PORTS, T_LOCKS].any({ p => p == m.page }) }
@@ -86,7 +85,7 @@ fn man_side(mut v: ui.View<Msg>, m: Man, h: f32) {
         for i in pages_of(m) {
             if i == T_SET { v.space() }
             let on = m.page == i
-            let look = v.style(ui.Style { radius: 10.0, corners: .Squircle, bg: .Some(if on { tone(m.s, 34u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(m.s, 34u8)), pressed_bg: .Some(tone(m.s, 48u8)) })
+            let look = v.style(ui.Style { radius: 8.0, bg: .Some(if on { tone(m.s, 34u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(m.s, 34u8)), pressed_bg: .Some(tone(m.s, 48u8)) })
             v.row_ix(i.to_u64(), ui.Box { w: .Fixed(SIDE_W - 20.0), h: .Fixed(LINE), gap: 11.0, align: .Center, pad: ui.Insets.xy(INSET, 0.0), style: look }) { mut v =>
                 v.on_click(mm(.Page { to: i }))
                 v.describe_click_label(T_NAMES[i.to_u64()])
@@ -191,7 +190,7 @@ fn man_table(mut v: ui.View<Msg>, m: Man) {
             let cw = if c == C_NAME { name_w } else { col_wide(m.page, c) }
             let right = at_right(c)
             let on = m.sort[page] == c
-            let look = v.style(ui.Style { radius: 8.0, corners: .Squircle, hover_bg: .Some(tone(m.s, 34u8)), pressed_bg: .Some(tone(m.s, 48u8)) })
+            let look = v.style(ui.Style { radius: 8.0, hover_bg: .Some(tone(m.s, 34u8)), pressed_bg: .Some(tone(m.s, 48u8)) })
             v.col_ix(c.to_u64(), ui.Box { w: .Fixed(cw), h: .Fixed(high - 4.0), justify: .End, align: if right { .End } else { .Start }, gap: 1.0, pad: ui.Insets { left: if c == C_NAME { 12.0 } else { 8.0 }, right: 8.0, top: 0.0, bottom: 6.0 }, style: look }) { mut v =>
                 v.on_click(mm(.Sort { col: c }))
                 v.describe_click_label("Sort by ${col_name(m.page, c)}")
@@ -247,7 +246,7 @@ fn man_line(mut v: ui.View<Msg>, m: Man, row: u64, i: u64, cols: Vec<u32>, name_
     }
     let key = line_key(m, l)
     let on = key == m.chosen
-    let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(if on { tone(m.s, 46u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(m.s, if on { 50u8 } else { 34u8 })), clip_children: true })
+    let look = v.style(ui.Style { radius: 7.0, bg: .Some(if on { tone(m.s, 46u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(m.s, if on { 50u8 } else { 34u8 })), clip_children: true })
     v.row_at("r", i, ui.Box { w: .Fixed(w), h: .Fixed(LINE_H), align: .Center, style: look }) { mut v =>
         v.on_click(mm(.Pick { row }))
         let sum = if l.kind == 5u32 { ManSum {} } else { line_sum(m, l) }
@@ -309,7 +308,7 @@ fn man_name_cell(mut v: ui.View<Msg>, m: Man, l: ManLine, row: u64, key: u64, te
 const ACT_W: f32 = 236.0
 const ACT_H: f32 = 29.0
 fn act_item(mut v: ui.View<Msg>, s: State, key: str, text: str, ticked: bool, more: bool, move msg: ManMsg) {
-    let look = v.style(ui.Style { radius: 8.0, corners: .Squircle, hover_bg: .Some(tone(s, 42u8)), pressed_bg: .Some(tone(s, 54u8)) })
+    let look = v.style(ui.Style { radius: 8.0, hover_bg: .Some(tone(s, 42u8)), pressed_bg: .Some(tone(s, 54u8)) })
     v.row(key, ui.Box { w: .Fixed(ACT_W - 12.0), h: .Fixed(ACT_H), gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: look }) { mut v =>
         v.on_click(mm(msg.clone()))
         v.describe_click_label(text)

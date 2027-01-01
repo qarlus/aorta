@@ -33,7 +33,7 @@ const NET_ROW: f32 = LINE
 const ASK_H: f32 = HAIR + 22.0 + 38.0 + 4.0
 
 fn pass_id() -> ui.Id {
-    ui.Id.root().child("root").child("all").child("bar").child("clock").child("island").child("panel").child("net").child("ask").child("line").child("box").child("pass")
+    ui.Id.root().child("root").child("all").child("bar").child("clock").child("island").child("below").child("drop").child("front").child("panel").child("net").child("ask").child("line").child("box").child("pass")
 }
 
 fn sync_net(mut s: State) needs { Net } {
@@ -98,7 +98,7 @@ fn waves(mut v: ui.View<Msg>, key: str, bars: u32, color: ui.Color) {
 fn words_button(mut v: ui.View<Msg>, s: State, key: str, text: str, lit: bool, move msg: Msg) { ringed_button(mut v, s, key, text, lit, ui.Color.clear(), msg.clone()) }
 /// `ring`: its edge, for where the arrows stand.
 fn ringed_button(mut v: ui.View<Msg>, s: State, key: str, text: str, lit: bool, ring: ui.Color, move msg: Msg) {
-    let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, border_w: 2.0, border: .Some(ring), bg: .Some(if lit { pen(s, 0.94) } else { tone(s, 38u8) }), hover_bg: .Some(if lit { pen(s, 1.0) } else { tone(s, 58u8) }), pressed_bg: .Some(if lit { pen(s, 0.8) } else { tone(s, 70u8) }) })
+    let look = v.style(ui.Style { radius: 7.0, border_w: 2.0, border: .Some(ring), bg: .Some(if lit { pen(s, 0.94) } else { tone(s, 38u8) }), hover_bg: .Some(if lit { pen(s, 1.0) } else { tone(s, 58u8) }), pressed_bg: .Some(if lit { pen(s, 0.8) } else { tone(s, 70u8) }) })
     v.row(key, ui.Box { w: .Hug, h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
         v.on_click(msg.clone())
         v.describe_click_label(text)
@@ -165,7 +165,7 @@ fn pass_field(mut v: ui.View<Msg>, s: State, hint: str, w: f32, h: f32) {
     // Hidden, every letter is as wide as any other: the dots stand evenly, and don't tell an i from a W.
     let font = if hide { ui.Font.sized(12.0, ui.FACE_MONO) } else { ui.Font.sized(12.5, 0u8) }
     v.stack("box", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
-        let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(tone(s, 30u8)), hover_bg: .Some(tone(s, 38u8)), pressed_bg: .Some(tone(s, 38u8)), color: .Some(if hide { ui.Color.clear() } else { pen(s, if empty { 0.5 } else { 0.97 }) }), caret_ink: .Some(pen(s, 1.0)), font, pad: ui.Insets.xy(INSET, (h - 18.0) / 2.0) })
+        let look = v.style(ui.Style { radius: 8.0, gradient: .Some(field_ground(s, 30u8, !empty)), color: .Some(if hide { ui.Color.clear() } else { pen(s, if empty { 0.5 } else { 0.97 }) }), caret_ink: .Some(pen(s, 1.0)), font, pad: ui.Insets.xy(INSET, (h - 18.0) / 2.0) })
         v.field("pass", hint, s.pass, ui.FieldSpec { w: .Fixed(w), h: .Fixed(h), style: look }) { move text => .Pass { text: move text } }
         v.on_key(.Enter, ui.Mods {}, .PassGo)
         if hide {
@@ -273,12 +273,12 @@ fn net_panel(mut v: ui.View<Msg>, s: State, a: f32) {
 /// A card of the controls for a radio: its round sign switches it, the rest opens the list.
 fn radio_card(mut v: ui.View<Msg>, s: State, key: str, a: f32, icon: str, title: str, under: str, lit: bool, flip: Option<Msg>, move open: Msg) {
     let at = stands(s, if key == "blue" { K_BLUE } else { K_WIFI })
-    let look = v.style(ui.Style { opacity: a, radius: 16.0, corners: .Squircle, bg: .Some(card_tone(s)), hover_bg: .Some(tone(s, 36u8)), pressed_bg: .Some(tone(s, 46u8)), border_w: if at { 1.5 } else { 0.0 }, border: if at { .Some(accent(s)) } else { .None } })
+    let look = v.style(ui.Style { opacity: a, radius: 12.0, bg: .Some(card_tone(s)), hover_bg: .Some(tone(s, 36u8)), pressed_bg: .Some(tone(s, 46u8)), border_w: if at { 1.5 } else { 0.0 }, border: if at { .Some(accent(s)) } else { .None } })
     v.row(key, ui.Box { w: .Fixed(CARD_W), h: .Fixed(CARD_H), gap: 9.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
         v.on_click(open.clone())
         v.describe_click_label("${title}, ${under}")
         let fill = if lit { accent(s) } else { tone(s, 50u8) }
-        let dot = if flip.is_some() { v.style(ui.Style { corners: .Circle, bg: .Some(fill), hover_opacity: .Some(0.85), pressed_opacity: .Some(0.7) }) } else { v.style(ui.Style { corners: .Circle, bg: .Some(fill) }) }
+        let dot = if flip.is_some() { v.style(ui.Style { radius: 9.0, bg: .Some(fill), hover_opacity: .Some(0.85), pressed_opacity: .Some(0.7) }) } else { v.style(ui.Style { radius: 9.0, bg: .Some(fill) }) }
         v.row("dot", ui.Box { w: .Fixed(36.0), h: .Fixed(36.0), align: .Center, justify: .Center, style: dot }) { mut v =>
             if flip is .Some(m) {
                 v.on_click(m.clone())

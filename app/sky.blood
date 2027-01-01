@@ -114,7 +114,7 @@ const PLACE_ROW: f32 = 28.0
 fn rows_height(n: u64) -> f32 { if n > 1 { n.to_f32() * PLACE_ROW + HAIR } else { 0.0 } }
 /// `room`: for the `end`, so that what stands before it is in line.
 fn place_row(mut v: ui.View<Msg>, s: State, i: u64, on: bool, name: str, more: str, end: str, room: f32, body: |mut ui.View<Msg>| -> (), move go: Msg) {
-    let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(if on { tone(s, 40u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, if on { 40u8 } else { 30u8 })) })
+    let look = v.style(ui.Style { radius: 7.0, bg: .Some(if on { tone(s, 40u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, if on { 40u8 } else { 30u8 })) })
     v.row_at("place", i, ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(PLACE_ROW), gap: 8.0, align: .Center, pad: ui.Insets.xy(INSET, 0.0), style: look }) { mut v =>
         v.on_click(go.clone())
         v.describe_click_label("${name}, ${end}")
@@ -285,7 +285,7 @@ fn place_cells(mut v: ui.View<Msg>, s: State) {
         }
     }
     for i in 0..s.towns.len() {
-        let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, hover_bg: .Some(tone(s, 44u8)), pressed_bg: .Some(tone(s, 54u8)) })
+        let look = v.style(ui.Style { radius: 8.0, hover_bg: .Some(tone(s, 44u8)), pressed_bg: .Some(tone(s, 54u8)) })
         v.row_at("found", i, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(SET_ROW), pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
             v.row("in", ui.Box { w: .Fixed(PAGE_W - 24.0), h: .Fixed(SET_ROW), gap: 10.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: look }) { mut v =>
                 v.on_click(.TownPick { ix: i })

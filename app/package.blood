@@ -1,6 +1,6 @@
 Package {
     name: "aorta"
-    version: "0.19.0"
+    version: "0.20.0"
     entry: "aorta.main"
     windows: Windows { icon: "win/aorta.ico", product: "Aorta", description: "Aorta" }
     deps: [

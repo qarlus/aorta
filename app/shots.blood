@@ -136,7 +136,7 @@ fn shot_panel(mut v: ui.View<Msg>, s: State, q: f32) {
     frame(mut v, "shot", SHOT_W) { mut v =>
         head(mut v, s, if loose { "Picture" } else { "Screenshot" }, "${shot_size(i)} · ${ago(i.minutes)} · ${if i.saved != 0u32 { "drag it anywhere" } else { "copied, but not saved" }}", SHOT_IN, a) { mut v => mini(mut v, s, "x", "xmark", if id == s.look.id { "Back to Home" } else { "Put it away. The file stays" }, .Shot { id, what: SHOT_FORGET }) }
         v.row("picture", ui.Box { w: .Fixed(SHOT_IN), h: .Fixed(room), justify: .Center, style: v.style(ui.Style { opacity: a }) }) { mut v =>
-            v.row("p", ui.Box { w: .Fixed(SHOT_IN), h: .Fixed(room), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 13.0, bg: .Some(tone(s, 22u8)), clip_children: true }) }) { mut v =>
+            v.row("p", ui.Box { w: .Fixed(SHOT_IN), h: .Fixed(room), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 10.0, bg: .Some(tone(s, 22u8)), clip_children: true }) }) { mut v =>
                 if i.saved != 0u32 {
                     v.on_click(.Shot { id, what: SHOT_OPEN })
                     hand_out(mut v, s, .ShotDrag { id }, .Shot { id, what: SHOT_OPEN })
@@ -150,12 +150,12 @@ fn shot_panel(mut v: ui.View<Msg>, s: State, q: f32) {
                 for k in 0..s.shots.len() {
                     let o = s.shots[k].info
                     let on = o.id == id
-                    let look = v.style(ui.Style { radius: 9.0, bg: .Some(tone(s, 22u8)), border_w: if on { 2.0 } else { 1.0 }, border: .Some(if on { accent(s) } else { rim(s) }), hover_opacity: .Some(0.85), clip_children: true })
+                    let look = v.style(ui.Style { radius: 7.0, bg: .Some(tone(s, 22u8)), border_w: if on { 2.0 } else { 1.0 }, border: .Some(if on { accent(s) } else { rim(s) }), hover_opacity: .Some(0.85), clip_children: true })
                     v.row_at("one", o.id.to_u64(), ui.Box { w: .Fixed(86.0), h: .Fixed(52.0), align: .Center, justify: .Center, style: look }) { mut v =>
                         v.on_click(.ShotPick { id: o.id })
                         if o.saved != 0u32 { hand_out(mut v, s, .ShotDrag { id: o.id }, .ShotPick { id: o.id }) }
                         v.describe_click_label("Screenshot of ${shot_size(o)}, ${ago(o.minutes)}")
-                        if !s.shots[k].small.is_none() { v.image_styled("i", ui.Size { w: 86.0, h: 52.0 }, s.shots[k].small, v.style(ui.Style { radius: 9.0 })) }
+                        if !s.shots[k].small.is_none() { v.image_styled("i", ui.Size { w: 86.0, h: 52.0 }, s.shots[k].small, v.style(ui.Style { radius: 7.0 })) }
                     }
                 }
             }

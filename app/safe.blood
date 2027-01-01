@@ -123,7 +123,7 @@ fn safe_side(mut v: ui.View<Msg>, s: State, h: f32) {
             let on = l.key == s.safe_pick
             let key = l.key.clone()
             let step: f32 = if l.deep { 23.0 } else { 0.0 }
-            let look = v.style(ui.Style { radius: 10.0, corners: .Squircle, bg: .Some(if on { tone(s, 34u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, 34u8)), pressed_bg: .Some(tone(s, 48u8)) })
+            let look = v.style(ui.Style { radius: 8.0, bg: .Some(if on { tone(s, 34u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, 34u8)), pressed_bg: .Some(tone(s, 48u8)) })
             v.row_at("shelf", i, ui.Box { w: .Fixed(w), h: .Fixed(SAFE_LINE), align: .Center, pad: ui.Insets { left: INSET + step, right: INSET, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
                 v.on_click(.SafePick { key: move key })
                 v.describe_click_label(l.name)
@@ -209,7 +209,7 @@ fn safe_row(mut v: ui.View<Msg>, s: State, i: u64, w: f32) {
     let row = v.id_at("item", i)
     let over = v.hover_within(row)
     let on = i == s.safe_at
-    let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(if over { tone(s, 34u8) } else if on { tone(s, 26u8) } else { ui.Color.clear() }), pressed_bg: .Some(tone(s, 48u8)) })
+    let look = v.style(ui.Style { radius: 8.0, bg: .Some(if over { tone(s, 34u8) } else if on { tone(s, 26u8) } else { ui.Color.clear() }), pressed_bg: .Some(tone(s, 48u8)) })
     v.row_at("item", i, ui.Box { w: .Fixed(w), h: .Fixed(SAFE_ROW), gap: 10.0, align: .Center, pad: ui.Insets { left: INSET, right: 6.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
         v.on_click(.VaultTake { ix, what: 1u32 })
         v.describe_click_label("${parts[1]}: copy that of ${name}")

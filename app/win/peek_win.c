@@ -9,6 +9,7 @@ enum { WM_PEEK = WM_APP + 1, T_SHOW = 1, T_HIDE, T_FRESH, WAIT = 380, LINGERS = 
 typedef struct { HWND win; HTHUMBNAIL pic; RECT cell; wchar_t title[120]; uint8_t *big; uint32_t big_side; } Cell; // big: its icon, if there is no picture
 
 static HWND g_me;
+static POINT g_at;                                // Where the window is
 static volatile LONG g_x;                         // Middle of the button, in pixels of the screen
 static volatile LONG g_shown;
 static uint32_t g_want, g_app;
@@ -51,7 +52,7 @@ static bool changed(void) {
 }
 static void draw(void) {
     BarInk c = bar_ink();
-    bar_box(&g_on, (RECT){ 0, 0, g_on.w, g_on.h }, 0, c.ground);
+    bar_ground(&g_on, g_at.x, g_at.y);
     for (uint32_t i = 0; i < g_n; i++) {
         const Cell *o = &g_cells[i];
         RECT r = o->cell;
@@ -63,8 +64,7 @@ static void draw(void) {
         if (o->big) bar_draw_icon(&g_on, o->big, o->big_side, (r.left + r.right - side) / 2, (top + r.bottom - side) / 2, side);
         if (hot) {
             RECT x = cross_of(r);
-            if (g_on_x) bar_box(&g_on, x, px(8), c.over);
-            bar_words(&g_on, g_signs, L"\xE8BB", x, g_on_x ? c.strong : c.faint, DT_CENTER);
+            bar_cross(&g_on, g_signs, x, px(7), g_on_x, c.faint);
         }
     }
     (void)InvalidateRect(g_me, NULL, FALSE);
@@ -106,6 +106,7 @@ static void show(uint32_t app) {
     int x = g_x - w / 2, y = bar_bottom() ? m.rcMonitor.bottom - px(bar_room() + 2) - h - bar_lift() : m.rcMonitor.top + px(bar_room() + 2);
     if (x > m.rcMonitor.right - px(AWAY) - w) x = m.rcMonitor.right - px(AWAY) - w;
     if (x < m.rcMonitor.left + px(AWAY)) x = m.rcMonitor.left + px(AWAY);
+    g_at = (POINT){ x, y };
     draw();
     int slip = fresh ? px(8) * (bar_bottom() ? 1 : -1) : 0;
     bar_edge(g_me, false);

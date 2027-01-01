@@ -1,5 +1,19 @@
+diff --git a/pkg/ui/gpu/abi.blood b/pkg/ui/gpu/abi.blood
+index 5c381b4..cb3df0f 100644
+--- a/pkg/ui/gpu/abi.blood
++++ b/pkg/ui/gpu/abi.blood
+@@ -614,7 +614,8 @@ pub fn gradient_quad(rect: ui.Rect, clip: ui.Rect, flags: u32, radius: f32, from
+         second_ink: premul(to, alpha_mul)
+         shadow: half4(
+             if vertical { 1.0 } else { 0.0 },
+-            ui.clamp01(half_mul_alpha(rim_alpha, alpha_mul)), 0.0, 0.0,
++            // Too faint to see: a mark for the CPU rasterizer, which has to know it again in something half faded.
++            if rim_alpha < 0.01 { rim_alpha } else { ui.clamp01(half_mul_alpha(rim_alpha, alpha_mul)) }, 0.0, 0.0,
+         )
+     }
+ }
 diff --git a/pkg/ui/package.blood b/pkg/ui/package.blood
-index 7f33bc1f5..4fc27b411 100644
+index 7f33bc1..4fc27b4 100644
 --- a/pkg/ui/package.blood
 +++ b/pkg/ui/package.blood
 @@ -51,8 +51,8 @@ Package {
@@ -15,10 +29,10 @@ index 7f33bc1f5..4fc27b411 100644
  }
 diff --git a/pkg/ui/win/cpu_raster.h b/pkg/ui/win/cpu_raster.h
 new file mode 100644
-index 000000000..5d9cbc4bf
+index 0000000..bc00a54
 --- /dev/null
 +++ b/pkg/ui/win/cpu_raster.h
-@@ -0,0 +1,1490 @@
+@@ -0,0 +1,1664 @@
 +// CPU renderer for slim overlay windows (bars, docks, HUD strips), and for the ordinary windows of
 +// a program that sets BLOOD_UI_PAINT_ON_CPU. Included by d3d12_win.c only.
 +// Draws the frame that ui_gpu_render has already partitioned, shaped and snapped, with the formulas
@@ -87,6 +101,8 @@ index 000000000..5d9cbc4bf
 +    const RECT     *only;       // Set: nothing outside is touched
 +    uint16_t       *row_lo;     // Optional per-row drawn [lo, hi) tracker
 +    uint16_t       *row_hi;
++    bool     melts;            // A panel runs out of its pill: of what is inside `melt`, only `seen` has to be drawn.
++    RECT     melt, seen;
 +} CpuDraw;
 +
 +static inline float c_sat(float v) { return v > 0.0f ? (v < 1.0f ? v : 1.0f) : 0.0f; }
@@ -229,6 +245,14 @@ index 000000000..5d9cbc4bf
 +
 +// Every drawn thing passes here once its box is known: true to draw it now, inside `r`.
 +static bool c_take(CpuDraw *d, RECT *r, uint64_t kind, const void *inst, size_t size, const ClipRect *clip) {
++    const LONG rim = 1 + (LONG)ceilf(1.5f * d->scale); // A box is taken a little larger than it is.
++    if (d->melts && r->left >= d->melt.left - rim && r->top >= d->melt.top - rim && r->right <= d->melt.right + rim && r->bottom <= d->melt.bottom + rim) {
++        if (r->left < d->seen.left) r->left = d->seen.left;
++        if (r->top < d->seen.top) r->top = d->seen.top;
++        if (r->right > d->seen.right) r->right = d->seen.right;
++        if (r->bottom > d->seen.bottom) r->bottom = d->seen.bottom;
++        if (r->left >= r->right || r->top >= r->bottom) return false;
++    }
 +    if (d->plan) {
 +        CpuPlan *p = d->plan;
 +        if (p->n == p->cap) {
@@ -366,11 +390,154 @@ index 000000000..5d9cbc4bf
 +    return c_sat(c_mix(base, arc, w));
 +}
 +
++// ---- Aorta's glass and its drip ----
++
++// A small blurred picture of what lies under everything, for the whole screen. A gradient quad whose rim_alpha is GLASS_MARK
++// is filled with it, as if the quad were frosted: `from` is the tint, its alpha how much of it; `to` is the rim.
++enum { GLASS_W = 32, GLASS_H = 18 };
++#define GLASS_MARK 0.0078125f
++// And one with this is a flat box of `from` with a line of `to` along its foot: a field to type in.
++#define LINE_MARK 0.00390625f
++static struct { uint8_t at[GLASS_H][GLASS_W][3]; int sw, sh, bottom, lift; uint32_t rev; } g_glass = { .at = { { { 40, 40, 52 } } }, .sw = 1920, .sh = 1080 };
++void blood_ui_glass(const uint32_t *rgb, int sw, int sh, int bottom, int lift) {
++    for (int y = 0; rgb && y < GLASS_H; y++) for (int x = 0; x < GLASS_W; x++) for (int k = 0; k < 3; k++) g_glass.at[y][x][k] = (uint8_t)(rgb[y * GLASS_W + x] >> (16 - 8 * k));
++    if (sw > 0 && sh > 0) { g_glass.sw = sw; g_glass.sh = sh; }
++    g_glass.bottom = bottom; g_glass.lift = lift;
++    g_glass.rev++;
++}
++typedef struct CGlass { float wx, wy; int t[GLASS_H][GLASS_W][3]; int x0, y0; } CGlass; // 8.8 colours, blue first
++static const CGlass *c_glass(const CpuDraw *d, V4 tint) {
++    static CGlass kept[2]; static V4 of[2]; static uint32_t rev[2]; static int w[2], h[2], next;
++    for (int i = 0; i < 2; i++) if (rev[i] == g_glass.rev + 1u && w[i] == d->w && h[i] == d->h && memcmp(&of[i], &tint, sizeof(tint)) == 0) return &kept[i];
++    int i = next; next ^= 1;
++    CGlass *g = &kept[i];
++    of[i] = tint; rev[i] = g_glass.rev + 1u; w[i] = d->w; h[i] = d->h;
++    float a = c_sat(tint.a), un = a > 0.001f ? 1.0f / a : 0.0f;
++    float to[3] = { c_encode(c_sat(tint.b * un)) * 255.0f, c_encode(c_sat(tint.g * un)) * 255.0f, c_encode(c_sat(tint.r * un)) * 255.0f };
++    for (int y = 0; y < GLASS_H; y++) for (int x = 0; x < GLASS_W; x++) for (int k = 0; k < 3; k++) g->t[y][x][k] = (int)(c_mix((float)g_glass.at[y][x][2 - k], to[k], a) * 256.0f);
++    g->wx = (float)GLASS_W / (float)g_glass.sw; g->wy = (float)GLASS_H / (float)g_glass.sh;
++    g->x0 = (g_glass.sw - d->w) / 2; g->y0 = g_glass.bottom ? g_glass.sh - d->h - g_glass.lift : 0;
++    return g;
++}
++// The glass along a row, solid, into `out`. A pattern of 4 x 4 keeps its slow changes from showing as steps.
++static void c_glass_row(const CGlass *g, int y, int x0, int x1, uint32_t *out) {
++    static const int dots[4][4] = { { 0, 128, 32, 160 }, { 192, 64, 224, 96 }, { 48, 176, 16, 144 }, { 240, 112, 208, 80 } };
++    float fy = c_min(c_max(((float)(y + g->y0) + 0.5f) * g->wy - 0.5f, 0.0f), GLASS_H - 1.001f);
++    int iy = (int)fy, v = (int)((fy - (float)iy) * 256.0f), x = x0;
++    while (x < x1) {
++        // Between two of its points; before the first and past the last the colour stays.
++        float at = ((float)(x + g->x0) + 0.5f) * g->wx - 0.5f, fx = c_min(c_max(at, 0.0f), GLASS_W - 1.001f);
++        int ix = (int)fx, end = x1, c[3], s[3];
++        bool still = at < 0.0f || at >= GLASS_W - 1.001f;
++        if (at < GLASS_W - 1.001f) end = (int)ceilf(((at < 0.0f ? 0.0f : (float)ix + 1.0f) + 0.5f) / g->wx - 0.5f) - g->x0;
++        if (end <= x) end = x + 1;
++        if (end > x1) end = x1;
++        for (int k = 0; k < 3; k++) {
++            int l = (g->t[iy][ix][k] * (256 - v) + g->t[iy + 1][ix][k] * v) >> 8, r = (g->t[iy][ix + 1][k] * (256 - v) + g->t[iy + 1][ix + 1][k] * v) >> 8;
++            s[k] = still ? 0 : (int)((float)(r - l) * g->wx * 256.0f);
++            c[k] = (l << 8) + (int)((float)(r - l) * (fx - (float)ix) * 256.0f);
++        }
++        for (; x < end; x++) {
++            int q = dots[y & 3][x & 3];
++            uint32_t b0 = (uint32_t)((c[0] >> 8) + q) >> 8, b1 = (uint32_t)((c[1] >> 8) + q) >> 8, b2 = (uint32_t)((c[2] >> 8) + q) >> 8;
++            out[x - x0] = (b0 > 255u ? 255u : b0) | (b1 > 255u ? 255u : b1) << 8 | (b2 > 255u ? 255u : b2) << 16 | 0xFF000000u;
++            c[0] += s[0]; c[1] += s[1]; c[2] += s[2];
++        }
++    }
++}
++static inline V4 c_of(const UiCpu *c, uint32_t p, float k) { return (V4){ c->dec[p >> 16 & 255u] * k, c->dec[p >> 8 & 255u] * k, c->dec[p & 255u] * k, k }; }
++
++// A triangle with this flag draws nothing. It cuts a panel, and all that has been drawn of it, to the outline of something thick
++// that runs out of the pill above it: a = its top left at the pill's edge, b = its bottom right, c = the middle of the pill and
++// where the panel itself begins. Inks: a = (how far it is, 0 to 1; half the pill's width / 1000; 1: upwards), b = what the thread
++// is made of, glass unless it is solid, c = the rim.
++#define TRI_MELT 0x40000000u
++static inline float c_pour(float v) { v = c_sat(v); return 1.0f - powf(1.0f - v * v * (1.6f - 0.6f * v), 2.4f); }
++// Where anything of it can be: for `c_take`. The same sums as in `cpu_melt`, with a little to spare.
++static void c_melt_box(CpuDraw *d, const TriInst *t) {
++    V4 how = c_v4(&t->ink_a);
++    bool up = how.b > 0.5f;
++    float x0 = t->a[0], y0 = t->a[1], x1 = t->b[0], y1 = t->b[1], W = x1 - x0, mid = c_min(c_max(t->c[0] - x0, 0.0f), W), half = how.g * 1000.0f * 0.84f;
++    float gap = up ? y1 - t->c[1] : t->c[1] - y0, H = y1 - y0 - gap, p = c_sat(how.r), wide = c_pour((p - 0.1f) / 0.72f);
++    if (W < 8.0f || H < 8.0f || p >= 0.9995f || !c_box(d, x0, y0, x1, y1, &d->melt)) return;
++    float l = c_mix(c_max(0.0f, mid - half), 0.0f, wide), r = c_mix(c_min(W, mid + half), W, wide), low = gap + H * c_min(1.0f, c_max(c_pour(p * 1.5f), c_pour((p - 0.12f) / 0.88f)) + 0.065f);
++    l = c_max(0.0f, c_min(l, mid - half - 18.0f) - 2.0f); r = c_min(W, c_max(r, mid + half + 18.0f) + 2.0f); low = c_min(low + 2.0f, H + gap);
++    d->melts = c_box(d, x0 + l, up ? y1 - low : y0, x0 + r, up ? y1 : y0 + low, &d->seen);
++}
++static void cpu_melt(CpuDraw *d, const TriInst *t) {
++    float x0 = t->a[0], y0 = t->a[1], x1 = t->b[0], y1 = t->b[1], cx = t->c[0];
++    V4 how = c_v4(&t->ink_a), stuff = c_v4(&t->ink_b), rim = c_v4(&t->ink_c);
++    bool up = how.b > 0.5f;
++    float gap = up ? y1 - t->c[1] : t->c[1] - y0, p = c_sat(how.r), half = how.g * 1000.0f * 0.84f;
++    float W = x1 - x0, H = y1 - y0 - gap;
++    RECT b;
++    if (W < 8.0f || H < 8.0f || p >= 0.9995f || !c_box(d, x0, y0, x1, y1, &b) || !c_take(d, &b, 3u | (uint64_t)g_glass.rev << 8, t, sizeof(*t), NULL)) return;
++    int n = b.right - b.left;
++    float *f = malloc((size_t)n * 2u * sizeof(float));
++    uint32_t *glass = malloc((size_t)n * sizeof(uint32_t));
++    if (!f || !glass) { free(f); free(glass); return; }
++    float *g = f + n, mid = c_min(c_max(cx - x0, 0.0f), W);
++    // It hangs from the pill first, and is as wide as the panel long before it is as tall.
++    float wide = c_pour((p - 0.1f) / 0.72f), l = c_mix(c_max(0.0f, mid - half), 0.0f, wide), r = c_mix(c_min(W, mid + half), W, wide), ww = c_max(r - l, 1.0f);
++    float e = c_mix(2.0f, 34.0f, powf(c_sat((p - 0.3f) / 0.7f), 2.2f)), body = c_pour((p - 0.12f) / 0.88f), at = c_sat((mid - l) / ww);
++    // Three heavy drops with round ends: one under the pill, and one that lags on each side.
++    float drop[3][3] = { { c_mix(at, 0.5f, 0.15f), 1.5f, c_max(17.0f, ww * 0.075f) }, { at > 0.6f ? 0.42f : 0.2f, 1.2f, c_max(12.0f, ww * 0.05f) }, { at < 0.4f ? 0.6f : at > 0.6f ? 0.16f : 0.79f, 1.3f, c_max(14.0f, ww * 0.06f) } };
++    float ahead[3], thick[3];
++    for (int k = 0; k < 3; k++) { ahead[k] = c_max(c_pour(p * drop[k][1]) - body, 0.0f); thick[k] = drop[k][2] * c_mix(1.0f, 1.7f, wide * body); }
++    for (int i = 0; i < n; i++) {
++        float x = ((float)(b.left + i) + d->sx) * d->ptx - x0, u = (x - l) / ww;
++        if (u <= 0.0f || u >= 1.0f) { f[i] = -1.0f; continue; }
++        float m = 1.0f;
++        for (int k = 0; k < 3; k++) if (ahead[k] > 0.0f) m += expf(ahead[k] * expf(-powf(fabsf(u - drop[k][0]) * ww / thick[k], 2.7f)) / 0.045f) - 1.0f;
++        f[i] = H * c_min(1.0f, body + 0.045f * logf(m)) * powf(1.0f - powf(fabsf(2.0f * u - 1.0f), e), 1.0f / e);
++    }
++    for (int i = 0; i < n; i++) {                  // How steep it is there, in points per point
++        float a = i > 0 ? c_max(f[i - 1], 0.0f) : 0.0f, z = i + 1 < n ? c_max(f[i + 1], 0.0f) : 0.0f, h = c_max(f[i], 0.0f);
++        g[i] = 1.0f / sqrtf(1.0f + powf(c_max(fabsf(h - a), fabsf(z - h)) / d->ptx, 2.0f));
++    }
++    float corner = 12.0f * c_sat((p - 0.15f) / 0.25f), thread = half * powf(1.0f - c_sat((p - 0.12f) / 0.62f), 1.5f), flare = c_min(16.0f, thread * 0.8f + 4.0f);
++    const CGlass *of = stuff.a < 0.999f ? c_glass(d, stuff) : NULL;
++    for (int y = b.top; y < b.bottom; y++) {
++        uint32_t *row = c_row(d, y) + b.left;
++        float v = ((float)y + d->sy) * d->pty;
++        v = up ? y1 - v : v - y0;
++        if (v < gap) {                             // The thread between the pill and the panel
++            float q = v / gap, reach = thread + flare * (1.0f - sqrtf(c_max(1.0f - q * q, 0.0f)));
++            if (of) c_glass_row(of, y, b.left, b.right, glass);
++            for (int i = 0; i < n; i++) {
++                float s = reach - fabsf(((float)(b.left + i) + d->sx) * d->ptx - x0 - mid), cov = thread > 0.8f ? c_sat(0.5f + s / (2.0f * d->aa)) : 0.0f;
++                row[i] = 0u;
++                if (cov <= 0.0f) continue;
++                row[i] = c_blend(d->c, 0u, of ? c_of(d->c, glass[i], cov) : c_mul(stuff, cov));
++                if (rim.a > 0.0f && s < 1.0f) row[i] = c_blend(d->c, row[i], c_mul(rim, cov * c_sat(1.0f - s)));
++            }
++            continue;
++        }
++        v -= gap;
++        for (int i = 0; i < n; i++) {
++            if (f[i] <= 0.0f) { row[i] = 0u; continue; }
++            float s = (f[i] - v) * g[i];
++            if (s > 2.0f && v >= corner) continue;
++            if (v < corner) {                      // Its upper corners
++                float x = ((float)(b.left + i) + d->sx) * d->ptx - x0, in = c_min(x - l, r - x);
++                if (in < corner) s = c_min(s, corner - c_len(corner - in, corner - v));
++                else if (fabsf(x - mid) > thread + flare) s = c_min(s, v);
++            }
++            float cov = c_sat(0.5f + s / (2.0f * d->aa));
++            if (cov <= 0.0f) { row[i] = 0u; continue; }
++            if (rim.a > 0.0f && s < 1.5f) row[i] = c_blend(d->c, row[i], c_mul(rim, c_sat(1.5f - s)));
++            if (cov < 1.0f) row[i] = c_cut(d->c, row[i], 1.0f - cov);
++        }
++    }
++    free(f); free(glass);
++}
++
 +typedef struct CQuad {
 +    float    x, y, w, h, hx, hy, r[4], max_r;
 +    V4       fill, border, ink, shadow;
 +    uint32_t kind, flags;
 +    bool     has_shadow, run;
++    const CGlass *glass;
 +} CQuad;
 +
 +static float c_sdf(const CQuad *q, float px, float py, float r) {
@@ -490,6 +657,13 @@ index 000000000..5d9cbc4bf
 +        unpack_f16x4_cpu(&s->radii, q.r);
 +        q.max_r = c_max(c_max(q.r[0], q.r[1]), c_max(q.r[2], q.r[3]));
 +        q.fill = c_v4(&s->fill); q.border = c_v4(&s->border); q.ink = c_v4(&s->second_ink); q.shadow = c_v4(&s->shadow);
++        if (q.kind == 5u && q.shadow.g == GLASS_MARK) { // Glass is a plain box, filled with something else.
++            q.kind = 0u; q.shadow = (V4){ 0 }; q.glass = c_glass(d, q.fill);
++            q.fill = (V4){ 0.0f, 0.0f, 0.0f, 1.0f };
++        }
++        bool lined = q.kind == 5u && q.shadow.g == LINE_MARK;
++        V4 plain = q.fill, under = q.ink;
++        if (lined) { q.kind = 0u; q.shadow = q.ink = (V4){ 0 }; q.border.r = 0.0f; }
 +        q.has_shadow = q.kind == 0u && q.shadow.r > 0.01f && q.shadow.a > 0.001f;
 +        if (q.kind == 0u && !q.has_shadow && q.fill.a <= 0.0005f && (q.border.r <= 0.01f || q.ink.a <= 0.001f)) continue;
 +        float pad = q.has_shadow ? q.shadow.r * 2.4f + fabsf(q.shadow.g) + 2.0f : 1.5f;
@@ -504,7 +678,7 @@ index 000000000..5d9cbc4bf
 +            continue;
 +        }
 +        const ClipRect *clip = soft;
-+        if (!c_clip_box(d, &b, &soft) || !c_take(d, &b, 1u, s, sizeof(*s), clip)) continue;
++        if (!c_clip_box(d, &b, &soft) || !c_take(d, &b, q.glass ? 1u | (uint64_t)g_glass.rev << 8 : 1u, s, sizeof(*s), clip)) continue;
 +        bool even = q.r[0] == q.r[1] && q.r[0] == q.r[2] && q.r[0] == q.r[3];
 +        bool flat = even && !q.has_shadow && (q.kind == 0u || q.kind == 1u || (q.kind == 5u && q.shadow.r > 0.5f && q.shadow.g <= 0.001f)) && q.hx > 0.0f && q.hy > 0.0f;
 +        float mh = c_min(q.hx, q.hy);
@@ -525,6 +699,7 @@ index 000000000..5d9cbc4bf
 +            int m0 = b.right, m1 = b.right, k0 = b.left, k1 = b.right, from = b.left, to = b.right;
 +            if (soft) c_clear(d, soft, y, b.left, b.right, &k0, &k1);
 +            float py = ((float)y + d->sy) * d->pty - cy;
++            if (lined) q.fill = py > q.hy - 1.25f ? under : plain;
 +            float qy = fabsf(py) - (q.hy - rad);
 +            float qy_pow = 0.0f;
 +            if (flat) {
@@ -563,9 +738,17 @@ index 000000000..5d9cbc4bf
 +                    if (m0 >= m1) m0 = m1 = b.right;
 +                }
 +            }
++            const int under = q.has_shadow && q.fill.a <= 0.0005f && q.border.r <= 0.01f && fabsf(py) < q.hy - q.max_r - 1.0f ? (int)((cx + q.hx - q.max_r - 1.0f) / d->ptx - d->sx) : 0;
++            const int before = under ? (int)ceilf((cx - q.hx + q.max_r + 1.0f) / d->ptx - d->sx) : 0;
 +            for (int x = from; x < to; x++) {
 +                V4 o;
-+                if (x == m0) {
++                if (x == before && under > x) { x = under; if (x >= to) break; } // A shadow by itself is only outside.
++                if (q.glass) {
++                    if (x == m0 && qy - rad <= -sat) { c_glass_row(q.glass, y, m0, m1, row + m0); x = m1 - 1; continue; }
++                    uint32_t one;
++                    c_glass_row(q.glass, y, x, x + 1, &one);
++                    q.fill = c_of(d->c, one, 1.0f);
++                } else if (x == m0) {
 +                    if (fast_k0) {
 +                        if (qy - rad <= -sat) {
 +                            if (q.fill.a > 0.0005f) c_span(d, y, m0, m1, q.fill);
@@ -646,6 +829,7 @@ index 000000000..5d9cbc4bf
 +static void cpu_tris(CpuDraw *d, uint32_t first, uint32_t count) {
 +    for (uint32_t i = first; i < first + count; i++) {
 +        const TriInst *t = &d->g->tris[i];
++        if ((t->meta[1] & TRI_MELT) != 0u) { cpu_melt(d, t); continue; }
 +        float ax = t->a[0], ay = t->a[1], bx = t->b[0], by = t->b[1], cx = t->c[0], cy = t->c[1];
 +        RECT b;
 +        if (!c_box(d, c_min(ax, c_min(bx, cx)) - 1.5f, c_min(ay, c_min(by, cy)) - 1.5f,
@@ -1205,6 +1389,7 @@ index 000000000..5d9cbc4bf
 +    d.sx += g_cpu_nudge[0];
 +    d.sy += g_cpu_nudge[1];
 +#endif
++    for (uint32_t i = 0, n = g->last_frame.base_t + g->last_frame.ov_t; i < n && !d.melts; i++) if ((g->tris[i].meta[1] & TRI_MELT) != 0u) c_melt_box(&d, &g->tris[i]);
 +    return d;
 +}
 +
@@ -1474,6 +1659,9 @@ index 000000000..5d9cbc4bf
 +            c_ink(&ink, &drawn);
 +        }
 +        c->ink = ink.ink;
++        // Windows may show a frame inside what the one before it changed. Of something that grows that would cut the sides.
++        CpuDraw all = cpu_draw(g, NULL);
++        if (all.melts) { all.ink = part; c_ink(&all, &all.melt); part = all.ink; }
 +        return c->plan_valid = cpu_present(g, &part);
 +    }
 +    GdiFlush();
@@ -1510,7 +1698,7 @@ index 000000000..5d9cbc4bf
 +    return false;
 +}
 diff --git a/pkg/ui/win/d3d12_win.c b/pkg/ui/win/d3d12_win.c
-index ac8bcec18..3d3e8aad6 100644
+index ac8bcec..3d3e8aa 100644
 --- a/pkg/ui/win/d3d12_win.c
 +++ b/pkg/ui/win/d3d12_win.c
 @@ -29,7 +29,9 @@
@@ -2571,7 +2759,7 @@ index ac8bcec18..3d3e8aad6 100644
 +#endif
  }
 diff --git a/pkg/ui/win/dwrite_c.h b/pkg/ui/win/dwrite_c.h
-index 03e1f5993..4c071b9e6 100644
+index 03e1f59..4c071b9 100644
 --- a/pkg/ui/win/dwrite_c.h
 +++ b/pkg/ui/win/dwrite_c.h
 @@ -431,7 +431,7 @@ typedef struct IDWriteTextAnalysisSinkVtbl {
@@ -2600,7 +2788,7 @@ index 03e1f5993..4c071b9e6 100644
  struct IDWriteTextAnalyzer { const IDWriteTextAnalyzerVtbl *lpVtbl; };
  
 diff --git a/pkg/ui/win/shell_win.c b/pkg/ui/win/shell_win.c
-index 26e60518f..994f35697 100644
+index 26e6051..994f356 100644
 --- a/pkg/ui/win/shell_win.c
 +++ b/pkg/ui/win/shell_win.c
 @@ -42,6 +42,10 @@
@@ -3008,7 +3196,7 @@ index 26e60518f..994f35697 100644
 +#pragma clang attribute pop
 +#endif
 diff --git a/pkg/ui/win/smoke_shell_win.c b/pkg/ui/win/smoke_shell_win.c
-index 69c83a9fc..a915a15e1 100644
+index 69c83a9..a915a15 100644
 --- a/pkg/ui/win/smoke_shell_win.c
 +++ b/pkg/ui/win/smoke_shell_win.c
 @@ -376,7 +376,7 @@ static bool test_offscreen_shell_and_43_symbols(void) {
@@ -3021,7 +3209,7 @@ index 69c83a9fc..a915a15e1 100644
                  if (a_ital) {
                      for (size_t bi = 0u; bi < span; bi++) {
 diff --git a/pkg/ui/win/smoke_win.c b/pkg/ui/win/smoke_win.c
-index ee3fa3d9e..0765c0b42 100644
+index ee3fa3d..0765c0b 100644
 --- a/pkg/ui/win/smoke_win.c
 +++ b/pkg/ui/win/smoke_win.c
 @@ -2097,14 +2097,14 @@ static bool test_cleartype_atlas_and_union_bounds(void) {
@@ -3071,7 +3259,7 @@ index ee3fa3d9e..0765c0b42 100644
                                      }
                                  }
 diff --git a/pkg/ui/win/text_win.c b/pkg/ui/win/text_win.c
-index acf17d827..00da573c7 100644
+index acf17d8..00da573 100644
 --- a/pkg/ui/win/text_win.c
 +++ b/pkg/ui/win/text_win.c
 @@ -33,8 +33,11 @@
@@ -3625,7 +3813,7 @@ index acf17d827..00da573c7 100644
 +#pragma clang attribute pop
 +#endif
 diff --git a/pkg/ui/win/ui_win.h b/pkg/ui/win/ui_win.h
-index 679517a39..fca6d16ad 100644
+index 679517a..fca6d16 100644
 --- a/pkg/ui/win/ui_win.h
 +++ b/pkg/ui/win/ui_win.h
 @@ -12,6 +12,9 @@
@@ -3701,7 +3889,7 @@ index 679517a39..fca6d16ad 100644
  uint64_t ui_gpu_device_removed_count(const UiGpu *g);
  uint64_t ui_gpu_recover_backoff_us(const UiGpu *g);
 diff --git a/pkg/ui/win/uia_win.c b/pkg/ui/win/uia_win.c
-index 9718495f4..dc37e7351 100644
+index 9718495..dc37e73 100644
 --- a/pkg/ui/win/uia_win.c
 +++ b/pkg/ui/win/uia_win.c
 @@ -26,6 +26,10 @@
@@ -3847,7 +4035,7 @@ index 9718495f4..dc37e7351 100644
 +#endif
 \ No newline at end of file
 diff --git a/pkg/ui/window/core.blood b/pkg/ui/window/core.blood
-index 6223e18d8..92606a2b9 100644
+index 6223e18..92606a2 100644
 --- a/pkg/ui/window/core.blood
 +++ b/pkg/ui/window/core.blood
 @@ -210,11 +210,15 @@ pub struct ShellCore {
@@ -3887,7 +4075,7 @@ index 6223e18d8..92606a2b9 100644
      if handle != 0u64 { core.gpu.plan.device_gen = handle }
      core
 diff --git a/std/hot/rt.blood b/std/hot/rt.blood
-index 8b51152f7..cc61a09a8 100644
+index 8b51152..cc61a09 100644
 --- a/std/hot/rt.blood
 +++ b/std/hot/rt.blood
 @@ -8,6 +8,9 @@ namespace std.rt;
@@ -3971,7 +4159,7 @@ index 8b51152f7..cc61a09a8 100644
              bump_at, cur, cur + 1u64, std.sync.Ordering.AcqRel, std.sync.Ordering.Acquire,
          )
 diff --git a/std/rt/libc.blood b/std/rt/libc.blood
-index 3e0096bc5..0de006dca 100644
+index 3e0096b..0de006d 100644
 --- a/std/rt/libc.blood
 +++ b/std/rt/libc.blood
 @@ -947,6 +947,7 @@ priv fn malloc_trim_fp() -> u64 {
@@ -3983,7 +4171,7 @@ index 3e0096bc5..0de006dca 100644
          provide { std.rt.WinRtSys } {
              let heap: u64 = std.rt.WinRtSys.get_process_heap();
 diff --git a/std/rt/slab.blood b/std/rt/slab.blood
-index b0a6cad68..737ded99a 100644
+index b0a6cad..737ded9 100644
 --- a/std/rt/slab.blood
 +++ b/std/rt/slab.blood
 @@ -39,6 +39,9 @@ pub const SLAB_CHUNK_SHIFT: u64 = 20u64;

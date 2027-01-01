@@ -4,7 +4,7 @@ A bar for the top or bottom of your Windows 11 screen, written in [Blood](https:
 
 ![The bar, with its home panel open](docs/bar.png)
 
-Each pill grows into a panel when you click it:
+Click a pill and its panel runs out of it, like something thick, and gathers below:
 
 - **Start:** your pinned apps as tiles, the files you had open lately, and all apps from A to Z with letters to jump to. A right click pins an app to Start or to the bar, runs it as administrator, shows where it is or uninstalls it, after asking once more. Drag its edges to make it larger or smaller. The search finds apps, files and the pages of Windows' settings, and answers what you type: sums, units (`5 km in miles`), dates (`days until 28 jan`, `week`), and orders such as `timer 10`, `volume 30`, `dark mode`, `lock`, `clean up` or `to-do milk tomorrow`. Files come from Windows' own search index and, for what that leaves out, from a list of names Aorta makes of every drive. The small folder beside a file shows it where it is.
 - **Apps:** what is pinned and what is open. Point at one to see its windows, click it to bring it to the front or, if it is there, to put it away, right-click it for its menu.
@@ -73,7 +73,7 @@ The first build fetches Blood's source into `target`, because the bar needs chan
 
 ## Use
 
-Its **settings** are behind the cog in Home, or a right-click on the bar: top or bottom, whether it hides by itself (windows in its way then slide aside while it is out), what is in it and in what order, colours, the clock, keys. All of it applies at once. Under *Look* it can be dark, light or as Windows is, and take its background and its colour from the wallpaper.
+Its **settings** are behind the cog in Home, or a right-click on the bar: top or bottom, whether it hides by itself (windows in its way then slide aside while it is out), what is in it and in what order, colours, the clock, keys. All of it applies at once. Under *Look* it can be dark, light or as Windows is, and its panels are glass with your wallpaper behind them, tinted by it, or plain; the colour comes from the wallpaper too, or is one you pick.
 
 | | |
 |---|---|

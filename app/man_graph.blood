@@ -81,7 +81,7 @@ fn man_perf(mut v: ui.View<Msg>, m: Man, w: f32, h: f32) {
             for i in 0..all.len() {
                 let t = all[i]
                 let on = i == at
-                v.row_ix(i, ui.Box { w: .Fixed(THING_W), h: .Fixed(high), gap: 10.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(if on { tone(m.s, 34u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(m.s, 34u8)), pressed_bg: .Some(tone(m.s, 48u8)) }) }) { mut v =>
+                v.row_ix(i, ui.Box { w: .Fixed(THING_W), h: .Fixed(high), gap: 10.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 9.0, bg: .Some(if on { tone(m.s, 34u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(m.s, 34u8)), pressed_bg: .Some(tone(m.s, 48u8)) }) }) { mut v =>
                     v.on_click(mm(.Look { id: t.id }))
                     v.describe_click_label(thing_name(m, t))
                     let points = past_of(m, t.id, 0)

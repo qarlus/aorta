@@ -139,7 +139,7 @@ fn agent_row(mut v: ui.View<Msg>, s: State, i: u64, a: f32) -> bool {
     // Only what waits for the user has a colour of its own.
     let under = g.depth > 0u32
     let step = std.num.min<u32>(g.depth, 3u32).to_f32() * T3_STEP
-    let look = if k == 0 && !under { v.style(ui.Style { opacity: a, radius: 12.0, corners: .Squircle, bg: .Some(ui.Color.mix_srgb(base(s), color, 0.15)), hover_bg: .Some(ui.Color.mix_srgb(base(s), color, 0.25)), pressed_bg: .Some(ui.Color.mix_srgb(base(s), color, 0.34)) }) } else { line_look(mut v, s, a, false) }
+    let look = if k == 0 && !under { v.style(ui.Style { opacity: a, radius: 9.0, bg: .Some(over_ground(s, color, 0.15)), hover_bg: .Some(over_ground(s, color, 0.25)), pressed_bg: .Some(over_ground(s, color, 0.34)) }) } else { line_look(mut v, s, a, false) }
     let over = v.hover_within(v.id_at("agent", i))
     let inner: f32 = if g.group[0] != 0u8 { T3_IN } else { 0.0 }
     v.row_at("agent", i, ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(agent_high(g)), gap: 10.0, align: .Center, pad: ui.Insets { left: INSET + inner, right: INSET, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
