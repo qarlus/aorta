@@ -212,6 +212,8 @@ void bar_quick(BarQuick *o) {
     ReleaseSRWLockShared(&g_mu);
 }
 // 0: how bright, from 0 to 1. 1: night light, 1 off or 2 on. 2: the power mode, 1 to 3.
+// As long as the thread that says so lives, which is the one of the window.
+void bar_awake(uint32_t on) { SetThreadExecutionState(ES_CONTINUOUS | (on ? ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED : 0)); }
 void bar_quick_set(uint32_t what, float to) {
     AcquireSRWLockExclusive(&g_mu);
     g_turn++;

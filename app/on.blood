@@ -13,7 +13,7 @@ fn pressed(s: State, key: u32) -> Msg {
     .None
 }
 
-fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky, Zones, User32, Sys, Apps, Desk, Clips, Net, Far, Files, Update, Ai, T3, Talk, Log, Cli, Tasks, Vault, GitHub } {
+fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky, Zones, User32, Sys, Apps, Desk, Clips, Net, Far, Files, Update, Ai, T3, Talk, Log, Cli, Tasks, Vault, GitHub, Tidy } {
     match m {
         .None => {}
         .Man { .. } => {}
@@ -26,7 +26,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky
             Shots.act(id, what)
             if what == SHOT_FORGET || what == SHOT_DELETE {
                 // From the list of what was copied, and back to it.
-                if id == s.look.id { s.open = .Home; s.home_tab = 0 }
+                if id == s.look.id { s.open = .Home; s.home_tab = TAB_CLIPS }
             } else if what != SHOT_SAVE { s.open = .None }
         }
         .ShotPick { id } => { s.shot = id }
@@ -48,8 +48,8 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky
             Apps.peek(id, x, 0u32)
         }
         .Clips => {
-            s.open = if s.open == .Home && s.home_tab == 0 { .None } else { .Home }
-            s.home_tab = 0
+            s.open = if s.open == .Home && s.home_tab == TAB_CLIPS { .None } else { .Home }
+            s.home_tab = TAB_CLIPS
             s.clip_paste = true
             s.clip_at = 0
             s.clip_query = ""
@@ -79,7 +79,23 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky
         .Day { day } => {
             s.day = day
             if day == 0 { s.month = 0 }
+            // A day of the month beside the one on screen takes the calendar there.
+            if day != 0 { s.month = day / 10000 * 12 + day / 100 % 100 - s.now.year.to_i64() * 12 - s.now.month.to_i64() }
         }
+        .Cal { to } => {
+            if to == CAL_MONTH && s.cal == CAL_WEEK { let d = chosen_day(s); s.month = d / 10000 * 12 + d / 100 % 100 - s.now.year.to_i64() * 12 - s.now.month.to_i64() }
+            s.cal = to
+        }
+        .CalMove { by } => if s.cal == CAL_WEEK { s.day = day_plus(chosen_day(s), by * 7) } else { s.month += if s.cal == CAL_YEAR { by * 12 } else { by } }
+        .CalMonth { at } => {
+            s.month = at - s.now.year.to_i64() * 12 - s.now.month.to_i64() + 1
+            s.cal = CAL_MONTH
+        }
+        .FilesShow { part } => {
+            s.files_part = part
+            c.send(.HomeTab { to: TAB_FILES })
+        }
+        .File { what, ix } => file_press(mut s, what, ix)
         .EventDraft { text } => { s.event_draft = move text }
         .EventAdd => {
             let e = event_of(s.event_draft, chosen_day(s), today_of(s))
@@ -108,6 +124,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky
             s.town_draft = ""
             Sky.find([])
             if page == PAGE_ABOUT { read_ended(mut s) }
+            ask_changes(mut s)
         }
         .Ended { what } => {
             if s.ended is .Some(e) {
@@ -317,7 +334,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky
             look(mut s)
             look_ahead(mut s)
             let _ = age_told(mut s)
-            Sys.make_way()
+            make_way(mut s)
             if has(s, P_AI) || has(s, P_T3) { s.ai_now = Ai.now() }
             if has(s, P_UPDATES) { Update.look(std.bytes.of_str(VERSION), 0u32) }
             if s.open == .Home { Sys.shares(mut s.shares) }
@@ -332,7 +349,9 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky
             if s.open == .Controls || s.open == .Days || s.open == .Weather { s.clock_is = s.open }
             if s.open == .Days { s.due = ""; s.day = 0; s.time_at = 0; ask_zones(s) }
             if s.open == .Home {
-                s.home_tab = 0
+                s.home_tab = TAB_DAY
+                s.day = 0
+                s.cal = CAL_WEEK
                 s.clip_paste = false
                 s.clip_query = ""
                 Clips.find(std.bytes.of_str(""))
@@ -352,6 +371,20 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky
             }
         }
         .Close => { s.open = .None }
+        .Edge { kind } => { s.edge = kind }
+        .Stretch { w, h, done } => {
+            if !s.sizing { s.sizing = true; s.start_from = s.start_size }
+            let was = (start_cols(s), start_rows(s), start_body(s))
+            s.start_size[0] = std.f32.round(std.num.clamp<f32>(s.start_from[0] + w, START_LEAST[0], std.num.min<f32>(START_MOST[0], s.wide - 40.0)) / 2.0) * 2.0
+            s.start_size[1] = std.f32.round(std.num.clamp<f32>(s.start_from[1] + h, START_LEAST[1], START_MOST[1]))
+            let now = (start_cols(s), start_rows(s), start_body(s))
+            if now.0 != was.0 || now.1 != was.1 || now.2 != was.2 { look_up(mut s) }
+            if done {
+                s.sizing = false
+                set_pref(mut s, P_START_W, s.start_size[0].to_u32())
+                set_pref(mut s, P_START_H, s.start_size[1].to_u32())
+            }
+        }
         .Shrink => { s.tall = false; s.tidy_at = User32.ticks() + 700 }
         .Act { what } => {
             Sys.act(what)
@@ -362,6 +395,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky
             s.sys.muted = flag(s.sys.muted == 0u32)
             Sys.set_mute(s.sys.muted)
         }
+        .Awake => { s.awake = !s.awake; Dimmer.awake(flag(s.awake)) }
         .Quick { what, to } => {
             Dimmer.set(what, to)
             Dimmer.read(mut s.quick)
@@ -401,40 +435,41 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky
         .Find { text } => {
             s.query = move text
             s.first = 0
-            s.chosen = if on_shelf(s) { NOWHERE } else { 0 }
             s.pick = .None
+            s.armed = 0u32
             look_up(mut s)
+            s.chosen = if on_shelf(s) { NOWHERE } else if s.typed.name.len() > 0 && s.typed.what != Y_NONE && (s.typed.sure || s.total == 0) { TYPED_ROW } else { 0 }
             // Files from the last answer that still fit stay until there is a new one.
             Files.ask(std.bytes.of_str(file_question(s.query)), std.bytes.of_str(s.query))
         }
         .FindStep { x, y } => if on_shelf(s) {
-            let to = shelf_step(shelf_place(s), x, y, s.pinned, s.lately)
+            let to = shelf_step(shelf_place(s), x, y, s.pinned, s.lately, start_cols(s))
             if to < s.total {
-                s.first = shelf_first(s.first, to, s.pinned, tile_rows(s.pinned, s.lately))
+                s.first = shelf_first(s.first, to, s.pinned, tile_rows(s.pinned, s.lately, start_cols(s), start_body(s)), start_cols(s))
                 look_up(mut s)
                 s.chosen = if to < s.pinned { to - s.first } else { s.front + to - s.pinned }
             }
-        } else {
+        } else if s.chosen == TYPED_ROW { if y > 0 { s.chosen = 0 } } else if y < 0 && s.first + s.chosen == 0 && s.typed.what != Y_NONE { s.chosen = TYPED_ROW } else {
             // The row after the last app is the web.
             let most = s.total.to_i64() - 1 + (if s.query.len() > 0 { 1i64 } else { 0i64 })
             let to = std.num.clamp<i64>((s.first + s.chosen).to_i64() + y, 0, std.num.max<i64>(most, 0)).to_u64()
-            if to < s.first { s.first = to } else if to >= s.first + ROWS && to < s.total { s.first = to + 1 - ROWS }
+            if to < s.first { s.first = to } else if to >= s.first + start_rows(s) && to < s.total { s.first = to + 1 - start_rows(s) }
             s.chosen = to - s.first
             look_up(mut s)
         }
         .FindWheel { by } => if s.pick.is_none() {
             if on_shelf(s) {
                 let was = s.first
-                s.first = std.num.max<i64>(s.first.to_i64() + by * TILE_COLS.to_i64(), 0).to_u64()
+                s.first = std.num.max<i64>(s.first.to_i64() + by * start_cols(s).to_i64(), 0).to_u64()
                 look_up(mut s)
                 if s.first != was { s.chosen = NOWHERE }
             } else {
-                s.first = std.num.clamp<i64>(s.first.to_i64() + by * 3, 0, std.num.max<i64>(s.total.to_i64() - ROWS.to_i64(), 0)).to_u64()
+                s.first = std.num.clamp<i64>(s.first.to_i64() + by * 3, 0, std.num.max<i64>(s.total.to_i64() - start_rows(s).to_i64(), 0)).to_u64()
                 look_up(mut s)
             }
         }
         .FindJump { at } => {
-            s.first = std.num.min<u64>(at, if s.total > ROWS { s.total - ROWS } else { 0 })
+            s.first = std.num.min<u64>(at, if s.total > start_rows(s) { s.total - start_rows(s) } else { 0 })
             s.chosen = at - s.first
             look_up(mut s)
             c.focus(search_id())
@@ -483,8 +518,8 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky
             Apps.start(std.bytes.of_str("ms-settings:yourinfo"), 1u32)
             s.open = .None
         }
-        .FindRun { row } => {
-            if row < s.found.len() { run_app(s, s.found[row].app) } else if s.answer.len() > 0 { Clips.copy(std.bytes.of_str(s.answer)) } else if s.query.len() > 0 { Apps.start(std.bytes.of_str(web_address(s.query)), 1u32) }
+        .FindRun { row } => if row == TYPED_ROW { run_typed(mut s, mut c) } else {
+            if row < s.found.len() { run_app(s, s.found[row].app) } else if s.query.len() > 0 { Apps.start(std.bytes.of_str(web_address(s.query)), 1u32) }
             s.open = .None
         }
         .FindShow { row } => if row < s.found.len() && s.found[row].app > 0 {
@@ -548,6 +583,7 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky
             if to == 1 { s.unseen = 0 } else if to == 2 {
                 s.replacing = Desk.replacing()
                 s.starts = Desk.starts() != 0u32
+                ask_changes(mut s)
             } else {
                 s.clip_paste = false
                 s.clip_query = ""
@@ -585,12 +621,15 @@ fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { Shots, Dimmer, Sky
         }
         .Draft { text } => { s.draft = move text }
         .TodoAdd => {
-            let text = s.draft.trim().clone()
-            if text.len() > 0 {
-                s.todo.push(Todo { text: move text, done: false })
-                save(s)
+            let e = event_of(s.draft.trim(), chosen_day(s), today_of(s))
+            if e.text.len() > 0 {
+                // With a time it is a plan, and is told of when it comes.
+                if e.at >= 0 { add_event(mut s, move e); save_events(s) } else {
+                    s.todo.push(Todo { text: e.text.clone(), done: false, day: e.day })
+                    save(s)
+                }
+                s.draft = ""
             }
-            s.draft = ""
         }
         .TodoDone { ix } => if ix < s.todo.len() {
             s.todo[ix].done = !s.todo[ix].done

@@ -92,6 +92,50 @@ static DWORD WINAPI look(void *arg) {
     return 0;
 }
 
+// ---- What is new in each version ----
+
+enum { CHANGES_MOST = 256 * 1024 };
+static char *g_changes;                           // Under g_mu, as is its length
+static size_t g_changes_n;
+static volatile LONG g_changes_state;             // 1 on its way, 2 there, 3 no answer. In settings.blood
+typedef struct { char *t; size_t n; } Text;
+static bool take_text(void *who, const uint8_t *b, DWORD n) {
+    Text *o = who;
+    char *more = o->n + n <= CHANGES_MOST ? realloc(o->t, o->n + n) : NULL;
+    if (!more) return false;
+    memcpy(more + o->n, b, n);
+    o->t = more;
+    o->n += n;
+    return true;
+}
+static DWORD WINAPI read_changes(void *arg) {
+    wchar_t url[400], at[300];
+    Text o = { 0 };
+    (void)arg;
+    bool ok = (base(at) || !bar_testing()) && swprintf_s(url, ARRAYSIZE(url), L"%s/releases/latest/download/changes.md", at) > 0 && bar_fetch(url, take_text, &o) && o.n > 0;
+    AcquireSRWLockExclusive(&g_mu);
+    if (ok) { char *old = g_changes; g_changes = o.t; g_changes_n = o.n; o.t = old; }
+    g_changes_state = ok || g_changes ? 2 : 3;
+    g_now.rev++;
+    ReleaseSRWLockExclusive(&g_mu);
+    free(o.t);
+    bar_changed();
+    return 0;
+}
+void bar_changes_want(void) {
+    if (InterlockedExchange(&g_changes_state, 1) == 1) return;
+    if (!bar_spawn(read_changes, NULL, 256)) g_changes_state = 3;
+}
+uint32_t bar_changes_state(void) { return (uint32_t)g_changes_state; }
+// How long it is, also when it doesn't fit.
+size_t bar_changes(uint8_t *out, size_t room) {
+    AcquireSRWLockShared(&g_mu);
+    size_t n = g_changes_n;
+    if (n && n <= room) memcpy(out, g_changes, n);
+    ReleaseSRWLockShared(&g_mu);
+    return n;
+}
+
 // ---- Getting it ----
 
 typedef struct { HANDLE f; BCRYPT_HASH_HANDLE hash; uint64_t n; } Load;

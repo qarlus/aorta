@@ -11,6 +11,8 @@ pub enum Msg {
     Volume { to: f32 }
     /// `win/quick_win.c`: 0 how bright, 1 night light, 2 the power mode.
     Quick { what: u32, to: f32 }
+    /// Keeps the PC awake, or no longer.
+    Awake
     AppVolume { id: u32, to: f32 }
     PlayOn { id: u32 }
     Seek { to: f32, done: bool }
@@ -39,6 +41,9 @@ pub enum Msg {
     Step { way: u64 }
     /// Looks for a newer Aorta, or gets it.
     Update { go: bool }
+    /// An edge of Start is dragged: how much wider and higher it is to be than when that began. And the pointer is at one: 1 at a side, 2 at the end.
+    Stretch { w: f32, h: f32, done: bool }
+    Edge { kind: u32 }
     /// Asks once more before it does it.
     Power { what: u32 }
     MonthMove { by: i64 }
@@ -124,6 +129,13 @@ pub enum Msg {
     Clip { id: u32, what: u32 }
     /// A day of the calendar, or 0 for today.
     Day { day: i64 }
+    /// The calendar in Home: how much of it is open, on or back by a week, a month or a year, and one month of the year, counted from year 0.
+    Cal { to: u64 }
+    CalMove { by: i64 }
+    CalMonth { at: i64 }
+    /// The files tab of Home, at this part, and a press there: `FILE_OPEN` and so on.
+    FilesShow { part: u64 }
+    File { what: u32, ix: u64 }
     EventDraft { text: str }
     EventAdd
     EventDrop { ix: u64 }
@@ -161,8 +173,6 @@ pub struct Row { app: u64, image: ui.ImageId, side: u32, name: str, place: str, 
 pub struct Note { info: NoteInfo, image: ui.ImageId, color: u32, app: str, title: str, body: str, hint: str, since: u64 = 0, channel: str = "", from: Person = Person {}, own: u32 = 0, key: str = "", site: u32 = 0, fresh: bool = false }
 pub struct Player { id: u32, active: bool, volume: f32, muted: bool, image: ui.ImageId, name: str }
 pub struct Clip { info: ClipInfo, image: ui.ImageId, text: str }
-/// `at`: minutes after midnight, or -1 for the whole day.
-pub struct Event { day: i64, at: i64, text: str }
 pub struct State {
     clock: str = ""
     now: Now = Now { year: 2026, month: 1, weekday: 0, day: 1, hour: 0, minute: 0, second: 0, ms: 0 }
@@ -199,6 +209,7 @@ pub struct State {
     dark: bool = true
     quick: Quick = Quick {}
     quick_rev: u32 = 0
+    awake: bool = false
     /// Focus timer, in milliseconds. `ends` is a tick count, or 0 while it stands still.
     whole: u64 = 1500000
     left: u64 = 1500000
@@ -217,6 +228,14 @@ pub struct State {
     menu: Vec<str> = []
     /// Start: what is typed, the rows on screen, the first of them, the chosen one and how many there are in all.
     query: str = ""
+    /// How large Start is, was before its edge was dragged, and whether that goes on.
+    start_size: [f32; 2] = [560.0, 540.0]
+    start_from: [f32; 2] = [560.0, 540.0]
+    sizing: bool = false
+    edge: u32 = 0
+    edge_was: u32 = 0
+    /// What the query means by itself.
+    typed: Typed = Typed {}
     found: Vec<Row> = []
     /// All that can be found, while Start is open, and what of it is on screen.
     apps: Vec<Entry> = []
@@ -257,6 +276,9 @@ pub struct State {
     /// What the pill of Home tells of, the first of these now, and until when it is lit up for that. See `news.blood`.
     news: Vec<News> = []
     lit_until: u64 = 0
+    /// A window covers the screen, and how many notifications came since.
+    under: bool = false
+    missed: u64 = 0
     /// What the island of Home holds: Home, or the card of a notification. That one, what is typed there, and how sending it goes.
     home_is: Panel = .Home
     answering: Option<Note> = .None
@@ -276,11 +298,11 @@ pub struct State {
     talk_rev: u32 = 0
     told: u32 = 0
     talk_id: str = ""
-    /// Home shows: 0 the overview, 1 the notifications, 2 the settings.
+    /// One of the tabs of Home: `TAB_DAY` and so on.
     home_tab: u64 = 0
     /// What `Desk.quiet` says, while the notifications are on screen.
     quiet: u32 = 0
-    set: [u32; 57] = [0u32; 57]
+    set: [u32; 61] = [0u32; 61]
     /// How Windows and the wallpaper look, and what the C side was told of it.
     hue: Hue = Hue {}
     hue_rev: u32 = 0
@@ -324,6 +346,9 @@ pub struct State {
     /// What the arrow keys stand on, or 0: see `steps.blood`.
     at_key: u64 = 0
     update: UpdateInfo = UpdateInfo {}
+    /// What is new in each version, and how fetching that goes: `CH_BUSY` and so on.
+    changes: Vec<Change> = []
+    changes_state: u32 = 0
     ended: Option<Ended> = .None
     doing: str = ""
     /// What AI tools have told, a bit for each that is being asked, and the time in seconds since 1970.
@@ -415,8 +440,6 @@ pub struct State {
     /// The power button that was pressed once.
     armed: u32 = 0
     hover: u32 = 0
-    /// The answer to a sum in Start.
-    answer: str = ""
     /// The last screenshots, the one on the card with its large picture, and whether one is being dragged.
     shots: Vec<Shot> = []
     shots_rev: u32 = 0
@@ -437,6 +460,25 @@ pub struct State {
     event_draft: str = ""
     /// The chosen day, or 0 for today, and an appointment that has come, until Home is opened or a while has passed.
     day: i64 = 0
+    cal: u64 = 0
+    /// The files tab: its part, the one that is on screen and one, what is in Downloads and when that was read, where that is, and how sorting went.
+    files_part: u64 = 0
+    files_seen: u64 = 0
+    tidy_rev: u32 = 0
+    downs: Vec<Down> = []
+    downs_at: u64 = 0
+    down_home: str = ""
+    sorted: [i32; 4] = [0i32; 4]
+    /// A bit for each kind that isn't sorted, each group that isn't cleaned up and each drive that is left alone.
+    sort_off: u32 = 128u32
+    clean_off: u32 = CLEAN_OFF
+    drive_off: u32 = 0
+    drives: Vec<CleanDrive> = []
+    clean_state: u32 = 0
+    clean_freed: u64 = 0
+    clean_sure: bool = false
+    large: Vec<(u64, str)> = []
+    large_state: u32 = 0
     due: str = ""
     due_until: u64 = 0
     /// The minute `due` was last looked at.

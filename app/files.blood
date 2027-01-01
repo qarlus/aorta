@@ -1,0 +1,361 @@
+/// The files tab of Home: Downloads, sorting them into folders and back, cleaning up every drive, and the largest files there are.
+/// `win/tidy_win.c` does the work, `kinds.blood` knows the kinds.
+namespace aorta
+
+/// Same layout as `BarCleanDrive` in `win/tidy_win.c`. `sizes`: what each group could free there, `busy`: a bit for each where a program is running.
+@repr(C) @derive(Copy)
+pub struct CleanDrive { room: u64 = 0, all: u64 = 0, sizes: [u64; 8] = [0; 8], letter: u32 = 0, busy: u32 = 0, name: [u8; 40] = [0u8; 40] }
+pub extern service Tidy {
+    fn rev() -> u32 = "bar_tidy_rev"
+    fn look() = "bar_tidy_look"
+    fn list(mut out: [u8]) -> u64 = "bar_tidy_list"
+    fn home(mut out: [u8]) -> u64 = "bar_tidy_home"
+    fn sort(plan: [u8]) = "bar_tidy_sort"
+    fn undo() = "bar_tidy_undo"
+    fn did(mut out: [i32]) = "bar_tidy_did"
+    fn forget() = "bar_tidy_forget"
+    fn bin(path: [u8]) = "bar_tidy_bin"
+    fn clean_look() = "bar_clean_look"
+    fn clean_go(groups: u32, drives: u32) = "bar_clean_go"
+    fn clean_state() -> u32 = "bar_clean_state"
+    fn freed() -> u64 = "bar_clean_freed"
+    fn drive(i: u64, mut out: CleanDrive) -> u32 = "bar_clean_drive"
+    fn large_look() = "bar_large_look"
+    fn large_state() -> u32 = "bar_large_state"
+    fn large(i: u64, mut out: [u8]) -> u64 = "bar_large"
+}
+
+/// The parts of the tab.
+const FILES_DOWN: u64 = 0
+const FILES_SORT: u64 = 1
+const FILES_CLEAN: u64 = 2
+const FILES_LARGE: u64 = 3
+const FILES_PARTS: [str; 4] = ["Downloads", "Sort", "Clean up", "Large files"]
+/// `Tidy.clean_state`.
+const S_LOOKING: u32 = 1
+const S_CLEANING: u32 = 3
+const S_DONE: u32 = 4
+/// What can be cleaned up. Off at first: what can't be had back, or takes a while to fetch again.
+const GROUPS: [(str, str); 8] = [
+    ("Temporary files", "Left behind by programs more than three days ago"),
+    ("Browsers", "Copies of pages and pictures. You stay signed in"),
+    ("Apps", "What Discord, Teams and others keep to start faster"),
+    ("Graphics", "Effects that games prepare, and prepare again"),
+    ("Crash reports", "Notes on programs that have ended"),
+    ("Recycle bin", "Gone for good after this"),
+    ("Developer tools", "Packages of npm, pip, Cargo and others, fetched again"),
+    ("Old installers", "In Downloads for a month. They go to the recycle bin"),
+]
+const GROUP_BIN: u64 = 5
+const CLEAN_OFF: u32 = 224
+/// What `.File` can do with one of Downloads or of the largest, and the other presses of the tab.
+const FILE_OPEN: u32 = 0
+const FILE_SHOW: u32 = 1
+const FILE_BIN: u32 = 2
+const FILE_KIND: u32 = 3
+const FILE_SORT: u32 = 4
+const FILE_UNDO: u32 = 5
+const FILE_HOME: u32 = 6
+const FILE_GROUP: u32 = 7
+const FILE_DRIVE: u32 = 8
+const FILE_CLEAN: u32 = 9
+const FILE_AGAIN: u32 = 10
+const FILE_BIG_SHOW: u32 = 11
+const FILE_BIG_BIN: u32 = 12
+const FILE_BIG_LOOK: u32 = 13
+
+fn files_open(s: State) -> bool { s.open == .Home && s.home_tab == TAB_FILES }
+/// A part that has just come on screen asks for what it shows.
+fn files_need(mut s: State) needs { Tidy } {
+    let now = if files_open(s) { s.files_part + 1 } else { 0 }
+    if now == s.files_seen { return }
+    s.files_seen = now
+    s.clean_sure = false
+    if now == 0 { if s.sorted[0] != 0i32 || s.sorted[1] != 0i32 { Tidy.forget() }; return }
+    if now - 1 <= FILES_SORT { Tidy.look() } else if now - 1 == FILES_CLEAN && Tidy.clean_state() != S_DONE { Tidy.clean_look() } else if now - 1 == FILES_LARGE && Tidy.large_state() == 0u32 { Tidy.large_look() }
+}
+fn sync_tidy(mut s: State) needs { Tidy, Ai, User32 } {
+    s.tidy_rev = Tidy.rev()
+    Tidy.did(mut s.sorted)
+    s.clean_state = Tidy.clean_state()
+    s.clean_freed = Tidy.freed()
+    s.large_state = Tidy.large_state()
+    if s.down_home.len() == 0 {
+        let dir: Vec<u8> = Vec.filled(2000, 0u8)
+        let n = Tidy.home(mut dir)
+        s.down_home = std.text.from_utf8_lossy(dir[0..n])
+    }
+    let none: Vec<u8> = []
+    let buf: Vec<u8> = Vec.filled(Tidy.list(mut none) + 4096, 0u8)
+    let n = std.num.min<u64>(Tidy.list(mut buf), buf.len())
+    let next = downs_in(std.text.from_utf8_lossy(buf[0..n]), Ai.now())
+    let ticks = User32.ticks()
+    let took = std.num.max<u64>(ticks - s.downs_at, 1)
+    for i in 0..next.len() {
+        if !next[i].coming { break }
+        for o in s.downs { if o.name == next[i].name { next[i].speed = if next[i].size > o.size { (next[i].size - o.size) * 1000 / took } else if took < 900 { o.speed } else { 0 } } }
+    }
+    s.downs = move next
+    s.downs_at = ticks
+    s.drives = []
+    let d = CleanDrive {}
+    while Tidy.drive(s.drives.len(), mut d) != 0u32 { s.drives.push(d) }
+    s.large = []
+    let path: Vec<u8> = Vec.filled(2200, 0u8)
+    while true {
+        let size = Tidy.large(s.large.len(), mut path)
+        if size == 0 { break }
+        s.large.push((size, name_of(path)))
+    }
+}
+fn down_path(s: State, ix: u64) -> str { "${s.down_home}\\${s.downs[ix].name}" }
+/// What the chosen groups would free on the chosen drives.
+fn clean_sum(s: State) -> u64 {
+    let n: u64 = 0
+    for d in 0..s.drives.len() { for g in 0..GROUPS.len() { if bit(s.drive_off, d) || bit(s.clean_off, g) { continue }; n += s.drives[d].sizes[g] } }
+    n
+}
+fn bit(set: u32, i: u64) -> bool { ((set >> i.to_u32()) & 1u32) != 0u32 }
+fn file_press(mut s: State, what: u32, ix: u64) needs { Tidy, Files, Apps } {
+    let was_sure = s.clean_sure
+    s.clean_sure = false
+    if what <= FILE_BIN {
+        if ix >= s.downs.len() { return }
+        let path = down_path(s, ix)
+        if what == FILE_BIN { Tidy.bin(std.bytes.of_str(path)); return }
+        // One that is still coming can't be opened yet.
+        if what == FILE_SHOW || s.downs[ix].coming { Files.show(std.bytes.of_str(path)) } else { Apps.start(std.bytes.of_str(path), 0u32) }
+        s.open = .None
+    } else if what == FILE_KIND { s.sort_off = s.sort_off ^ (1u32 << ix.to_u32()) } else if what == FILE_SORT {
+        let plan = sort_plan(s.downs, s.sort_off)
+        if plan.len() > 0 { Tidy.sort(std.bytes.of_str(plan)) }
+    } else if what == FILE_UNDO { Tidy.undo() } else if what == FILE_HOME {
+        if s.down_home.len() > 0 { Apps.start(std.bytes.of_str(s.down_home), 0u32); s.open = .None }
+    } else if what == FILE_GROUP { s.clean_off = s.clean_off ^ (1u32 << ix.to_u32()) } else if what == FILE_DRIVE { s.drive_off = s.drive_off ^ (1u32 << ix.to_u32()) } else if what == FILE_CLEAN {
+        // What is gone is gone, so it asks once more.
+        if was_sure { Tidy.clean_go(255u32 ^ (s.clean_off & 255u32), 255u32 ^ (s.drive_off & 255u32)) } else { s.clean_sure = clean_sum(s) > 0 }
+    } else if what == FILE_AGAIN { Tidy.clean_look() } else if what == FILE_BIG_LOOK { Tidy.large_look() } else if ix < s.large.len() {
+        let (_, path) = s.large[ix].clone()
+        if what == FILE_BIG_BIN { Tidy.bin(std.bytes.of_str(path)) } else { Files.show(std.bytes.of_str(path)); s.open = .None }
+    }
+}
+
+// ---- On screen ----
+
+fn tick_box(mut v: ui.View<Msg>, s: State, on: bool) {
+    let look = v.style(ui.Style { radius: 6.0, corners: .Squircle, bg: .Some(if on { accent(s) } else { ui.Color.clear() }), border_w: if on { 0.0 } else { 1.5 }, border: .Some(pen(s, 0.35)) })
+    v.row("box", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center, style: look }) { mut v => if on { sign(mut v, "c", "checkmark", 10.0, over_fill(accent(s), 1.0)) } }
+}
+/// The sign of a kind on a small tile.
+fn kind_tile(mut v: ui.View<Msg>, s: State, kind: u64, lit: bool) {
+    v.row("tile", ui.Box { w: .Fixed(30.0), h: .Fixed(30.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(if lit { lit_tone(s, 0.0) } else { tone(s, 38u8) }) }) }) { mut v =>
+        sign(mut v, "i", KIND_SIGNS[kind], 13.0, if lit { accent(s) } else { pen(s, 0.7) })
+    }
+}
+/// The last line of a part: how it stands on the left, and what can be done.
+fn files_foot(mut v: ui.View<Msg>, s: State, w: f32, text: str, end: |mut ui.View<Msg>| -> ()) {
+    v.row("low", ui.Box { w: .Fixed(w), h: .Fixed(FILES_FOOT), gap: 4.0, align: .End, pad: ui.Insets { left: 6.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+        v.row("how", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center }) { mut v => line(mut v, "t", text, 12.0, 0u8, pen(s, 0.5)) }
+        v.space()
+        end(mut v)
+    }
+}
+const FILES_FOOT: f32 = 36.0
+const FILES_TOP: f32 = 38.0
+const FILE_ROW: f32 = 46.0
+fn files_tab(mut v: ui.View<Msg>, s: State, w: f32, h: f32, a: f32) {
+    v.col("files", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { opacity: a }) }) { mut v =>
+        v.row("top", ui.Box { w: .Fixed(w), h: .Fixed(FILES_TOP), gap: 2.0, align: .Start }) { mut v =>
+            for i in 0..FILES_PARTS.len() {
+                let on = s.files_part == i
+                v.row_ix(i, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: pick_look(mut v, s, on, false) }) { mut v =>
+                    v.on_click(.FilesShow { part: i })
+                    v.describe_click_label(FILES_PARTS[i])
+                    line(mut v, "t", FILES_PARTS[i], 12.5, ui.FACE_MEDIUM, pen(s, if on { 1.0 } else { 0.6 }))
+                }
+            }
+            v.space()
+            if s.files_part <= FILES_SORT { quiet_button(mut v, s, "home", "folder", "Open folder", .File { what: FILE_HOME, ix: 0 }) }
+        }
+        let room = h - FILES_TOP
+        if s.files_part == FILES_DOWN { downs_part(mut v, s, w, room) } else if s.files_part == FILES_SORT { sort_part(mut v, s, w, room) } else if s.files_part == FILES_CLEAN { clean_part(mut v, s, w, room) } else { large_part(mut v, s, w, room) }
+    }
+}
+
+fn downs_part(mut v: ui.View<Msg>, s: State, w: f32, h: f32) {
+    let high = h - FILES_FOOT
+    if s.downs.len() == 0 { nothing(mut v, s, "arrow.down.to.line", "Nothing in Downloads", "What you download shows up here", w, high) } else {
+        v.scroll("list", ui.Box { w: .Fixed(w), h: .Fixed(high) }) { mut v => for i in 0..std.num.min<u64>(s.downs.len(), 80) { down_row(mut v, s, i, w) } }
+    }
+    let sum: u64 = 0
+    for d in s.downs { sum += d.size }
+    files_foot(mut v, s, w, if s.downs.len() == 0 { "" } else { "${grouped(s.downs.len())} ${if s.downs.len() == 1 { "file" } else { "files" }}, ${sized(sum)}" }) { mut v =>
+        if s.downs.len() > 0 { quiet_button(mut v, s, "sort", "tray", "Sort into folders", .FilesShow { part: FILES_SORT }) }
+    }
+}
+fn down_row(mut v: ui.View<Msg>, s: State, i: u64, w: f32) {
+    let d = s.downs[i].clone()
+    let over = v.hover_within(v.id_at("down", i))
+    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, hover_bg: .Some(tone(s, 32u8)), pressed_bg: .Some(tone(s, 42u8)) })
+    v.row_at("down", i, ui.Box { w: .Fixed(w), h: .Fixed(FILE_ROW), gap: 11.0, align: .Center, pad: ui.Insets { left: 8.0, right: 6.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
+        v.on_click(.File { what: FILE_OPEN, ix: i })
+        v.describe_click_label("Open ${d.name}")
+        kind_tile(mut v, s, d.kind, d.coming)
+        v.col("t", ui.Box { w: .Fixed(w - 140.0), gap: 1.0 }) { mut v =>
+            line(mut v, "n", if d.coming { coming_name(d.name) } else { d.name.clone() }, 13.0, ui.FACE_MEDIUM, pen(s, 0.95))
+            if d.coming { line(mut v, "m", "${sized(d.size)} so far${if d.speed > 0 { ", ${disk_speed(d.speed)}" } else { "" }}", 11.5, 0u8, accent(s)) } else { line(mut v, "m", "${sized(d.size)}, ${ago(d.minutes)}", 11.5, 0u8, pen(s, 0.45)) }
+        }
+        v.space()
+        if over {
+            glyph(mut v, s, "show", "folder", "Show in its folder", 28.0, 13.0, 0.7, .File { what: FILE_SHOW, ix: i })
+            if !d.coming { glyph(mut v, s, "bin", "trash", "To the recycle bin", 28.0, 13.0, 0.7, .File { what: FILE_BIN, ix: i }) }
+        }
+    }
+}
+
+fn sort_part(mut v: ui.View<Msg>, s: State, w: f32, h: f32) {
+    let high = h - FILES_FOOT
+    let left: f32 = 268.0
+    let counts: [u64; 8] = [0; 8]
+    let sums: [u64; 8] = [0; 8]
+    let some: u64 = 0
+    for d in s.downs { if sortable(d, 0u32) { counts[d.kind] += 1; sums[d.kind] += d.size }; if sortable(d, s.sort_off) { some += 1 } }
+    v.row("both", ui.Box { w: .Fixed(w), h: .Fixed(high), gap: 12.0 }) { mut v =>
+        v.col("kinds", ui.Box { w: .Fixed(left), h: .Fixed(high), pad: ui.Insets.all(6.0), style: sheet_look(mut v, s, 1.0) }) { mut v =>
+            for k in 0..KINDS.len() {
+                let on = counts[k] > 0 && !bit(s.sort_off, k)
+                let look = v.style(ui.Style { opacity: if counts[k] > 0 { 1.0 } else { 0.4 }, radius: 11.0, corners: .Squircle, hover_bg: .Some(tone(s, 38u8)), pressed_bg: .Some(tone(s, 48u8)) })
+                v.row_ix(k, ui.Box { w: .Fixed(left - 12.0), h: .Fixed(41.0), gap: 11.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: look }) { mut v =>
+                    v.on_click(.File { what: FILE_KIND, ix: k })
+                    v.describe_click_label(KINDS[k])
+                    tick_box(mut v, s, on)
+                    sign(mut v, "i", KIND_SIGNS[k], 13.0, pen(s, 0.6))
+                    line(mut v, "n", KINDS[k], 13.0, ui.FACE_MEDIUM, pen(s, 0.95))
+                    v.space()
+                    if counts[k] > 0 { line(mut v, "c", "${counts[k]}, ${sized(sums[k])}", 11.5, 0u8, pen(s, 0.5)) }
+                }
+            }
+        }
+        // What goes where, before anything does.
+        let right = w - left - 12.0
+        v.col("plan", ui.Box { w: .Fixed(right), h: .Fixed(high) }) { mut v =>
+            if some == 0 {
+                let back = s.sorted[0]
+                if back > 0i32 { nothing(mut v, s, "checkmark", "All sorted", "They are in folders by kind, inside Downloads", right, high) } else { nothing(mut v, s, "tray", "Nothing to sort", "Files that lie in Downloads by themselves show up here", right, high) }
+            } else {
+                v.scroll("list", ui.Box { w: .Fixed(right), h: .Fixed(high) }) { mut v =>
+                    let n: u64 = 0
+                    for k in 0..KINDS.len() {
+                        for i in 0..s.downs.len() {
+                            if s.downs[i].kind != k || !sortable(s.downs[i], s.sort_off) { continue }
+                            n += 1
+                            if n > 100 { continue }
+                            v.row_at("go", i, ui.Box { w: .Fixed(right), h: .Fixed(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                                v.row("n", ui.Box { w: .Fixed(right - 130.0) }) { mut v => line(mut v, "t", s.downs[i].name, 12.5, 0u8, pen(s, 0.9)) }
+                                v.space()
+                                sign(mut v, "i", "folder", 11.0, pen(s, 0.4))
+                                v.row("f", ui.Box { w: .Fixed(70.0) }) { mut v => line(mut v, "t", KINDS[k], 12.0, 0u8, pen(s, 0.55)) }
+                            }
+                        }
+                    }
+                    if n > 100 { v.row("more", ui.Box { w: .Fixed(right), h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v => line(mut v, "t", "And ${n - 100} more", 12.0, 0u8, pen(s, 0.5)) } }
+                }
+            }
+        }
+    }
+    let (moved, failed, busy) = (s.sorted[0], s.sorted[1], s.sorted[3] != 0i32)
+    let told = if busy { "Moving…" } else if moved > 0i32 { "Moved ${moved} ${if moved == 1i32 { "file" } else { "files" }}${if failed > 0i32 { ", ${failed} stayed as they are open" } else { "" }}" } else if moved < 0i32 { "${0i32 - moved} ${if moved == -1i32 { "file is" } else { "files are" }} back where they were" } else if failed > 0i32 { "They are open in a program, so they stay" } else { "Goes into folders inside Downloads. You can undo it" }
+    files_foot(mut v, s, w, told) { mut v =>
+        if s.sorted[2] != 0i32 && !busy { quiet_button(mut v, s, "undo", "arrow.uturn.backward", "Undo", .File { what: FILE_UNDO, ix: 0 }) }
+        if some > 0 && !busy { words_button(mut v, s, "go", if some == 1 { "Move 1 file" } else { "Move ${grouped(some)} files" }, true, .File { what: FILE_SORT, ix: 0 }) }
+    }
+}
+
+const DRIVE_H: f32 = 58.0
+const GROUP_ROW: f32 = 33.0
+fn clean_part(mut v: ui.View<Msg>, s: State, w: f32, h: f32) {
+    let high = h - FILES_FOOT
+    let busy = s.clean_state == S_LOOKING || s.clean_state == S_CLEANING
+    v.row("drives", ui.Box { w: .Fixed(w), h: .Fixed(DRIVE_H), gap: 8.0 }) { mut v =>
+        let n = std.num.max<u64>(s.drives.len(), 1)
+        let each = std.num.min<f32>((w - 8.0 * (n - 1).to_f32()) / n.to_f32(), (w - 8.0) / 2.0)
+        for i in 0..s.drives.len() {
+            let d = s.drives[i]
+            let on = !bit(s.drive_off, i)
+            let look = v.style(ui.Style { opacity: if on { 1.0 } else { 0.5 }, radius: 14.0, corners: .Squircle, bg: .Some(card_tone(s)), hover_bg: .Some(tone(s, 36u8)), pressed_bg: .Some(tone(s, 44u8)), border_w: if on && n > 1 { 1.5 } else { 0.0 }, border: .Some(accent(s)) })
+            v.col_ix(i, ui.Box { w: .Fixed(each), h: .Fixed(DRIVE_H), gap: 7.0, justify: .Center, pad: ui.Insets.xy(13.0, 0.0), style: look }) { mut v =>
+                v.on_click(.File { what: FILE_DRIVE, ix: i })
+                let letter = std.text.from_utf8_lossy([d.letter.to_u8()])
+                v.describe_click_label("Drive ${letter}")
+                v.row("t", ui.Box { w: .Fixed(each - 26.0), align: .Center, gap: 6.0 }) { mut v =>
+                    line(mut v, "l", "${letter}:", 13.0, ui.FACE_SEMIBOLD, pen(s, 1.0))
+                    if each > 200.0 { line(mut v, "n", name_of(d.name), 12.0, 0u8, pen(s, 0.5)) }
+                    v.space()
+                    line(mut v, "f", "${sized(d.room)} free", 11.5, 0u8, pen(s, 0.55))
+                }
+                let level = 1.0 - d.room.to_f32() / std.num.max<f32>(d.all.to_f32(), 1.0)
+                gauge_bar(mut v, s, "g", level, each - 26.0, if level > 0.9 { orange(s) } else { accent(s) })
+            }
+        }
+    }
+    v.spacer("s", .Fill, .Fixed(8.0))
+    v.col("groups", ui.Box { w: .Fixed(w), h: .Fixed(high - DRIVE_H - 8.0), justify: .Center, pad: ui.Insets.all(6.0), style: sheet_look(mut v, s, 1.0) }) { mut v =>
+        for g in 0..GROUPS.len() {
+            let on = !bit(s.clean_off, g)
+            let size: u64 = 0
+            let runs = false
+            for d in 0..s.drives.len() { if bit(s.drive_off, d) { continue }; size += s.drives[d].sizes[g]; if bit(s.drives[d].busy, g) { runs = true } }
+            let (name, under) = GROUPS[g]
+            let look = v.style(ui.Style { radius: 10.0, corners: .Squircle, hover_bg: .Some(tone(s, 38u8)), pressed_bg: .Some(tone(s, 48u8)) })
+            v.row_ix(g, ui.Box { w: .Fixed(w - 12.0), h: .Fixed(GROUP_ROW), gap: 11.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: look }) { mut v =>
+                v.on_click(.File { what: FILE_GROUP, ix: g })
+                v.describe_click_label(name)
+                tick_box(mut v, s, on)
+                v.row("n", ui.Box { w: .Fixed(118.0) }) { mut v => line(mut v, "t", name, 13.0, ui.FACE_MEDIUM, pen(s, 0.95)) }
+                line(mut v, "u", if runs { "Those that are open are left out" } else { under }, 12.0, 0u8, if runs || (g == GROUP_BIN && on && size > 0) { orange(s) } else { pen(s, 0.45) })
+                v.space()
+                line(mut v, "s", if size > 0 { sized(size) } else if s.clean_state == S_LOOKING { "…" } else { "Nothing" }, 12.5, if size > 0 { ui.FACE_SEMIBOLD } else { 0u8 }, pen(s, if size == 0 { 0.3 } else if on { 0.95 } else { 0.5 }))
+            }
+        }
+    }
+    let sum = clean_sum(s)
+    let told = if s.clean_state == S_LOOKING { "Looking through your drives…" } else if s.clean_state == S_CLEANING { "Cleaning up, ${sized(s.clean_freed)} so far…" } else if s.clean_state == S_DONE { if s.clean_freed > 0 { "Freed ${sized(s.clean_freed)}" } else { "Nothing could be removed" } } else { "Only what programs make again by themselves" }
+    files_foot(mut v, s, w, told) { mut v =>
+        if !busy { quiet_button(mut v, s, "again", "arrow.clockwise", "Look again", .File { what: FILE_AGAIN, ix: 0 }) }
+        if !busy && sum > 0 { words_button(mut v, s, "go", if s.clean_sure { "Press again to remove ${sized(sum)}" } else { "Clean ${sized(sum)}" }, true, .File { what: FILE_CLEAN, ix: 0 }) }
+    }
+}
+
+fn large_part(mut v: ui.View<Msg>, s: State, w: f32, h: f32) {
+    let high = h - FILES_FOOT
+    let looking = s.large_state == 1u32
+    if s.large.len() == 0 { nothing(mut v, s, "internaldrive", if looking { "Looking through your drives…" } else { "No large files" }, if looking { "This can take a minute" } else { "Nothing of yours is over 50 MB" }, w, high) } else {
+        v.scroll("list", ui.Box { w: .Fixed(w), h: .Fixed(high) }) { mut v =>
+            for i in 0..s.large.len() {
+                let (size, path) = s.large[i].clone()
+                let b = std.bytes.of_str(path)
+                let cut = b.len()
+                while cut > 0 && b[cut - 1] != '\\' { cut -= 1 }
+                let name = path[cut..path.len()].clone()
+                let dir = path[0..std.num.max<u64>(cut, 1) - 1].clone()
+                let over = v.hover_within(v.id_at("big", i))
+                let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, hover_bg: .Some(tone(s, 32u8)), pressed_bg: .Some(tone(s, 42u8)) })
+                v.row_at("big", i, ui.Box { w: .Fixed(w), h: .Fixed(FILE_ROW), gap: 11.0, align: .Center, pad: ui.Insets { left: 8.0, right: 8.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
+                    v.on_click(.File { what: FILE_BIG_SHOW, ix: i })
+                    v.describe_click_label("Show ${name} in its folder")
+                    kind_tile(mut v, s, file_kind(name), false)
+                    v.col("t", ui.Box { w: .Fixed(w - 180.0), gap: 1.0 }) { mut v =>
+                        line(mut v, "n", name, 13.0, ui.FACE_MEDIUM, pen(s, 0.95))
+                        line(mut v, "d", dir, 11.5, 0u8, pen(s, 0.45))
+                    }
+                    v.space()
+                    if over { glyph(mut v, s, "bin", "trash", "To the recycle bin", 28.0, 13.0, 0.7, .File { what: FILE_BIG_BIN, ix: i }) }
+                    line(mut v, "s", sized(size), 12.5, ui.FACE_SEMIBOLD, pen(s, 0.9))
+                }
+            }
+        }
+    }
+    files_foot(mut v, s, w, if looking && s.large.len() > 0 { "Still looking…" } else { "Your own files on all drives. Windows and programs are left out" }) { mut v =>
+        if !looking { quiet_button(mut v, s, "again", "arrow.clockwise", "Look again", .File { what: FILE_BIG_LOOK, ix: 0 }) }
+    }
+}

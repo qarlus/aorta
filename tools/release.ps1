@@ -32,5 +32,9 @@ $line = "$version $sum $((Get-Item $exe).Length)"
 [IO.File]::WriteAllText("$out\version.txt", "$line`n")
 $line
 if ($DryRun) { return }
-gh release create "v$version" $exe "$out\version.txt" $map --repo qarlus/aorta --target $head --title "Aorta $version" --notes-file $notes
+# What *What's new* in the settings reads
+$changes = Join-Path $out 'changes.md'
+Copy-Item "$root\CHANGELOG.md" $changes
+if ((Get-Content $changes -Raw) -notmatch "(?m)^## $([regex]::Escape($version)) ") { throw "CHANGELOG.md says nothing about $version." }
+gh release create "v$version" $exe "$out\version.txt" $map $changes --repo qarlus/aorta --target $head --title "Aorta $version" --notes-file $notes
 if ($LASTEXITCODE) { throw 'GitHub said no.' }

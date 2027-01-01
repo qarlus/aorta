@@ -23,6 +23,7 @@ enum { LOW = 60, TALL = 780, WIDEST = 2900 };      // Points. Home open, and all
 
 bool bar_panel_open(void) { return g_open; }
 bool bar_under(void) { return g_under; }
+uint32_t bar_is_under(void) { return g_under; }
 HWND bar_window(void) { return g_me; }
 void bar_hold(bool on) { (void)InterlockedExchange(&g_hold, on); }
 

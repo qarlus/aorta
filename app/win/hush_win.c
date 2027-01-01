@@ -1,89 +1,95 @@
-// Windows' own pop-ups at the corner of the screen stay away while Home tells of new notifications: Windows is asked not to
-// disturb, so it shows none and still keeps them all, which is where notes_win.c finds them. Calls and reminders still come through, as
-// the user has it in Windows' settings. As with the taskbar in desk_win.c, what it was like goes into a file first, and as long
-// as that is there it is ours to give back: when the bar ends, by its guard, or at the next start.
-// There is no official way to ask for this. The one here is what Windows' own Settings use; after Pilune (GPL-3.0): crates/platform/src/control/power.rs.
+// Windows' own pop-ups in the corner stay away while Home tells of notifications. Windows has a state for that, "do not disturb" with
+// calls and reminders let through: it keeps every notification, which is where notes_win.c finds them, and shows none.
+// It is only ever asked for where nothing else is set, and given back when the bar ends. A file says that it was us, so that the guard
+// of desk_win.c or the next start can give it back after a crash. Windows has no documented call for this: the class below is the one
+// its own Settings page uses, and if it ever goes nothing happens here at all.
 #include "bar_win.h"
 #include <objbase.h>
-#include <stdio.h>
 
-static const wchar_t k_off[] = L"Microsoft.QuietHoursProfile.Unrestricted", k_on[] = L"Microsoft.QuietHoursProfile.PriorityOnly";
-static const GUID k_class = { 0xf53321fa, 0x34f8, 0x4b7f, { 0xb9, 0xa3, 0x36, 0x18, 0x77, 0xcb, 0x94, 0xcf } };
-static const GUID k_quiet = { 0x6bff4732, 0x81ec, 0x4ffb, { 0xae, 0x67, 0xb6, 0xc1, 0xbc, 0x29, 0x63, 0x1f } };
-typedef struct Quiet Quiet;
-struct Quiet { struct { void *query, *add; ULONG (STDMETHODCALLTYPE *release)(Quiet *); HRESULT (STDMETHODCALLTYPE *get)(Quiet *, wchar_t **); HRESULT (STDMETHODCALLTYPE *put)(Quiet *, const wchar_t *); } *v; };
+typedef struct Settings Settings;
+typedef struct {
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(Settings *, REFIID, void **);
+    ULONG (STDMETHODCALLTYPE *AddRef)(Settings *), (STDMETHODCALLTYPE *Release)(Settings *);
+    HRESULT (STDMETHODCALLTYPE *get_profile)(Settings *, LPWSTR *), (STDMETHODCALLTYPE *put_profile)(Settings *, LPCWSTR);
+} SettingsVtbl;
+struct Settings { const SettingsVtbl *v; };
 
-static SRWLOCK g_mu = SRWLOCK_INIT;               // One at a time
-static volatile LONG g_ours, g_want, g_running;
+typedef enum { M_UNKNOWN, M_EVERYTHING, M_IMPORTANT, M_OTHER } Mode;
+static const wchar_t *const k_names[] = { [M_EVERYTHING] = L"Microsoft.QuietHoursProfile.Unrestricted", [M_IMPORTANT] = L"Microsoft.QuietHoursProfile.PriorityOnly" };
 
-static bool note_path(wchar_t out[MAX_PATH + 40], bool make) { return bar_data_path(L"pop-ups.txt", out, make); }
-static bool noted(void) { wchar_t p[MAX_PATH + 40]; return note_path(p, false) && GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES; }
+static SRWLOCK g_one = SRWLOCK_INIT;              // Whoever asks or changes, one at a time
+static HANDLE g_wake;
+static volatile LONG g_want, g_ours;
 
-// What Windows is asked for now, and with `to` something else. A test has a file that stands in for Windows.
-static bool profile(wchar_t was[96], const wchar_t *to) {
-    bool ok = false;
-    was[0] = 0;
-    if (bar_testing()) {
-        wchar_t path[MAX_PATH + 40], *t;
-        DWORD n;
-        if (!bar_data_path(L"windows-quiet.txt", path, true)) return false;
-        t = bar_whole(path, 180, &n);
-        (void)wcscpy_s(was, 96, t && n ? L"" : k_off);
-        if (t && n) (void)MultiByteToWideChar(CP_UTF8, 0, (char *)t, -1, was, 96);
-        free(t);
-        if (to) { char s[96]; bar_utf8(to, s, sizeof s); bar_write(path, s, strlen(s)); }
-        return true;
+static Mode mode_of(const wchar_t *name) { return !name || !*name ? M_UNKNOWN : wcscmp(name, k_names[M_EVERYTHING]) == 0 ? M_EVERYTHING : wcscmp(name, k_names[M_IMPORTANT]) == 0 ? M_IMPORTANT : M_OTHER; }
+
+// A test has a file in the place of Windows.
+static Mode pretend(Mode to) {
+    wchar_t path[MAX_PATH + 40], name[96] = L"";
+    char out[96];
+    DWORD n = 0;
+    if (!bar_data_path(L"windows-quiet.txt", path, true)) return M_UNKNOWN;
+    char *now = bar_whole(path, 180, &n);
+    if (n) (void)MultiByteToWideChar(CP_UTF8, 0, now, -1, name, 96); else (void)wcscpy_s(name, 96, k_names[M_EVERYTHING]);
+    free(now);
+    if (to != M_UNKNOWN) { bar_utf8(k_names[to], out, sizeof out); bar_write(path, out, strlen(out)); return to; }
+    return mode_of(name);
+}
+// How it is, after setting it to `to` unless that is M_UNKNOWN.
+static Mode windows(Mode to) {
+    static const CLSID class = { 0xF53321FA, 0x34F8, 0x4B7F, { 0xB9, 0xA3, 0x36, 0x18, 0x77, 0xCB, 0x94, 0xCF } };
+    static const IID iid = { 0x6BFF4732, 0x81EC, 0x4FFB, { 0xAE, 0x67, 0xB6, 0xC1, 0xBC, 0x29, 0x63, 0x1F } };
+    if (bar_testing()) return pretend(to);
+    Mode is = M_UNKNOWN;
+    Settings *s = NULL;
+    HRESULT com = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    if (SUCCEEDED(CoCreateInstance(&class, NULL, CLSCTX_LOCAL_SERVER, &iid, (void **)&s))) {
+        LPWSTR name = NULL;
+        if (to != M_UNKNOWN) is = SUCCEEDED(s->v->put_profile(s, k_names[to])) ? to : M_UNKNOWN;
+        else if (SUCCEEDED(s->v->get_profile(s, &name))) is = mode_of(name);
+        CoTaskMemFree(name);
+        (void)s->v->Release(s);
     }
-    HRESULT up = CoInitializeEx(NULL, COINIT_MULTITHREADED);
-    Quiet *q = NULL;
-    wchar_t *now = NULL;
-    if (SUCCEEDED(CoCreateInstance(&k_class, NULL, CLSCTX_LOCAL_SERVER, &k_quiet, (void **)&q)) && q) {
-        ok = SUCCEEDED(q->v->get(q, &now)) && now && wcscpy_s(was, 96, wcslen(now) < 96 ? now : L"") == 0 && was[0];
-        if (ok && to) ok = SUCCEEDED(q->v->put(q, to));
-        CoTaskMemFree(now);
-        (void)q->v->release(q);
-    }
-    if (SUCCEEDED(up)) CoUninitialize();
-    return ok;
+    if (SUCCEEDED(com)) CoUninitialize();
+    return is;
 }
 
-// The user may have turned it off in Windows meanwhile, or chosen something else there: then that stays.
+static bool note_at(wchar_t path[MAX_PATH + 40], bool make) { return bar_data_path(L"pop-ups.txt", path, make); }
+bool bar_hush_noted(void) { wchar_t p[MAX_PATH + 40]; return note_at(p, false) && GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES; }
+static void forget(void) { wchar_t p[MAX_PATH + 40]; if (note_at(p, false)) (void)DeleteFileW(p); (void)InterlockedExchange(&g_ours, 0); }
+
 void bar_hush_back(void) {
-    wchar_t path[MAX_PATH + 40], now[96];
-    AcquireSRWLockExclusive(&g_mu);
-    if (noted() && profile(now, NULL)) {
-        if (wcscmp(now, k_on) != 0 || profile(now, k_off)) { if (note_path(path, false)) (void)DeleteFileW(path); (void)InterlockedExchange(&g_ours, 0); }
+    AcquireSRWLockExclusive(&g_one);
+    if (bar_hush_noted()) {
+        Mode is = windows(M_UNKNOWN);
+        // Anything else than what we asked for is the user's own doing since, and stays. No answer: the note stays for the next try.
+        if (is == M_IMPORTANT) is = windows(M_EVERYTHING);
+        if (is != M_UNKNOWN) forget();
     }
-    ReleaseSRWLockExclusive(&g_mu);
+    ReleaseSRWLockExclusive(&g_one);
 }
-bool bar_hush_noted(void) { return noted(); }
-static void hush(void) {
-    wchar_t path[MAX_PATH + 40], now[96];
-    AcquireSRWLockExclusive(&g_mu);
-    if (noted()) (void)InterlockedExchange(&g_ours, profile(now, NULL) && wcscmp(now, k_on) == 0); // From a copy that crashed, or handed over
-    if (!g_ours && profile(now, NULL) && wcscmp(now, k_off) == 0 && note_path(path, true)) { // Else the user wants quiet, and so it is.
-        bar_write(path, "1", 1);
-        // Nothing is asked for that couldn't be taken back.
-        if (noted()) { if (profile(now, k_on)) (void)InterlockedExchange(&g_ours, 1); else (void)DeleteFileW(path); }
+static void take(void) {
+    wchar_t path[MAX_PATH + 40];
+    AcquireSRWLockExclusive(&g_one);
+    Mode is = windows(M_UNKNOWN);
+    if (bar_hush_noted()) (void)InterlockedExchange(&g_ours, is == M_IMPORTANT); // A copy before this one has asked.
+    if (!g_ours && is == M_EVERYTHING && note_at(path, true)) {
+        bar_write(path, "1", 1);                  // The note first: what nobody remembers nobody gives back.
+        if (bar_hush_noted()) { if (windows(M_IMPORTANT) == M_IMPORTANT) (void)InterlockedExchange(&g_ours, 1); else forget(); }
     }
-    ReleaseSRWLockExclusive(&g_mu);
+    ReleaseSRWLockExclusive(&g_one);
 }
-// Windows may take its time to answer, so not on the bar's threads.
+// Windows may take seconds to answer, so this has a thread, which sleeps until something else is wanted.
 static DWORD WINAPI run(void *arg) {
     (void)arg;
-    LONG did = -1;
-    do {
-        while (did != g_want) { did = g_want; if (did) hush(); else bar_hush_back(); }
-        (void)InterlockedExchange(&g_running, 0);
-    } while (did != g_want && !InterlockedExchange(&g_running, 1));
-    return 0;
+    for (;;) { if (g_want) take(); else bar_hush_back(); (void)WaitForSingleObject(g_wake, INFINITE); }
 }
 // After every change of the settings, and once the notifications can be read.
 void bar_hush(bool want) {
-    static bool first = true;
-    bool other = InterlockedExchange(&g_want, want) != (LONG)want;
-    if ((other || first) && !InterlockedExchange(&g_running, 1) && !bar_spawn(run, NULL, 128)) (void)InterlockedExchange(&g_running, 0);
-    first = false;
+    LONG was = InterlockedExchange(&g_want, want);
+    if (g_wake) { if (was != (LONG)want) (void)SetEvent(g_wake); return; }
+    g_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (g_wake && !bar_spawn(run, NULL, 128)) { (void)CloseHandle(g_wake); g_wake = NULL; }
 }
 // Whether it is quiet only because we asked for it.
 bool bar_hushed(void) { return g_ours != 0; }

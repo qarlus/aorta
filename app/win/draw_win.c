@@ -99,7 +99,7 @@ bool bar_picture(HWND me, HWND of, HANDLE *pic, RECT r) {
     float c[4] = { 0 };
     if (!*pic && FAILED(DwmRegisterThumbnail(me, of, pic))) *pic = NULL;
     if (!*pic || FAILED(DwmQueryThumbnailSourceSize(*pic, &s)) || s.cx <= 0 || s.cy <= 0 || (IsIconic(of) && s.cy < 80)) return false;
-    aorta_switch_part((float)s.cx, (float)s.cy, (float)(r.right - r.left), (float)(r.bottom - r.top), c, 4);
+    aorta_window_part((float)s.cx, (float)s.cy, (float)(r.right - r.left), (float)(r.bottom - r.top), c, 4);
     DWM_THUMBNAIL_PROPERTIES p = { .dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY, .rcDestination = r, .rcSource = { (int)c[0], (int)c[1], (int)(c[0] + c[2]), (int)(c[1] + c[3]) }, .fVisible = TRUE, .opacity = 255 };
     return SUCCEEDED(DwmUpdateThumbnailProperties(*pic, &p));
 }

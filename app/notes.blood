@@ -19,7 +19,7 @@ fn note_row(mut v: ui.View<Msg>, s: State, n: Note, w: f32) {
         v.on_click(note_press(n))
         v.describe_click_label(n.title)
         let image = note_image(s, n, NOTE_FACE)
-        if !image.is_none() { v.image("i", ui.Size { w: NOTE_FACE, h: NOTE_FACE }, image) } else { v.row("i", ui.Box { w: .Fixed(NOTE_FACE), justify: .Center }) { mut v => sign(mut v, "s", if n.own == N_TIMER { "timer" } else if n.own == N_DUE { "calendar" } else { "bell" }, 15.0, pen(s, 0.7)) } }
+        if !image.is_none() { v.image("i", ui.Size { w: NOTE_FACE, h: NOTE_FACE }, image) } else { v.row("i", ui.Box { w: .Fixed(NOTE_FACE), justify: .Center }) { mut v => sign(mut v, "s", if n.own == N_TIMER { "timer" } else if n.own == N_DUE { "calendar" } else if n.own == N_UPDATE { "arrow.down.to.line" } else { "bell" }, 15.0, pen(s, 0.7)) } }
         v.col("t", ui.Box { w: .Fixed(room), gap: 0.0 }) { mut v =>
             v.row("s", ui.Box { w: .Fixed(room), gap: 10.0, align: .Center }) { mut v =>
                 v.row("a", ui.Box { w: .Fixed(room - 190.0) }) { mut v => line(mut v, "t", n.title, 12.5, ui.FACE_SEMIBOLD, pen(s, 0.95)) }
@@ -83,7 +83,7 @@ fn bell(mut v: ui.View<Msg>, s: State, p: Place) {
 }
 
 /// A card of its own for what can be answered here; anything else opens where it leads.
-fn note_press(n: Note) -> Msg { if n.info.flags & T_REPLY != 0u32 || n.info.count > 0u32 { .Answer { id: n.info.id } } else { .Note { id: n.info.id, what: 0u32 } } }
+fn note_press(n: Note) -> Msg { if n.own == N_UPDATE { .SetUp { page: PAGE_CHANGES } } else if n.info.flags & T_REPLY != 0u32 || n.info.count > 0u32 { .Answer { id: n.info.id } } else { .Note { id: n.info.id, what: 0u32 } } }
 fn note_with(s: State, id: u32) -> Option<Note> {
     if id != 0u32 { for n in s.notes { if n.info.id == id { return .Some(n.clone()) } } }
     .None
@@ -95,13 +95,36 @@ fn telling(s: State) -> bool { s.news.len() > 0 }
 /// Has the pill say something, unless the user doesn't want that or has Home in front already.
 fn tell(mut s: State, move n: News) needs { User32 } {
     if !has(s, P_NEWS) || (s.open == .Home && !news_stays(n)) { return }
+    // Nobody sees the bar now. What others say is counted, and what the user asked for waits.
+    if s.under && (n.kind == N_NOTE || n.kind == N_AGENT || n.kind == N_DONE || n.kind == N_SOUND) {
+        if n.kind != N_SOUND { s.missed += 1 }
+        return
+    }
     n.from = User32.ticks()
     news_add(mut s.news, move n)
     turn_news(mut s)
 }
+/// Goes below a window that covers the screen, and comes back. Then it tells what has come meanwhile, in one line.
+fn make_way(mut s: State) needs { Sys, User32 } {
+    Sys.make_way()
+    let under = Sys.under() != 0u32
+    if under == s.under { return }
+    s.under = under
+    if under { return }
+    let now = User32.ticks()
+    for i in 0..s.news.len() {
+        // As if it had just come. What was on screen when the window came gets its time again.
+        s.news[i].from = now
+        if !news_stays(s.news[i]) { s.news[i].until = 0 }
+    }
+    let many = s.missed
+    s.missed = 0
+    if many == 1 && s.notes.len() > 0 { tell(mut s, News { kind: N_AWAY, title: s.notes[0].title.clone(), body: s.notes[0].body.clone() }) } else if many > 0 { tell(mut s, News { kind: N_AWAY, title: "${many} notifications", body: "while you were in fullscreen" }) }
+}
 /// Whether what others say may light up the bar now. With Windows' notifications off there still are agents.
 fn may_tell(s: State) -> bool needs { Desk } { has(s, P_ALWAYS) || Desk.quiet() != 1u32 }
 fn turn_news(mut s: State) needs { User32 } {
+    if s.under { return }
     let now = User32.ticks()
     if news_turn(mut s.news, now) { s.lit_until = now + 1100 } else if s.lit_until != 0 && now >= s.lit_until { s.lit_until = 0 }
 }
@@ -114,17 +137,20 @@ fn kind_of(n: Note) -> (u32, str) {
 }
 /// What a click on the pill does.
 fn news_press(s: State, n: News) -> Msg {
-    if note_with(s, n.id) is .Some(note) { return note_press(note) }
+    if n.kind != N_AWAY { if note_with(s, n.id) is .Some(note) { return note_press(note) } }
     if n.kind == N_AGENT || n.kind == N_DONE { for i in 0..s.agents.len() { if name_of(s.agents[i].id) == n.key { return .Thread { ix: i } } } }
     if n.kind == N_DUE { return .Show { panel: .Days } }
     if n.kind == N_SOUND { return .Open { to: .Sound } }
     if n.kind == N_SHOT { return .Show { panel: .Shot } }
+    if n.kind == N_UPDATE { return .SetUp { page: PAGE_CHANGES } }
+    if n.kind == N_AWAY { return .Bell }
     .NewsOff
 }
 /// The button in the pill: what it says, and does.
 fn news_chip(s: State, n: News) -> (str, Msg) {
     if n.kind == N_CODE { return ("Copy ${n.code}", .NewsCopy) }
     if n.kind == N_AGENT { return ("Open", news_press(s, n)) }
+    if n.kind == N_UPDATE { return ("What's new", news_press(s, n)) }
     if note_with(s, n.id) is .Some(note) { if note.info.flags & T_REPLY != 0u32 { return ("Reply", .Answer { id: n.id }) } }
     ("", .None)
 }
@@ -169,7 +195,7 @@ fn news(mut v: ui.View<Msg>, s: State, p: Place) {
         if n.kind == N_SHOT && s.shots.len() > 0 && s.shots[0].info.saved != 0u32 { hand_out(mut v, s, .ShotDrag { id: s.shots[0].info.id }, press.clone()) } else { grab(mut v, s, p, press.clone()) }
         v.describe_click_label("${n.title}. ${n.body}")
         v.row("i", ui.Box { w: .Fixed(face + z(s, 8.0)) }) { mut v =>
-            if !image.is_none() { v.image_styled("i", ui.Size { w: face, h: face_h }, image, v.style(ui.Style { radius: if n.kind == N_SHOT { 5.0 } else { 0.0 } })) } else { sign(mut v, "s", if n.kind == N_TIMER { "timer" } else if n.kind == N_DUE { "calendar" } else if n.kind == N_AGENT || n.kind == N_DONE { T3_SIGN } else if n.kind == N_SHOT { "camera.viewfinder" } else if n.kind == N_SOUND { speaker(s.sys) } else { "bell" }, even(s, 14.0), if n.kind == N_SOUND { pen(s, 0.9) } else { news_color(s, n) }) }
+            if !image.is_none() { v.image_styled("i", ui.Size { w: face, h: face_h }, image, v.style(ui.Style { radius: if n.kind == N_SHOT { 5.0 } else { 0.0 } })) } else { sign(mut v, "s", if n.kind == N_TIMER { "timer" } else if n.kind == N_DUE { "calendar" } else if n.kind == N_AGENT || n.kind == N_DONE { T3_SIGN } else if n.kind == N_SHOT { "camera.viewfinder" } else if n.kind == N_UPDATE { "arrow.down.to.line" } else if n.kind == N_SOUND { speaker(s.sys) } else { "bell" }, even(s, 14.0), if n.kind == N_SOUND { pen(s, 0.9) } else { news_color(s, n) }) }
         }
         v.row("t", ui.Box { w: .Fixed(w[0]) }) { mut v => line(mut v, "t", n.title, type_pt(s), ui.FACE_SEMIBOLD, pen(s, 0.96)) }
         if w[1] > 0.0 { v.row("b", ui.Box { w: .Fixed(w[1]), pad: ui.Insets { left: z(s, 8.0), right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v => line(mut v, "t", n.body, type_pt(s), 0u8, pen(s, 0.68)) } }

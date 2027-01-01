@@ -21,7 +21,7 @@ fn panel_of(s: State, k: u64) -> Panel {
 }
 
 fn shown(s: State, k: u64) -> bool {
-    if k == B_START { s.rev > 0u32 } else if k == B_APPS { s.tasks.len() > 0 } else if k == B_MUSIC { s.sys.has_media != 0u32 && has(s, P_MUSIC) } else if k == B_TRAY { s.tray.len() > 0 && has(s, P_TRAY) } else if k == B_HOME { has(s, P_HOME) || s.open == .Home || s.open == .Answer || s.open == .Shot || telling(s) } else if k == B_TALK { s.voice != 0u32 } else if k == B_VAULT { vault_shown(s) } else if k == B_GIT { git_shown(s) } else if k == B_AI { has(s, P_AI) && (ai_count(s) > 0 || s.open == .Ai) } else if k == B_T3 { t3_shown(s) } else { true }
+    if k == B_START { s.rev > 0u32 } else if k == B_APPS { s.tasks.len() > 0 } else if k == B_MUSIC { s.sys.has_media != 0u32 && pref(s, P_MUSIC) == MUSIC_PILL } else if k == B_TRAY { s.tray.len() > 0 && has(s, P_TRAY) } else if k == B_HOME { has(s, P_HOME) || s.open == .Home || s.open == .Answer || s.open == .Shot || telling(s) } else if k == B_TALK { s.voice != 0u32 } else if k == B_VAULT { vault_shown(s) } else if k == B_GIT { git_shown(s) } else if k == B_AI { has(s, P_AI) && (ai_count(s) > 0 || s.open == .Ai) } else if k == B_T3 { t3_shown(s) } else { true }
 }
 
 /// How wide a pill wants to be, closed.
@@ -41,7 +41,7 @@ fn rest_of(mut v: ui.View<Msg>, s: State, k: u64) -> f32 {
     if k == B_HOME {
         let (left, words) = home_widths(mut v, s)
         let more = bell_width(s)
-        let first = if left > 0.0 { even(s, 18.0) + z(s, 8.0) + left + z(s, 8.0) } else { even(s, 8.0) + z(s, 8.0) }
+        let first = if left > 0.0 { even(s, 18.0) + z(s, 8.0) + left + z(s, 8.0) } else { even(s, if song_told(s) { 18.0 } else { 8.0 }) + z(s, 8.0) }
         return first + words + (if more > 0.0 { z(s, 4.0) + z(s, 8.0) + more + 2.0 * z(s, 10.0) } else { 2.0 * z(s, 15.0) })
     }
     if k == B_MUSIC {
@@ -56,7 +56,7 @@ fn rest_of(mut v: ui.View<Msg>, s: State, k: u64) -> f32 {
 }
 
 fn size_of(mut v: ui.View<Msg>, s: State, k: u64) -> ui.Size {
-    if k == B_START { return ui.Size { w: START_W, h: start_height() } }
+    if k == B_START { return ui.Size { w: start_width(s), h: start_height(s) } }
     if k == B_HOME { return if panel_of(s, k) == .Shot { ui.Size { w: SHOT_W, h: shot_height(s) } } else if panel_of(s, k) == .Answer { ui.Size { w: ANSWER_W, h: answer_height(mut v, s) } } else { ui.Size { w: HOME_W, h: HOME_H } } }
     if k == B_MUSIC { return ui.Size { w: SLIM, h: music_height(s) } }
     if k == B_AI { return ui.Size { w: SLIM, h: ai_height(s) } }
@@ -77,11 +77,12 @@ fn shape(mut v: ui.View<Msg>, s: State, k: u64, to: f32) -> Shape {
     let p = v.spring("${key}.shape", target, GROW)
     // Counted in small steps, so it ends once the rest can no longer be seen instead of drawing on.
     let q = v.spring("${key}.inside", target * 0.03, SHOW) / 0.03
-    let high = points(mut v, "${key}.high", size.h)
-    let full = points(mut v, "${key}.full", size.w)
+    // Start is as large as its edge is dragged to, at once.
+    let high = if k == B_START { size.h } else { points(mut v, "${key}.high", size.h) }
+    let full = if k == B_START { size.w } else { points(mut v, "${key}.full", size.w) }
     let low = pill_high(s)
     let h = low + (high - low) * p
-    Shape { rest, w: rest + (full - rest) * p, h, r: std.num.min<f32>(low / 2.0 + (20.0 - low / 2.0) * ui.clamp01(p), h / 2.0), q, high, full: size.w }
+    Shape { rest, w: rest + (full - rest) * p, h, r: std.num.min<f32>(low / 2.0 + (24.0 - low / 2.0) * ui.clamp01(p), h / 2.0), q, high, full: size.w }
 }
 
 fn pull(s: State, p: Place, e: ui.DragEvent, done: bool) -> Msg {
@@ -208,10 +209,15 @@ fn pill(mut v: ui.View<Msg>, s: State, p: Place, sh: Shape) {
                     ring(mut v, "ring", even(s, 18.0), 3.0, s.left.to_f32() / s.whole.to_f32(), orange(s))
                     v.row("left", ui.Box { w: .Fixed(left) }) { mut v => line(mut v, "t", countdown(s), type_pt(s), ui.FACE_SEMIBOLD, orange(s)) }
                 }
+            } else if song_told(s) {
+                let side = even(s, 18.0)
+                v.row("song", ui.Box { w: .Hug, align: .Center, pad: lead }) { mut v =>
+                    v.row("art", ui.Box { w: .Fixed(side), h: .Fixed(side), align: .Center, justify: .Center, style: v.style(ui.Style { radius: z(s, 6.0), corners: .Squircle, clip_children: true }) }) { mut v => if s.cover.is_none() { sign(mut v, "i", "music.note", even(s, 14.0), accent(s)) } else { v.image("i", ui.Size { w: side, h: side }, s.cover) } }
+                }
             } else {
                 v.row("first", ui.Box { w: .Hug, align: .Center, pad: lead }) { mut v => v.rect("dot", ui.Box { w: .Fixed(even(s, 8.0)), h: .Fixed(even(s, 8.0)), style: v.style(ui.Style { corners: .Circle, bg: .Some(accent(s)) }) }) }
             }
-            v.row("hello", ui.Box { w: .Fixed(words) }) { mut v => line(mut v, "t", hello(s), type_pt(s), ui.FACE_SEMIBOLD, pen(s, 0.95)) }
+            v.row("hello", ui.Box { w: .Fixed(words) }) { mut v => line(mut v, "t", home_says(s), type_pt(s), ui.FACE_SEMIBOLD, pen(s, 0.95)) }
             if has_bell(s) { bell(mut v, s, p) }
         }, { mut v, q => if panel_of(s, B_HOME) == .Shot { shot_panel(mut v, s, q) } else if panel_of(s, B_HOME) == .Answer { answer_panel(mut v, s, q) } else { home_panel(mut v, s, q) } })
     }
@@ -241,10 +247,13 @@ fn when(mut v: ui.View<Msg>, s: State) {
 }
 
 fn hello(s: State) -> str { if s.name.len() > 0 { "${greeting(s.now.hour)}, ${s.name}" } else { greeting(s.now.hour) } }
+/// While something plays Home says what, unless it has a pill of its own.
+fn song_told(s: State) -> bool { s.sys.playing != 0u32 && s.title.len() > 0 && music_here(s) }
+fn home_says(s: State) -> str { if song_told(s) { s.title.clone() } else { hello(s) } }
 /// The focus timer, if there is something to tell of it, and the greeting.
 fn home_widths(mut v: ui.View<Msg>, s: State) -> (f32, f32) {
     let left: f32 = if s.ends != 0 || s.left != s.whole { wide_time(mut v, s, countdown(s), 90.0) } else { 0.0 }
-    (left, wide(mut v, s, hello(s), 220.0))
+    (left, wide(mut v, s, home_says(s), 220.0))
 }
 const IN_VOICE: str = "In voice"
 /// What it says in voice, and for how long: with the room of the widest digits, so that nothing moves every minute.

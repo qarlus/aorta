@@ -17,9 +17,11 @@ const PAGE_NOTES: u64 = 8
 const PAGE_KEYS: u64 = 9
 const PAGE_FIND: u64 = 10
 const PAGE_SHOTS: u64 = 11
-const PAGE_ABOUT: u64 = 12
-const PAGES: [str; 13] = ["Layout", "Pills", "Look", "Clock and weather", "T3 Code", "AI Usage", "Discord", "Passwords", "Notifications", "Shortcuts", "Search and copy", "Screenshots", "About"]
-const PAGE_ICONS: [str; 13] = ["display", "list.bullet", "circle.lefthalf.filled", "timer", "chevron.left.forwardslash.chevron.right", "chart.bar", "mic", "lock", "bell", "keyboard", "magnifyingglass", "camera.viewfinder", "gear"]
+/// What is new in each version, as it comes with the newest release.
+const PAGE_CHANGES: u64 = 12
+const PAGE_ABOUT: u64 = 13
+const PAGES: [str; 14] = ["Layout", "Pills", "Look", "Clock and weather", "T3 Code", "AI Usage", "Discord", "Passwords", "Notifications", "Shortcuts", "Search and copy", "Screenshots", "What's new", "About"]
+const PAGE_ICONS: [str; 14] = ["display", "list.bullet", "circle.lefthalf.filled", "timer", "chevron.left.forwardslash.chevron.right", "chart.bar", "mic", "lock", "bell", "keyboard", "magnifyingglass", "camera.viewfinder", "arrow.down.to.line", "info.circle"]
 /// What stands above a page in the list, if a new group begins there.
 fn page_group(i: u64) -> str { if i == PAGE_BAR { "The bar" } else if i == PAGE_T3 { "Connections" } else if i == PAGE_NOTES { "Windows" } else { "" } }
 
@@ -77,7 +79,7 @@ fn about(mut v: ui.View<Msg>, s: State, name: str, does: str, w: f32) {
     }
 }
 /// Every setting on every page is this tall, and the fullest page (eleven pills) just fits: see `CARD_NAME`. Nothing here scrolls.
-const SET_ROW: f32 = 38.0
+const SET_ROW: f32 = 42.0
 /// A field in such a row.
 const SET_FIELD: f32 = 30.0
 const CARD_NAME: f32 = 22.0
@@ -85,7 +87,7 @@ const CARD_NAME: f32 = 22.0
 fn card(mut v: ui.View<Msg>, s: State, key: str, name: str, body: |mut ui.View<Msg>| -> ()) {
     v.col(key, ui.Box { w: .Fixed(PAGE_W) }) { mut v =>
         if name.len() > 0 { v.row("name", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(CARD_NAME), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => line(mut v, "t", name, 11.5, ui.FACE_SEMIBOLD, pen(s, 0.5)) } }
-        v.col("in", ui.Box { w: .Fixed(PAGE_W), style: v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(tone(s, 21u8)) }) }) { mut v => body(mut v) }
+        v.col("in", ui.Box { w: .Fixed(PAGE_W), style: v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(card_tone(s)) }) }) { mut v => body(mut v) }
     }
 }
 /// A word on what stands above it.
@@ -200,7 +202,7 @@ fn pill_row(mut v: ui.View<Msg>, s: State, i: u64) {
         v.row("n", ui.Box { w: .Hug, pad: ui.Insets.xy(8.0, 0.0) }) { mut v => line(mut v, "t", PILL_NAMES[k], 12.5, ui.FACE_MEDIUM, pen(s, 0.95)) }
         v.space()
         pill_more(mut v, s, k)
-        if which.to_u64() < PREFS { small_switch(mut v, s, PILL_NAMES[k], which) }
+        if k == B_MUSIC { segments(mut v, s, PILL_NAMES[k], P_MUSIC, ["Off", "In Home", "Own pill"], 72.0) } else if which.to_u64() < PREFS { small_switch(mut v, s, PILL_NAMES[k], which) }
     }
 }
 
@@ -388,6 +390,10 @@ pub extern service Update {
     /// The focus timer goes along: when it ends, what is left and the whole of it.
     fn keep(ends: u64, left: u64, whole: u64) = "bar_update_keep"
     fn kept(which: u32) -> u64 = "bar_update_kept"
+    /// Fetches what is new in each version. It is there when `rev` changes.
+    fn changes_want() = "bar_changes_want"
+    fn changes_state() -> u32 = "bar_changes_state"
+    fn changes(mut out: [u8]) -> u64 = "bar_changes"
 }
 fn has_update(s: State) -> bool { s.update.state >= U_THERE && s.update.state != U_NO_ANSWER }
 fn update_words(s: State) -> str {
@@ -401,6 +407,78 @@ fn update_button(mut v: ui.View<Msg>, s: State) {
     if has_update(s) { words_button(mut v, s, "update", if u == U_THERE { "Update" } else { "Try again" }, true, .Update { go: true }) } else { words_button(mut v, s, "update", "Check now", false, .Update { go: false }) }
 }
 
+const CH_BUSY: u32 = 1
+const CH_FAILED: u32 = 3
+/// Something is new about updates: reads what, and tells the user once of every version.
+fn sync_update(mut s: State) needs { Update, Sys, Desk, User32 } {
+    Update.read(mut s.update)
+    let state = Update.changes_state()
+    if state != s.changes_state {
+        s.changes_state = state
+        let none: Vec<u8> = []
+        let buf: Vec<u8> = Vec.filled(Update.changes(mut none), 0u8)
+        if buf.len() > 0 && Update.changes(mut buf) == buf.len() { s.changes = changes_in(std.text.from_utf8_lossy(buf)) }
+    }
+    let code = version_code(name_of(s.update.version))
+    if s.update.state != U_THERE || code == 0u32 || code == pref(s, P_TOLD) { return }
+    set_pref(mut s, P_TOLD, code)
+    let title = "Aorta ${name_of(s.update.version)} is there"
+    let id = own_note(mut s, N_UPDATE, "", 0u32, "Aorta", title, "See what is new, and update with one click")
+    tell(mut s, News { kind: N_UPDATE, id, title })
+}
+/// At the start: whether this is another version than last time.
+fn told_version(mut s: State) needs { Update, Sys, Desk, User32 } {
+    let mine = version_code(VERSION)
+    let was = pref(s, P_RAN)
+    let took = Update.waiting() != 0u32
+    set_pref(mut s, P_RAN, mine)
+    if !took && (was == 0u32 || was >= mine) { return }
+    let title = "Aorta is now ${VERSION}"
+    let id = own_note(mut s, N_UPDATE, "", 0u32, "Aorta", title, "See what is new")
+    tell(mut s, News { kind: N_UPDATE, id, title })
+}
+fn ask_changes(mut s: State) needs { Update } {
+    if s.page != PAGE_CHANGES { return }
+    s.changes_state = CH_BUSY
+    Update.changes_want()
+}
+/// The versions, the newest first, and a button for the one that isn't here yet.
+fn changes_page(mut v: ui.View<Msg>, s: State, h: f32) {
+    let bar: f32 = 54.0
+    let mine = version_code(VERSION)
+    v.col("new", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(h), gap: 8.0 }) { mut v =>
+        v.row("top", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(bar), align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { radius: 14.0, corners: .Squircle, bg: .Some(if has_update(s) { lit_tone(s, 0.0) } else { card_tone(s) }) }) }) { mut v =>
+            about(mut v, s, "You have Aorta ${VERSION}", update_words(s), 360.0)
+            v.space()
+            update_button(mut v, s)
+        }
+        let room = h - bar - 8.0
+        if s.changes.len() == 0 {
+            nothing(mut v, s, "arrow.down.to.line", if s.changes_state == CH_FAILED { "GitHub doesn't answer" } else { "Fetching what is new…" }, if s.changes_state == CH_FAILED { "The list of changes comes from there" } else { " " }, PAGE_W, room)
+            return
+        }
+        v.scroll("list", ui.Box { w: .Fixed(PAGE_W), h: .Fixed(room) }) { mut v =>
+            for i in 0..s.changes.len() {
+                let c = s.changes[i]
+                let code = version_code(c.version)
+                v.col_ix(i, ui.Box { w: .Fixed(PAGE_W), gap: 7.0, pad: ui.Insets { left: 12.0, right: 12.0, top: 10.0, bottom: 12.0 } }) { mut v =>
+                    v.row("v", ui.Box { w: .Hug, h: .Fixed(22.0), gap: 9.0, align: .Center }) { mut v =>
+                        line(mut v, "v", c.version, 15.0, ui.FACE_SEMIBOLD, pen(s, 1.0))
+                        if c.date.len() > 0 { line(mut v, "d", c.date, 11.5, 0u8, pen(s, 0.45)) }
+                        if code >= mine { line(mut v, "n", if code > mine { "New" } else { "You have this" }, 11.5, ui.FACE_SEMIBOLD, if code > mine { orange(s) } else { green(s) }) }
+                    }
+                    for k in 0..c.lines.len() {
+                        v.row_ix(k, ui.Box { w: .Fixed(PAGE_W - 24.0), gap: 10.0 }) { mut v =>
+                            v.col("dot", ui.Box { w: .Fixed(5.0), pad: ui.Insets { left: 0.0, right: 0.0, top: 7.0, bottom: 0.0 } }) { mut v => v.rect("d", ui.Box { w: .Fixed(4.0), h: .Fixed(4.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(pen(s, 0.35)) }) }) }
+                            v.text_box("t", c.lines[k], .Fixed(PAGE_W - 24.0 - 15.0), .Hug, text_style(mut v, 12.5, 0u8, pen(s, 0.8)))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn settings_body(mut v: ui.View<Msg>, s: State, w: f32, h: f32, a: f32) {
     v.row("set", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { opacity: a }) }) { mut v =>
         v.col("pages", ui.Box { w: .Fixed(PAGES_W), h: .Fixed(h) }) { mut v =>
@@ -408,13 +486,13 @@ fn settings_body(mut v: ui.View<Msg>, s: State, w: f32, h: f32, a: f32) {
                 let group = page_group(i)
                 if group.len() > 0 { v.row_at("group", i, ui.Box { w: .Fixed(PAGES_W), h: .Fixed(if i == 0 { CARD_NAME } else { 26.0 }), align: .End, pad: ui.Insets { left: INSET, right: 0.0, top: 0.0, bottom: 4.0 } }) { mut v => line(mut v, "t", group, 11.0, ui.FACE_SEMIBOLD, pen(s, 0.42)) } }
                 // At the foot of the list, away from what can be set.
-                if i == PAGE_ABOUT { v.space() }
+                if i == PAGE_CHANGES { v.space() }
                 let on = s.page == i
                 let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(if on { tone(s, 40u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, if on { 40u8 } else { 28u8 })) })
                 v.row_ix(i, ui.Box { w: .Fixed(PAGES_W), h: .Fixed(26.0), gap: 9.0, align: .Center, pad: ui.Insets.xy(INSET, 0.0), style: look }) { mut v =>
                     v.on_click(.Page { page: i })
                     v.describe_click_label(PAGES[i])
-                    sign(mut v, "i", PAGE_ICONS[i], 12.5, if i == PAGE_ABOUT && (has_update(s) || s.ended.is_some()) { orange(s) } else if on { accent(s) } else { pen(s, 0.5) })
+                    sign(mut v, "i", PAGE_ICONS[i], 12.5, if (i == PAGE_CHANGES && has_update(s)) || (i == PAGE_ABOUT && s.ended.is_some()) { orange(s) } else if on { accent(s) } else { pen(s, 0.5) })
                     line(mut v, "t", PAGES[i], 12.0, ui.FACE_MEDIUM, pen(s, if on { 1.0 } else { 0.72 }))
                 }
             }
@@ -422,7 +500,7 @@ fn settings_body(mut v: ui.View<Msg>, s: State, w: f32, h: f32, a: f32) {
         hair_up(mut v, s, h)
         // Each page is itself: switches of one don't glide into those of another, and each begins at its top.
         v.col_ix(s.page, ui.Box { w: .Fixed(PAGE_W), h: .Fixed(h) }) { mut v =>
-            v.col("all", ui.Box { w: .Fixed(PAGE_W), gap: 10.0 }) { mut v => settings_page(mut v, s) }
+            if s.page == PAGE_CHANGES { changes_page(mut v, s, h) } else { v.col("all", ui.Box { w: .Fixed(PAGE_W), gap: 10.0 }) { mut v => settings_page(mut v, s) } }
         }
     }
 }

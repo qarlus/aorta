@@ -1,0 +1,328 @@
+/// What Start answers by itself, besides apps and files: "5 km in miles", "days until 28 jan", "timer 10", "lock", "to-do milk tomorrow".
+/// Only works out what is meant; `start_do.blood` does it. Sums are in `sums.blood`.
+namespace aorta
+
+/// What Enter does with it. `Y_COPY` copies `text`, the others act, some of them with `n` or `text`.
+const Y_NONE: u32 = 0
+const Y_COPY: u32 = 1
+const Y_POWER: u32 = 2
+const Y_DARK: u32 = 3
+const Y_NIGHT: u32 = 4
+const Y_AWAKE: u32 = 5
+const Y_MUTE: u32 = 6
+const Y_VOLUME: u32 = 7
+const Y_LIGHT: u32 = 8
+const Y_TIMER: u32 = 9
+const Y_TIMER_OFF: u32 = 10
+const Y_TODO: u32 = 11
+const Y_PLAN: u32 = 12
+const Y_SHOT: u32 = 13
+const Y_FILES: u32 = 14
+const Y_TASKS: u32 = 15
+const Y_CLIPS: u32 = 16
+const Y_DAYS: u32 = 17
+const Y_SET: u32 = 18
+const Y_NEWS: u32 = 19
+
+/// `sure`: that is what was meant, so it stands before the apps that fit.
+@derive(Eq) pub struct Typed { what: u32 = 0, n: i64 = 0, text: str = "", name: str = "", under: str = "", icon: str = "", sure: bool = false }
+
+// ---- Units ----
+
+/// `one`: how much of the first of its kind one of it is. `also`: what it is told in when nobody says.
+struct Unit { kind: u32, one: f64, sign: str, names: str, also: str }
+const UNITS: [Unit; 41] = [
+    Unit { kind: 1u32, one: 1.0, sign: "m", names: "m metre metres meter meters", also: "ft" },
+    Unit { kind: 1u32, one: 0.001, sign: "mm", names: "mm millimetre millimetres millimeter millimeters", also: "in" },
+    Unit { kind: 1u32, one: 0.01, sign: "cm", names: "cm centimetre centimetres centimeter centimeters", also: "in" },
+    Unit { kind: 1u32, one: 1000.0, sign: "km", names: "km kilometre kilometres kilometer kilometers", also: "mi" },
+    Unit { kind: 1u32, one: 0.0254, sign: "in", names: "in inch inches \"", also: "cm" },
+    Unit { kind: 1u32, one: 0.3048, sign: "ft", names: "ft foot feet '", also: "m" },
+    Unit { kind: 1u32, one: 0.9144, sign: "yd", names: "yd yard yards", also: "m" },
+    Unit { kind: 1u32, one: 1609.344, sign: "mi", names: "mi mile miles", also: "km" },
+    Unit { kind: 1u32, one: 1852.0, sign: "nmi", names: "nmi", also: "km" },
+    Unit { kind: 2u32, one: 1.0, sign: "g", names: "g gram grams", also: "oz" },
+    Unit { kind: 2u32, one: 0.001, sign: "mg", names: "mg milligram milligrams", also: "" },
+    Unit { kind: 2u32, one: 1000.0, sign: "kg", names: "kg kilo kilos kilogram kilograms", also: "lb" },
+    Unit { kind: 2u32, one: 1000000.0, sign: "t", names: "t tonne tonnes ton tons", also: "lb" },
+    Unit { kind: 2u32, one: 28.349523125, sign: "oz", names: "oz ounce ounces", also: "g" },
+    Unit { kind: 2u32, one: 453.59237, sign: "lb", names: "lb lbs pound pounds", also: "kg" },
+    Unit { kind: 2u32, one: 6350.29318, sign: "st", names: "st stone stones", also: "kg" },
+    Unit { kind: 3u32, one: 1.0, sign: "l", names: "l litre litres liter liters", also: "gal" },
+    Unit { kind: 3u32, one: 0.001, sign: "ml", names: "ml millilitre millilitres milliliter milliliters", also: "fl oz" },
+    Unit { kind: 3u32, one: 3.785411784, sign: "gal", names: "gal gallon gallons", also: "l" },
+    Unit { kind: 3u32, one: 0.473176473, sign: "pt", names: "pt pint pints", also: "l" },
+    Unit { kind: 3u32, one: 0.2365882365, sign: "cups", names: "cup cups", also: "ml" },
+    Unit { kind: 3u32, one: 0.0295735295625, sign: "fl oz", names: "floz", also: "ml" },
+    Unit { kind: 3u32, one: 0.01478676478125, sign: "tbsp", names: "tbsp tablespoon tablespoons", also: "ml" },
+    Unit { kind: 3u32, one: 0.00492892159375, sign: "tsp", names: "tsp teaspoon teaspoons", also: "ml" },
+    Unit { kind: 4u32, one: 1.0, sign: "km/h", names: "km/h kmh kph", also: "mph" },
+    Unit { kind: 4u32, one: 1.609344, sign: "mph", names: "mph", also: "km/h" },
+    Unit { kind: 4u32, one: 3.6, sign: "m/s", names: "m/s", also: "km/h" },
+    Unit { kind: 4u32, one: 1.852, sign: "knots", names: "kn knot knots", also: "km/h" },
+    Unit { kind: 5u32, one: 1.0, sign: "bytes", names: "byte bytes", also: "" },
+    Unit { kind: 5u32, one: 1024.0, sign: "KB", names: "kb kilobyte kilobytes", also: "" },
+    Unit { kind: 5u32, one: 1048576.0, sign: "MB", names: "mb megabyte megabytes", also: "" },
+    Unit { kind: 5u32, one: 1073741824.0, sign: "GB", names: "gb gigabyte gigabytes", also: "" },
+    Unit { kind: 5u32, one: 1099511627776.0, sign: "TB", names: "tb terabyte terabytes", also: "" },
+    Unit { kind: 6u32, one: 1.0, sign: "s", names: "s sec secs second seconds", also: "" },
+    Unit { kind: 6u32, one: 60.0, sign: "min", names: "min mins minute minutes", also: "" },
+    Unit { kind: 6u32, one: 3600.0, sign: "h", names: "h hr hrs hour hours", also: "" },
+    Unit { kind: 6u32, one: 86400.0, sign: "days", names: "day days", also: "" },
+    Unit { kind: 6u32, one: 604800.0, sign: "weeks", names: "week weeks", also: "" },
+    Unit { kind: 7u32, one: 1.0, sign: "°C", names: "c °c celsius", also: "°F" },
+    Unit { kind: 7u32, one: 0.0, sign: "°F", names: "f °f fahrenheit", also: "°C" },
+    Unit { kind: 7u32, one: 0.0, sign: "K", names: "kelvin", also: "°C" },
+]
+fn unit_named(name: str) -> u64 {
+    let n = std.text.lower(name.trim())
+    if n == "fl oz" || n == "fluid ounces" { return unit_named("floz") }
+    for i in 0..UNITS.len() { for w in UNITS[i].names.split(" ") { if w == n { return i } } }
+    UNITS.len()
+}
+fn in_celsius(v: f64, sign: str) -> f64 { if sign == "°F" { (v - 32.0) / 1.8 } else if sign == "K" { v - 273.15 } else { v } }
+fn of_celsius(v: f64, sign: str) -> f64 { if sign == "°F" { v * 1.8 + 32.0 } else if sign == "K" { v + 273.15 } else { v } }
+/// As many digits as somebody would say: 3.107, 160.9, 0.00032.
+fn rounded(v: f64) -> str {
+    let size = std.f64.abs(v)
+    if size < 1.0e-12 || size >= 1.0e15 { return written(v) }
+    let keep = std.f64.max(3.0 - std.f64.floor(std.f64.log10(size)), if size >= 1000.0 { 0.0 } else { 1.0 })
+    let scale = std.f64.pow(10.0, std.f64.min(keep, 15.0))
+    written(std.f64.round(v * scale) / scale)
+}
+fn typed_unit(text: str) -> Typed {
+    let t = std.bytes.of_str(text)
+    let m = Sum {}
+    let less = take(t, mut m, "-")
+    gap(t, mut m)
+    if !is_digit(t, m.at) { return Typed {} }
+    let v = number(t, mut m)
+    if less { v = -v }
+    gap(t, mut m)
+    if m.bad || m.at >= t.len() { return Typed {} }
+    let rest = text[m.at..text.len()].trim().clone()
+    let none = UNITS.len()
+    let from = unit_named(rest)
+    let to = none
+    let told = false
+    // "km in mi", or only "km mi".
+    for by in [" in ", " to ", " as ", " = ", " "] {
+        if to != none { break }
+        let at: u64 = 1
+        while at + by.len() < rest.len() {
+            if std.bytes.of_str(rest)[at] == ' ' && rest[at..rest.len()].starts_with(by) {
+                let a = unit_named(rest[0..at])
+                let b = unit_named(rest[at + by.len()..rest.len()])
+                // "5 km in" is on its way to "5 km in miles".
+                if by == " " && UNITS[std.num.min<u64>(b, none - 1)].sign == "in" && rest.ends_with(" in") { break }
+                if a != none && b != none { from = a; to = b; told = true; break }
+            }
+            at += 1
+        }
+    }
+    if from == none { return Typed {} }
+    if to == none { if UNITS[from].also.len() == 0 { return Typed {} }; to = unit_named(UNITS[from].also) }
+    let (a, b) = (UNITS[from], UNITS[to])
+    if a.kind != b.kind || (from == to) || (v < 0.0 && a.kind != 7u32) { return Typed {} }
+    let out = if a.kind == 7u32 { of_celsius(in_celsius(v, a.sign), b.sign) } else { v * a.one / b.one }
+    let said = rounded(out)
+    Typed { what: Y_COPY, text: said.clone(), name: "${said} ${b.sign}", under: "${written(v)} ${a.sign}", icon: "arrow.triangle.2.circlepath", sure: told }
+}
+
+// ---- Days ----
+
+/// Days since the year 0, to count between two.
+fn day_count(day: i64) -> i64 {
+    let y = day / 10000
+    let m = day / 100 % 100
+    if m < 3 { y -= 1; m += 12 }
+    365 * y + y / 4 - y / 100 + y / 400 + (153 * (m - 3) + 2) / 5 + day % 100 - 1
+}
+fn away_text(n: i64) -> str {
+    if n == 0 { "today" } else if n == 1 { "tomorrow" } else if n == -1 { "yesterday" } else if n > 0 { "in ${n} days" } else { "${-n} days ago" }
+}
+/// The day somebody means with all of `text`, or 0.
+fn day_meant(text: str, today: i64) -> i64 {
+    let low = std.text.ascii_lower_str(text.trim())
+    if low == "christmas" { return day_ahead(12, 25, today) }
+    if low == "new year" || low == "new years" { return day_ahead(1, 1, day_after(today)) }
+    let e = event_of(text, 0, today)
+    if e.text.len() == 0 && e.at < 0 { e.day } else { 0 }
+}
+/// The week of the year, as calendars in Europe count them.
+fn week_of(day: i64) -> i64 {
+    let mid = day_plus(week_from(day, 0), 3)
+    (day_count(mid) - day_count(mid / 10000 * 10000 + 101)) / 7 + 1
+}
+fn typed_day(text: str, today: i64) -> Typed {
+    let low = std.text.ascii_lower_str(text.trim())
+    for lead in ["how many days until ", "how long until ", "days until ", "days till ", "days to ", "until ", "till "] {
+        if !low.starts_with(lead) { continue }
+        let day = day_meant(text.trim()[lead.len()..text.trim().len()], today)
+        if day == 0 { return Typed {} }
+        let n = day_count(day) - day_count(today)
+        return Typed { what: Y_COPY, text: "${n}", name: if n == 1 { "1 day" } else { "${n} days" }, under: "until ${day_name(day)} ${day / 10000}", icon: "calendar", sure: true }
+    }
+    if low == "week" || low == "week number" { return Typed { what: Y_COPY, text: "${week_of(today)}", name: "Week ${week_of(today)}", under: day_name(today), icon: "calendar", sure: low != "week" } }
+    // "in 3 weeks", "10 days ago", "90 days from now"
+    let w = words_in(low)
+    let i: u64 = if w.len() > 2 && w[0] == "in" { 1 } else { 0 }
+    if w.len() >= i + 2 {
+        let (n, end) = digits(std.bytes.of_str(w[i]), 0)
+        if end == w[i].len() && end > 0 && n < 40000 {
+            let each: i64 = if w[i + 1] == "day" || w[i + 1] == "days" { 1 } else if w[i + 1] == "week" || w[i + 1] == "weeks" { 7 } else { 0 }
+            let tail = ""
+            for k in i + 2..w.len() { tail.push(w[k]) }
+            let way: i64 = if i == 1 && tail.len() == 0 || tail == "fromnow" || tail == "fromtoday" { 1 } else if i == 0 && tail == "ago" { -1 } else { 0 }
+            if each > 0 && way != 0 {
+                let day = day_plus(today, way * n * each)
+                return Typed { what: Y_COPY, text: "${day % 100} ${MONTHS[(day / 100 % 100 - 1).to_u64()]} ${day / 10000}", name: "${day_name(day)} ${day / 10000}", under: text.trim().clone(), icon: "calendar", sure: true }
+            }
+        }
+    }
+    let day = day_meant(text, today)
+    if day == 0 || low.len() == 0 { return Typed {} }
+    Typed { what: Y_DAYS, n: day, name: "${day_name(day)} ${day / 10000}", under: "${away_text(day_count(day) - day_count(today))}, week ${week_of(day)}", icon: "calendar", sure: has_digit(low) }
+}
+fn has_digit(t: str) -> bool {
+    for b in std.bytes.of_str(t) { if b >= '0' && b <= '9' { return true } }
+    false
+}
+
+/// "#ff8800" the way CSS has it.
+fn typed_color(text: str) -> Typed {
+    let b = std.bytes.of_str(std.text.ascii_lower_str(text.trim()))
+    if b.len() != 7 || b[0] != '#' { return Typed {} }
+    let c: [u32; 3] = [0u32; 3]
+    for i in 0..3u64 {
+        let hi = hex_digit(b[1 + i * 2]) ?? return Typed {}
+        let lo = hex_digit(b[2 + i * 2]) ?? return Typed {}
+        c[i] = (hi * 16u8 + lo).to_u32()
+    }
+    let out = "rgb(${c[0]}, ${c[1]}, ${c[2]})"
+    Typed { what: Y_COPY, text: out.clone(), name: out.clone(), under: text.trim().clone(), icon: "paintpalette", sure: true }
+}
+
+// ---- Things to do ----
+
+/// `names`: all it can be called, with | between. The first is how it is told.
+struct Order1 { names: str, icon: str, under: str, what: u32, n: i64 }
+const ORDERS: [Order1; 25] = [
+    Order1 { names: "Lock|lock pc|lock screen", icon: "lock", under: "Locks the PC", what: Y_POWER, n: 101 },
+    Order1 { names: "Sleep|standby", icon: "moon", under: "Puts the PC to sleep", what: Y_POWER, n: 102 },
+    Order1 { names: "Restart|reboot", icon: "arrow.clockwise", under: "Restarts the PC", what: Y_POWER, n: 103 },
+    Order1 { names: "Shut down|shutdown|power off|turn off", icon: "power", under: "Turns the PC off", what: Y_POWER, n: 104 },
+    Order1 { names: "Dark mode|dark", icon: "circle.lefthalf.filled", under: "For Windows and all apps", what: Y_DARK, n: 1 },
+    Order1 { names: "Light mode|light", icon: "sun.max", under: "For Windows and all apps", what: Y_DARK, n: 0 },
+    Order1 { names: "Night light", icon: "moon", under: "On or off", what: Y_NIGHT, n: 0 },
+    Order1 { names: "Stay awake|keep awake|caffeine|awake", icon: "bolt", under: "The PC and its screens don't go to sleep, or may again", what: Y_AWAKE, n: 0 },
+    Order1 { names: "Mute|unmute|sound off|sound on", icon: "speaker.slash", under: "The sound off, or on again", what: Y_MUTE, n: 0 },
+    Order1 { names: "Stop timer|timer off|stop focus", icon: "timer", under: "Sets it back", what: Y_TIMER_OFF, n: 0 },
+    Order1 { names: "Timer|focus|focus timer|start timer", icon: "timer", under: "Starts the focus timer", what: Y_TIMER, n: 0 },
+    Order1 { names: "Screenshot|screen shot|snip", icon: "camera.viewfinder", under: "Pick an area or a window", what: Y_SHOT, n: 0 },
+    Order1 { names: "Downloads|recent downloads", icon: "arrow.down.to.line", under: "What came lately, in Home", what: Y_FILES, n: 0 },
+    Order1 { names: "Sort downloads|tidy downloads|sort files", icon: "folder", under: "Puts them into folders by kind", what: Y_FILES, n: 1 },
+    Order1 { names: "Clean up|cleanup|clean|free space|disk space", icon: "internaldrive", under: "Makes room on your drives", what: Y_FILES, n: 2 },
+    Order1 { names: "Large files|largest files|biggest files|big files", icon: "internaldrive", under: "What takes the most room, on all drives", what: Y_FILES, n: 3 },
+    Order1 { names: "Tasks|task manager|processes", icon: "waveform.path.ecg", under: "What is running", what: Y_TASKS, n: 0 },
+    Order1 { names: "Clipboard|copied|clipboard history", icon: "doc.on.doc", under: "What you copied", what: Y_CLIPS, n: 0 },
+    Order1 { names: "Calendar|agenda|today", icon: "calendar", under: "This week, in Home", what: Y_DAYS, n: 0 },
+    Order1 { names: "Notifications", icon: "bell", under: "What apps and agents told you", what: Y_NEWS, n: 0 },
+    Order1 { names: "Aorta settings|bar settings|aorta", icon: "gear", under: "How the bar looks and works", what: Y_SET, n: 0 },
+    Order1 { names: "What's new|changelog|whats new", icon: "arrow.down.to.line", under: "In each version of Aorta", what: Y_SET, n: 1 },
+    Order1 { names: "Volume", icon: "speaker.wave.2", under: "Followed by a number, as in volume 30", what: Y_NONE, n: 0 },
+    Order1 { names: "Brightness", icon: "sun.max", under: "Followed by a number, as in brightness 60", what: Y_NONE, n: 0 },
+    Order1 { names: "To-do|todo", icon: "checkmark", under: "Followed by what and when, as in to-do milk tomorrow", what: Y_NONE, n: 0 },
+]
+/// What comes after one of `leads` and a space, or "".
+fn after_word(text: str, leads: str) -> str {
+    let t = text.trim()
+    let low = std.text.ascii_lower_str(t)
+    for l in leads.split("|") { if low.starts_with("${l} ") { return t[l.len() + 1..t.len()].trim().clone() } }
+    ""
+}
+/// "30" or "30%", up to `most`, or -1.
+fn amount(t: str, most: i64) -> i64 {
+    let (n, end) = digits(std.bytes.of_str(t), 0)
+    let rest = t[end..t.len()].trim()
+    if end == 0 || end > 4 || n > most || !(rest == "" || rest == "%") { -1 } else { n }
+}
+fn typed_order(text: str, today: i64) -> Typed {
+    let low = std.text.ascii_lower_str(text.trim())
+    let n = amount(after_word(text, "volume|vol|sound"), 100)
+    if n >= 0 { return Typed { what: Y_VOLUME, n, name: "Volume ${n}%", under: "Sets how loud it is", icon: "speaker.wave.2", sure: true } }
+    n = amount(after_word(text, "brightness|screen"), 100)
+    if n >= 0 { return Typed { what: Y_LIGHT, n, name: "Brightness ${n}%", under: "Sets how bright the screens are", icon: "sun.max", sure: true } }
+    let wait = after_word(text, "timer|focus|focus timer|start timer")
+    if wait.len() > 0 {
+        let (k, end) = digits(std.bytes.of_str(wait), 0)
+        let unit = std.text.ascii_lower_str(wait[end..wait.len()].trim())
+        let each: i64 = if unit == "" || unit == "m" || unit == "min" || unit == "mins" || unit == "minute" || unit == "minutes" { 1 } else if unit == "h" || unit == "hour" || unit == "hours" { 60 } else { 0 }
+        if end > 0 && end < 5 && each > 0 && k * each >= 1 && k * each <= 180 { return Typed { what: Y_TIMER, n: k * each, name: "Timer for ${k * each} minutes", under: "Starts the focus timer", icon: "timer", sure: true } }
+    }
+    for plan in [false, true] {
+        let words = after_word(text, if plan { "plan|event|meeting|appointment" } else { "to-do|todo|remind me to|task|add" })
+        if words.len() == 0 { continue }
+        let e = event_of(words, today, today)
+        if e.text.len() == 0 { continue }
+        let as_plan = plan || e.at >= 0
+        let day = if e.day == today { "today" } else if e.day == day_after(today) { "tomorrow" } else { day_name(e.day) }
+        let under = "${if as_plan { "Plan" } else { "To-do" }} for ${day}${if e.at >= 0 { ", ${e.at / 60}:${two((e.at % 60).to_u64())}" } else { "" }}"
+        // "add" alone could be the start of an app.
+        return Typed { what: if as_plan { Y_PLAN } else { Y_TODO }, text: words.clone(), name: e.text.clone(), under, icon: if as_plan { "calendar" } else { "checkmark" }, sure: !low.starts_with("task ") && !low.starts_with("add ") }
+    }
+    if low.len() < 3 { return Typed {} }
+    let near = Typed {}
+    for o in ORDERS {
+        let names: Vec<str> = o.names.split("|")
+        for i in 0..names.len() {
+            let name = std.text.ascii_lower_str(names[i])
+            if !name.starts_with(low) { continue }
+            let all = name.len() == low.len()
+            if !all && near.name.len() > 0 { continue }
+            near = Typed { what: o.what, n: o.n, name: names[0].clone(), under: o.under.clone(), icon: o.icon.clone(), sure: all && o.what != Y_NONE }
+            if all { return near }
+        }
+    }
+    near
+}
+
+/// What `text` means, or nothing.
+fn typed_of(text: str, today: i64) -> Typed {
+    if text.trim().len() == 0 || text.len() > 200 { return Typed {} }
+    let sum = sum_of(text)
+    if sum.len() > 0 { return Typed { what: Y_COPY, text: sum.clone(), name: sum.clone(), under: "${text.trim()} =", icon: "plus", sure: true } }
+    for t in [typed_unit(text), typed_day(text, today), typed_color(text), typed_order(text, today)] { if t.name.len() > 0 { return t.clone() } }
+    Typed {}
+}
+
+fn said_of(t: str) -> str { typed_of(t, 20270101).name }
+test "units that are typed" {
+    let day: i64 = 20270101
+    assert said_of("5 km in miles") == "3.107 mi" && said_of("5km") == "3.107 mi" && said_of("10 lb to kg") == "4.536 kg" && said_of("72f in c") == "22.22 °C"
+    assert said_of("5 in in cm") == "12.7 cm" && said_of("5 in cm") == "12.7 cm" && said_of("-40 c") == "-40 °F" && said_of("3 gb in mb") == "3072 MB" && said_of("90 min in h") == "1.5 h"
+    assert said_of("100 km/h") == "62.14 mph" && said_of("1,000 m in km") == "1 km" && said_of("8 fl oz in ml") == "236.6 ml" && said_of("2 m") == "6.562 ft"
+    assert typed_of("5 km in mi", day).sure && !typed_of("5 km", day).sure
+    for t in ["5", "km", "5 km in kg", "5 zip", "7z", "4k", "5 days", "-3 km", "5 km in"] { assert typed_unit(t).name == "" }
+}
+test "days that are typed" {
+    let day: i64 = 20270101
+    assert day_count(20270301) - day_count(20270228) == 1 && day_count(20280301) - day_count(20280228) == 2 && day_count(20280101) - day_count(20270101) == 365
+    assert typed_of("days until 28 jan", day).name == "27 days" && typed_of("until christmas", day).name == "358 days" && typed_of("days until new year", day).name == "365 days"
+    assert typed_of("in 3 weeks", day).name == "Friday, 22 January 2027" && typed_of("10 days ago", day).name == "Tuesday, 22 December 2026" && typed_of("90 days from now", day).name == "Thursday, 1 April 2027"
+    assert typed_of("28 jan", day).name == "Thursday, 28 January 2027" && typed_of("28 jan", day).under == "in 27 days, week 4" && typed_of("28 jan", day).n == 20270128
+    assert week_of(20270101) == 53 && week_of(20270104) == 1 && week_of(20261231) == 53 && week_of(20281231) == 52
+    for t in ["until", "until nowhere", "in days", "days until"] { assert typed_day(t, day).name == "" }
+}
+test "what can be done by typing" {
+    let day: i64 = 20270101
+    assert typed_of("lock", day).n == 101 && typed_of("Shutdown", day).n == 104 && typed_of("shut", day).n == 104 && !typed_of("shut", day).sure && typed_of("lock", day).sure
+    assert typed_of("volume 30", day).n == 30 && typed_of("vol 30%", day).n == 30 && typed_of("volume 300", day).what == Y_NONE && typed_of("brightness 60", day).what == Y_LIGHT
+    assert typed_of("timer 10", day).n == 10 && typed_of("focus 2 h", day).n == 120 && typed_of("timer 999", day).name == "" && typed_of("timer", day).what == Y_TIMER
+    let t = typed_of("to-do buy milk tomorrow", day)
+    assert t.what == Y_TODO && t.name == "buy milk" && t.under == "To-do for tomorrow" && t.sure
+    let p = typed_of("plan lunch friday 13:00", day)
+    assert p.what == Y_PLAN && p.name == "lunch" && p.under == "Plan for Friday, 8 January, 13:00"
+    assert typed_of("#ff8800", day).text == "rgb(255, 136, 0)" && typed_of("12*7", day).name == "84" && typed_of("clean up", day).n == 2
+    for t in ["", "  ", "ab", "visual studio", "#ff88", "todo"] { assert !typed_of(t, day).sure }
+}

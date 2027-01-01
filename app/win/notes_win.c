@@ -1,7 +1,7 @@
 // The notifications Windows keeps, for the panel behind the bell. Which there are comes from the official listener,
 // what they say from the list Windows itself keeps: the official way to the words brings some builds of Windows 11
-// down. The rules come from Smooth (GPL-3.0): crates/platform/src/notify.rs, sqlite.rs and crates/core/src/toast.rs; how an
-// app gets an answer comes from Pilune (GPL-3.0): crates/platform/src/notices/toast.rs. What the XML means is in toast.blood.
+// down. The rules come from Smooth (GPL-3.0): crates/platform/src/notify.rs, sqlite.rs and crates/core/src/toast.rs.
+// How an app hears of a press is in ears_win.c, and what the XML means in toast.blood.
 // Nothing here is ever written down, and only the app a notification is from is told anything.
 #include "bar_win.h"
 #include <roapi.h>
@@ -145,94 +145,6 @@ static void app_name(const wchar_t *id, char *out, int cap) {
     out[cap - 1] = 0;
 }
 
-// ---- Who hears about it ----
-
-static const GUID k_no_guid = { 0 };
-static bool guid_in(const wchar_t *t, GUID *o) {
-    wchar_t s[40];
-    size_t n = wcsnlen_s(t, 40);
-    if (n == 36) (void)swprintf_s(s, 40, L"{%s}", t); else (void)wcscpy_s(s, 40, n == 38 ? t : L"");
-    return SUCCEEDED(IIDFromString(s, o)) && !IsEqualGUID(o, &k_no_guid);
-}
-// An app from the Store says it in its manifest.
-static bool ear_of_package(const wchar_t *id, GUID *o) {
-    wchar_t family[PACKAGE_FAMILY_NAME_MAX_LENGTH + 1], names[PACKAGE_FULL_NAME_MAX_LENGTH + 1], path[MAX_PATH], *name = NULL;
-    const wchar_t *mark = wcschr(id, L'!');
-    UINT32 count = 1, len = ARRAYSIZE(names), room = MAX_PATH - 20;
-    if (!mark || wcsncpy_s(family, ARRAYSIZE(family), id, (size_t)(mark - id)) != 0 || GetPackagesByPackageFamily(family, &count, &name, &len, names) != ERROR_SUCCESS || !count
-        || GetPackagePathByFullName(name, &room, path) != ERROR_SUCCESS || wcscat_s(path, MAX_PATH, L"\\AppxManifest.xml") != 0) return false;
-    DWORD got;
-    char *t = bar_whole(path, 2u << 20, &got);
-    bool ok = t != NULL;
-    if (ok) {
-        static const char k_what[] = "ToastActivatorCLSID=";
-        const char *p = strstr(t, k_what);
-        wchar_t w[37] = L"";
-        if (p) for (int i = 0; i < 36 && p[sizeof k_what + (size_t)i]; i++) w[i] = (wchar_t)(unsigned char)p[sizeof k_what + (size_t)i];
-        // With two of them there is no telling whose is whose.
-        ok = p && !strstr(p + 1, k_what) && guid_in(w, o);
-    }
-    free(t);
-    return ok;
-}
-// Any other has it in its shortcut in the Start menu, beside its id. Windows' list of apps doesn't pass it on. Going through all
-// of them takes a second when the disk is cold, so it is done once, and again for an app that isn't among them after a while.
-enum { MOST_EARS = 96, EARS_OLD_MS = 10 * 60 * 1000 };
-static struct { wchar_t app[128]; GUID g; } g_ears[MOST_EARS];
-static uint32_t g_ear_n;
-static void read_shortcuts(wchar_t path[MAX_PATH], int depth) {
-    WIN32_FIND_DATAW d;
-    size_t n = wcslen(path);
-    if (depth > 4 || wcscat_s(path, MAX_PATH, L"\\*") != 0) return;
-    HANDLE h = FindFirstFileW(path, &d);
-    if (h == INVALID_HANDLE_VALUE) return;
-    do {
-        size_t len = wcslen(d.cFileName);
-        if (d.cFileName[0] == L'.' || n + len + 4 > MAX_PATH) continue;
-        path[n] = L'\\';
-        (void)wcscpy_s(path + n + 1, MAX_PATH - n - 1, d.cFileName);
-        if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { read_shortcuts(path, depth + 1); continue; }
-        if (len < 5 || _wcsicmp(d.cFileName + len - 4, L".lnk") != 0) continue;
-        IPropertyStore *st = NULL;
-        PROPVARIANT v = { 0 }, g = { 0 };
-        if (FAILED(SHGetPropertyStoreFromParsingName(path, NULL, GPS_DEFAULT, &IID_IPropertyStore, (void **)&st))) continue;
-        if (SUCCEEDED(IPropertyStore_GetValue(st, &PKEY_AppUserModel_ToastActivatorCLSID, &g)) && g.vt == VT_CLSID && !IsEqualGUID(g.puuid, &k_no_guid)
-            && SUCCEEDED(IPropertyStore_GetValue(st, &PKEY_AppUserModel_ID, &v)) && v.vt == VT_LPWSTR && v.pwszVal[0] && wcslen(v.pwszVal) < 128) {
-            uint32_t i = 0;
-            while (i < g_ear_n && _wcsicmp(g_ears[i].app, v.pwszVal) != 0) i++;
-            if (i == g_ear_n && i < MOST_EARS) { (void)wcscpy_s(g_ears[i].app, 128, v.pwszVal); g_ears[i].g = *g.puuid; g_ear_n++; }
-        }
-        (void)PropVariantClear(&v);
-        (void)PropVariantClear(&g);
-        (void)IPropertyStore_Release(st);
-    } while (FindNextFileW(h, &d));
-    (void)FindClose(h);
-}
-static bool ear_of_shortcut(const wchar_t *id, GUID *o) {
-    static ULONGLONG read;
-    for (;;) {
-        for (uint32_t i = 0; i < g_ear_n; i++) if (_wcsicmp(g_ears[i].app, id) == 0) { *o = g_ears[i].g; return true; }
-        if (read && GetTickCount64() - read < EARS_OLD_MS) return false;
-        static const GUID *const k_menus[] = { &FOLDERID_Programs, &FOLDERID_CommonPrograms };
-        g_ear_n = 0;
-        for (size_t i = 0; i < ARRAYSIZE(k_menus); i++) {
-            wchar_t *dir = NULL, path[MAX_PATH];
-            if (SUCCEEDED(SHGetKnownFolderPath(k_menus[i], 0, NULL, &dir)) && wcscpy_s(path, MAX_PATH, dir) == 0) read_shortcuts(path, 0);
-            CoTaskMemFree(dir);
-        }
-        read = GetTickCount64();
-    }
-}
-static bool ear_of(const wchar_t *id, GUID *o) {
-    wchar_t key[320], t[64] = L"";
-    DWORD n = sizeof t;
-    if (!id[0] || wcspbrk(id, L"\\/:")) return false;
-    if (swprintf_s(key, 320, L"Software\\Classes\\AppUserModelId\\%s", id) > 0
-        && (RegGetValueW(HKEY_CURRENT_USER, key, L"CustomActivator", RRF_RT_REG_SZ, NULL, t, &n) == 0 || (n = sizeof t, RegGetValueW(HKEY_LOCAL_MACHINE, key, L"CustomActivator", RRF_RT_REG_SZ, NULL, t, &n) == 0))
-        && guid_in(t, o)) return true;
-    return wcschr(id, L'!') ? ear_of_package(id, o) : ear_of_shortcut(id, o);
-}
-
 // The words of one notification. False when it isn't written down yet, or says nothing.
 static bool read_note(void *db, uint32_t id, Note *o) {
     void *st = NULL;
@@ -254,7 +166,7 @@ static bool read_note(void *db, uint32_t id, Note *o) {
         // Finding out takes a moment, so only for a notification that has something to say to its app.
         bool talks = (t.flags & T_REPLY) || (t.open == A_APP && t.launch[0]);
         for (uint32_t i = 0; i < t.count; i++) talks |= t.how[i] == A_APP;
-        o->heard = talks && ear_of(o->app, &o->ear);
+        o->heard = talks && bar_ear(o->app, &o->ear);
         memcpy(o->pub.title, t.title, sizeof t.title);
         memcpy(o->pub.body, t.body, sizeof t.body);
         memcpy(o->pub.hint, t.hint, sizeof t.hint);
@@ -508,78 +420,68 @@ size_t bar_note_pixels(uint32_t id, uint8_t *out, size_t cap) {
     ReleaseSRWLockShared(&g_mu);
     return n;
 }
-// ---- Telling the app ----
+// ---- What a press does ----
 
 // How the last answer went. Same numbers as in notes.blood.
 enum { SENT_NOT, SENT_BUSY, SENT, SENT_FAILED };
 static volatile LONG g_sent;
-typedef struct Job { uint32_t id; bool answer; GUID ear; wchar_t app[256], args[1024], field[128], *text; } Job;
+// D_OPEN: brings the app up. D_LINK: `args` is an address. D_TELL: `args` is for the part of the app that hears about it.
+enum { D_NONE, D_OPEN, D_LINK, D_TELL };
+typedef struct Deed { uint32_t id, kind; bool answer; GUID ear; wchar_t app[256], args[1024], field[128], text[]; } Deed;
 
+static void sent(LONG how) { (void)InterlockedExchange(&g_sent, how); bar_changed(); }
+static void take_away(uint32_t id) { (void)PostThreadMessageW(g_thread, WM_REMOVE, id, 0); }
 static DWORD WINAPI tell(void *arg) {
-    Job *j = arg;
-    INotificationActivationCallback *ear = NULL;
-    NOTIFICATION_USER_INPUT_DATA said = { j->field, j->text };
-    HRESULT up = CoInitializeEx(NULL, COINIT_MULTITHREADED);
-    // Starts the app if it doesn't run.
-    HRESULT hr = CoCreateInstance(&j->ear, NULL, CLSCTX_LOCAL_SERVER, &IID_INotificationActivationCallback, (void **)&ear);
-    if (SUCCEEDED(hr)) {
-        (void)CoAllowSetForegroundWindow((IUnknown *)ear, NULL);
-        hr = ear->lpVtbl->Activate(ear, j->app, j->args, j->answer ? &said : NULL, j->answer ? 1u : 0u);
-        (void)ear->lpVtbl->Release(ear);
-    }
-    if (SUCCEEDED(up)) CoUninitialize();
-    if (SUCCEEDED(hr)) (void)PostThreadMessageW(g_thread, WM_REMOVE, j->id, 0);
-    // An app that doesn't listen can still be opened, but an answer stays with the user, who has typed it.
-    else if (!j->answer) { bar_open(j->app, false); (void)PostThreadMessageW(g_thread, WM_REMOVE, j->id, 0); }
-    if (j->answer) { (void)InterlockedExchange(&g_sent, SUCCEEDED(hr) ? SENT : SENT_FAILED); bar_changed(); }
-    free(j->text);
-    free(j);
+    Deed *d = arg;
+    bool heard = bar_ear_tell(&d->ear, d->app, d->args, d->answer ? d->field : NULL, d->text);
+    if (d->answer) sent(heard ? SENT : SENT_FAILED); // Then it stays with the user, who has typed it.
+    else if (!heard) bar_open(d->app, false);
+    if (heard || !d->answer) take_away(d->id);
+    free(d);
     return 0;
 }
-static void wide(const char *t, wchar_t *out, int cap) { if (!MultiByteToWideChar(CP_UTF8, 0, t, -1, out, cap)) out[0] = 0; }
-
+static void as_deed(Deed *d, const Note *n, uint32_t how, const char *args) {
+    (void)wcscpy_s(d->app, ARRAYSIZE(d->app), n->app);
+    d->ear = n->ear;
+    d->kind = how == A_LINK ? D_LINK : how == A_APP ? D_TELL : D_NONE;
+    if (!MultiByteToWideChar(CP_UTF8, 0, args, -1, d->args, ARRAYSIZE(d->args))) d->args[0] = 0;
+    if (!MultiByteToWideChar(CP_UTF8, 0, n->field, -1, d->field, ARRAYSIZE(d->field))) d->field[0] = 0;
+}
 // 0: open where it leads, or the app that sent it. 1: remove it. 2: remove all. 10 and up: press its button. 20: answer with `text`.
 void bar_note_do(uint32_t id, uint32_t what, const uint8_t *text, size_t len) {
-    enum { REMOVE = 1, REMOVE_ALL, BUTTON = 10, ANSWER = 20 };
-    if (what == REMOVE || what == REMOVE_ALL) { (void)PostThreadMessageW(g_thread, what == REMOVE_ALL ? WM_REMOVE_ALL : WM_REMOVE, id, 0); return; }
-    wchar_t to[1024] = L"";
-    Job *j = calloc(1, sizeof *j);
-    bool link = false, some = false;
-    if (!j) return;
+    enum { REMOVE = 1, REMOVE_ALL = 2, BUTTON = 10, ANSWER = 20, LONGEST = 8000 };
+    if (what == REMOVE) { take_away(id); return; }
+    if (what == REMOVE_ALL) { (void)PostThreadMessageW(g_thread, WM_REMOVE_ALL, 0, 0); return; }
+    bool answer = what == ANSWER;
+    Deed *d = len <= LONGEST ? calloc(1, sizeof *d + (len + 1) * sizeof(wchar_t)) : NULL;
+    if (!d) { if (answer) sent(SENT_FAILED); return; }
+    d->id = id;
+    d->answer = answer;
     AcquireSRWLockShared(&g_mu);
-    for (uint32_t i = 0; i < g_n && !some; i++) if (g_notes[i].pub.id == id) {
+    for (uint32_t i = 0; i < g_n; i++) {
         const Note *n = &g_notes[i];
-        const char *args = what == ANSWER ? n->send : what >= BUTTON && what - BUTTON < n->pub.count ? n->args[what - BUTTON] : n->launch;
-        uint32_t how = what == ANSWER ? (n->pub.flags & T_REPLY ? A_APP : 0) : what >= BUTTON ? (what - BUTTON < n->pub.count ? n->how[what - BUTTON] : 0) : n->open;
-        some = what == 0 || how != 0;
-        link = how == A_LINK;
-        if (link) wide(args, to, 1024); else if (how == 0) (void)wcsncpy_s(to, 1024, n->app, _TRUNCATE);
-        if (how == A_APP) { wide(args, j->args, 1024); wide(n->field, j->field, 128); j->ear = n->ear; (void)wcscpy_s(j->app, 256, n->app); }
+        uint32_t k = what - BUTTON;
+        if (n->pub.id != id) continue;
+        if (answer) { if (n->pub.flags & T_REPLY) as_deed(d, n, A_APP, n->send); }
+        else if (what >= BUTTON) { if (k < n->pub.count) as_deed(d, n, n->how[k], n->args[k]); }
+        else { as_deed(d, n, n->open, n->launch); if (d->kind == D_NONE) d->kind = D_OPEN; }
     }
     ReleaseSRWLockShared(&g_mu);
-    j->id = id;
-    j->answer = what == ANSWER;
-    if (!some || (j->answer && (!len || len > 8000 || !(j->text = calloc(len + 1, sizeof *j->text)) || MultiByteToWideChar(CP_UTF8, 0, (const char *)text, (int)len, j->text, (int)len) <= 0))) {
-        if (what == ANSWER) (void)InterlockedExchange(&g_sent, SENT_FAILED);
-        free(j->text); free(j);
-        return;
-    }
-    char line[2100];
-    int n = to[0] ? snprintf(line, sizeof line, "%ls", to) : snprintf(line, sizeof line, "%ls %ls %ls=%ls", j->app, j->args, j->answer ? j->field : L"", j->answer ? j->text : L"");
-    if (bar_noted(j->answer ? "answer" : what ? "button" : "open", (const uint8_t *)line, n > 0 ? min((size_t)n, sizeof line - 1) : 0)) {
-        if (j->answer) { (void)InterlockedExchange(&g_sent, SENT); bar_changed(); }
-    } else if (!to[0]) {
-        if (j->answer) (void)InterlockedExchange(&g_sent, SENT_BUSY);
+    if (answer && (!len || !MultiByteToWideChar(CP_UTF8, 0, (const char *)text, (int)len, d->text, (int)len))) d->kind = D_NONE;
+    if (d->kind == D_NONE) { if (answer) sent(SENT_FAILED); free(d); return; }
+    char note[2100];                              // In a test it is only written down.
+    int n = d->kind == D_TELL ? _snprintf_s(note, sizeof note, _TRUNCATE, "%ls %ls %ls=%ls", d->app, d->args, answer ? d->field : L"", d->text) : _snprintf_s(note, sizeof note, _TRUNCATE, "%ls", d->kind == D_LINK ? d->args : d->app);
+    if (bar_noted(answer ? "answer" : what ? "button" : "open", (const uint8_t *)note, n < 0 ? strlen(note) : (size_t)n)) { if (answer) sent(SENT); }
+    else if (d->kind == D_TELL) {
+        if (answer) (void)InterlockedExchange(&g_sent, SENT_BUSY);
         (void)AllowSetForegroundWindow(ASFW_ANY);
-        HANDLE t = CreateThread(NULL, 512 * 1024, tell, j, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-        if (t) { (void)CloseHandle(t); return; }  // The rest is up to it
-        if (j->answer) (void)InterlockedExchange(&g_sent, SENT_FAILED);
-        free(j->text); free(j);
+        if (bar_spawn(tell, d, 512)) return;      // The rest is up to it.
+        if (answer) sent(SENT_FAILED);
+        free(d);
         return;
-    } else bar_open(to, link);
-    free(j->text);
-    free(j);
-    (void)PostThreadMessageW(g_thread, WM_REMOVE, id, 0);
+    } else bar_open(d->kind == D_LINK ? d->args : d->app, d->kind == D_LINK);
+    take_away(id);
+    free(d);
 }
 // How the last answer went, or 0 once it has been asked.
 uint32_t bar_note_sent(void) {

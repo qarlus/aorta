@@ -7,7 +7,8 @@ fn run_app(s: State, app: u64) needs { Apps } {
 /// Start before anything is typed, unless it lists all apps.
 fn on_shelf(s: State) -> bool { s.query.len() == 0 && !s.all_apps }
 fn look_up(mut s: State) needs { Apps } {
-    s.answer = sum_of(s.query)
+    s.typed = if s.query.len() > 0 { typed_of(s.query, today_of(s)) } else { Typed {} }
+    let cols = start_cols(s)
     let big = ""
     let ids = ""
     s.hits = []
@@ -15,11 +16,11 @@ fn look_up(mut s: State) needs { Apps } {
     if on_shelf(s) {
         let tiles = shelf_apps(s.apps, s.pins)
         s.pinned = tiles.len()
-        let rows = tile_rows(s.pinned, s.installed - s.listed)
-        s.lately = std.num.min<u64>(s.installed - s.listed, recent_most(rows))
+        let rows = tile_rows(s.pinned, s.installed - s.listed, cols, start_body(s))
+        s.lately = std.num.min<u64>(s.installed - s.listed, recent_most(rows, start_body(s)))
         s.total = s.pinned + s.lately
-        s.first = shelf_first(s.first, NOWHERE, s.pinned, rows)
-        for i in s.first..std.num.min<u64>(s.first + rows * TILE_COLS, tiles.len()) {
+        s.first = shelf_first(s.first, NOWHERE, s.pinned, rows, cols)
+        for i in s.first..std.num.min<u64>(s.first + rows * cols, tiles.len()) {
             s.hits.push(tiles[i])
             big.push("${icon_id(s.apps[tiles[i]])}\n")
         }
@@ -32,7 +33,7 @@ fn look_up(mut s: State) needs { Apps } {
         let all = matches(s.apps, s.query)
         s.total = all.len()
         s.letters = if s.query.len() == 0 { letters_of(s.apps, all) } else { [] }
-        for i in s.first..std.num.min<u64>(s.first + ROWS, all.len()) {
+        for i in s.first..std.num.min<u64>(s.first + start_rows(s), all.len()) {
             s.hits.push(all[i])
             ids.push("${icon_id(s.apps[all[i]])}\n")
         }
@@ -40,6 +41,26 @@ fn look_up(mut s: State) needs { Apps } {
     if big.len() > 0 { Apps.want_icons(std.bytes.of_str(big), 1u32) }
     if ids.len() > 0 { Apps.want_icons(std.bytes.of_str(ids), 0u32) }
     s.stale = true
+}
+/// The answer on top is chosen.
+const TYPED_ROW: u64 = 2000
+/// Does what was typed. What is only looked at closes Start, and a PC going down asks once more.
+fn run_typed(mut s: State, mut c: ui.Cmds<Msg>) needs { Sys, Clips, User32, Dimmer, Apps } {
+    let t = s.typed.clone()
+    if t.what == Y_NONE { return }
+    if t.what == Y_POWER { c.send(.Power { what: t.n.to_u32() }); return }
+    s.open = .None
+    if t.what == Y_COPY { Clips.copy(std.bytes.of_str(t.text)) } else if t.what == Y_DARK { if s.dark != (t.n == 1) { c.send(.Act { what: DARK }) } } else if t.what == Y_NIGHT { c.send(press_of(s, NIGHT)) } else if t.what == Y_AWAKE { c.send(.Awake) } else if t.what == Y_MUTE { c.send(.Mute) } else if t.what == Y_VOLUME { c.send(.Volume { to: t.n.to_f32() / 100.0 }) } else if t.what == Y_LIGHT { c.send(.Quick { what: 0u32, to: t.n.to_f32() / 100.0 }) } else if t.what == Y_TIMER {
+        if t.n > 0 { s.whole = t.n.to_u64() * 60000; s.left = s.whole }
+        s.ends = User32.ticks() + s.left
+    } else if t.what == Y_TIMER_OFF { c.send(.TimerReset) } else if t.what == Y_TODO || t.what == Y_PLAN {
+        let e = event_of(t.text, today_of(s), today_of(s))
+        if t.what == Y_PLAN { add_event(mut s, move e); save_events(s) } else {
+            s.todo.push(Todo { text: e.text.clone(), done: false, day: e.day })
+            save(s)
+        }
+        tell(mut s, News { kind: N_DUE, title: t.name, body: t.under })
+    } else if t.what == Y_SHOT { c.send(.ShotTake) } else if t.what == Y_FILES { c.send(.FilesShow { part: t.n.to_u64() }) } else if t.what == Y_TASKS { c.send(.ManOpen) } else if t.what == Y_CLIPS { c.send(.HomeTab { to: TAB_CLIPS }) } else if t.what == Y_DAYS { s.day = t.n; s.cal = CAL_WEEK; c.send(.HomeTab { to: TAB_DAY }) } else if t.what == Y_NEWS { c.send(.Bell) } else if t.what == Y_SET { c.send(.SetUp { page: if t.n == 1 { PAGE_CHANGES } else { PAGE_BAR } }) }
 }
 /// Where the chosen row of the shelf is among all its tiles and files.
 fn shelf_place(s: State) -> u64 { if s.chosen < s.front { s.first + s.chosen } else if s.chosen < s.front + s.lately { s.pinned + s.chosen - s.front } else { NOWHERE } }

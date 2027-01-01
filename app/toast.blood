@@ -1,5 +1,5 @@
 /// What is in a notification: its words, where a click leads, its buttons, and the field to answer in. Apps hand Windows a bit
-/// of XML for each. The rules for buttons and answers come from Pilune (GPL-3.0), `notices/toast.rs`; see NOTICE.md.
+/// of XML for each. What its parts mean is in Microsoft's description of the format, "toast schema".
 namespace aorta
 
 /// Same layout as `BarToast` in `win/bar_win.h`. `how`: of each button, `A_APP` or `A_LINK`. `open` is the same for a click on the
@@ -124,24 +124,24 @@ fn xml_value(b: [u8], from: u64, to: u64, name: str) -> Option<str> {
     .None
 }
 
-/// An address anybody can open: no file, and nothing that starts a program by its path.
+/// Kinds of addresses a notification has no business with: they open files or run something by themselves.
+const BAD_LINKS: str = " file shell javascript vbscript data res search search-ms ms-msdt ms-officecmd ldap jar hcp "
+/// An address that can be handed to Windows: the name of its kind, a colon, and more, without a blank or a quotation mark. One letter
+/// before the colon is a drive.
 fn good_link(t: str) -> bool {
     let b = std.bytes.of_str(t)
-    let n: u64 = 0
-    while n < b.len() && b[n] != ':' {
-        let low = b[n] | 32u8
-        let letter = low >= 'a' && low <= 'z'
-        if !letter && (n == 0 || !((b[n] >= '0' && b[n] <= '9') || b[n] == '+' || b[n] == '-' || b[n] == '.')) { return false }
-        n += 1
+    if b.any({ c => c <= 32u8 || c == '"' }) { return false }
+    let colon = place_of(b, 0, ":")
+    if colon < 2 || colon + 1 >= b.len() { return false }
+    let kind = std.text.ascii_lower_str(t[0..colon].clone())
+    let k = std.bytes.of_str(kind)
+    for i in 0..k.len() {
+        let letter = k[i] >= 'a' && k[i] <= 'z'
+        let other = (k[i] >= '0' && k[i] <= '9') || k[i] == '-' || k[i] == '+' || k[i] == '.'
+        if !letter && !(i > 0 && other) { return false }
     }
-    if n < 2 || n + 1 >= b.len() { return false }
-    for c in b { if c <= 32u8 || c == '"' { return false } }
-    let head = t[0..n].clone()
-    let kind = std.text.ascii_lower_str(head)
-    kind != "file" && kind != "shell" && kind != "javascript" && kind != "vbscript" && kind != "data"
+    !BAD_LINKS.contains(" ${kind} ")
 }
-
-struct Act { label: str, args: str, how: u32, field: str, menu: bool }
 
 /// Fits what is no longer than its field; half of an order for an app is worse than none.
 fn whole(mut out: [u8], t: str) -> bool {
@@ -149,10 +149,49 @@ fn whole(mut out: [u8], t: str) -> bool {
     put(mut out, t)
     true
 }
+/// A button as the app has written it. `by`: the field it sends off, if it is for that.
+struct Act { label: str, args: str, how: u32, by: str }
+/// What pressing leads to: a link, the app itself, or 0 for what we can't do in the place of Windows, such as snoozing.
+fn press_kind(way: str, args: str) -> u32 {
+    let w = std.text.ascii_lower_str(way)
+    if w == "protocol" { return if good_link(args) { A_LINK } else { 0u32 } }
+    if w.len() == 0 || w == "foreground" || w == "background" { A_APP } else { 0u32 }
+}
+/// Which of the buttons sends off the answer in `field`: the one that names it, or the only one there is for the app. Nothing if that can't be told.
+fn sends_it(acts: Vec<Act>, field: str) -> Option<u64> {
+    if field.len() == 0 { return .None }
+    let only: Option<u64> = .None
+    let apps: u64 = 0
+    for i in 0..acts.len() {
+        if acts[i].how != A_APP { continue }
+        if acts[i].by == field { return .Some(i) }
+        apps += 1
+        only = .Some(i)
+    }
+    if apps == 1 { only } else { .None }
+}
+fn add_button(mut t: Toast, a: Act) {
+    let at = t.count.to_u64()
+    if at == 3 || a.label.len() == 0 || a.by.len() > 0 || a.args.len() >= 1024 { return }
+    let label: [u8; 40] = [0u8; 40]
+    let args: [u8; 1024] = [0u8; 1024]
+    put(mut label, a.label)
+    put(mut args, a.args)
+    for j in 0..40u64 { t.labels[at * 40 + j] = label[j] }
+    for j in 0..1024u64 { t.args[at * 1024 + j] = args[j] }
+    t.how[at] = a.how
+    t.count += 1u32
+}
+/// The words between `from` and `to`. Marked as raw, what is in them is no XML.
+fn words_between(b: [u8], from: u64, to: u64) -> str {
+    let (a, z) = (from, to)
+    while a < z && b[a] <= 32u8 { a += 1 }
+    while z > a && b[z - 1] <= 32u8 { z -= 1 }
+    if z - a >= 12 && place_of(b, a, "<![CDATA[") == a && place_of(b, z - 3, "]]>") == z - 3 { one_line(std.text.from_utf8_lossy(b[a + 9..z - 3])) } else { xml_words(b, a, z, true) }
+}
 fn toast_in(b: [u8]) -> Toast {
     let t = Toast {}
-    let title = ""
-    let body = ""
+    let lines: Vec<str> = []
     let field = ""
     let acts: Vec<Act> = []
     // Buttons and fields come after the visible part.
@@ -160,7 +199,7 @@ fn toast_in(b: [u8]) -> Toast {
     let old = false
     let i = place_of(b, 0, "<")
     while i < b.len() {
-        if i + 4 <= b.len() && b[i + 1] == '!' && b[i + 2] == '-' { i = place_of(b, place_of(b, i, "-->"), "<"); continue }
+        if place_of(b, i, "<!--") == i { i = place_of(b, place_of(b, i, "-->"), "<"); continue }
         let from = i + 1
         let n = from
         while n < b.len() && b[n] > 32u8 && b[n] != '>' && (b[n] != '/' || n == from) { n += 1 }
@@ -170,21 +209,16 @@ fn toast_in(b: [u8]) -> Toast {
         i = place_of(b, end, "<")
         if name == "/visual" { seen = false } else if name == "toast" {
             let kind = xml_value(b, n, end, "scenario") ?? ""
-            if kind == "incomingCall" { t.flags = T_CALL | T_STAYS } else if kind == "reminder" || kind == "alarm" { t.flags = T_STAYS }
+            t.flags = if kind == "incomingCall" { T_CALL | T_STAYS } else if kind == "reminder" || kind == "alarm" { T_STAYS } else { 0u32 }
             let launch = xml_value(b, n, end, "launch") ?? ""
-            let way = std.text.ascii_lower_str(xml_value(b, n, end, "activationType") ?? "foreground")
-            if way == "protocol" { if good_link(launch) && whole(mut t.launch, launch) { t.open = A_LINK } } else if whole(mut t.launch, launch) { t.open = A_APP }
+            let how = press_kind(xml_value(b, n, end, "activationType") ?? "", launch)
+            if whole(mut t.launch, launch) { t.open = how }
+            if t.open == 0u32 { t.launch = [0u8; 1024] }
         } else if name == "text" && seen && b[end - 1] != '/' {
             let to = place_of(b, end, "</text")
-            let a = end + 1
-            let z = to
             if to >= b.len() { break }
-            while a < z && b[a] <= 32u8 { a += 1 }
-            while z > a && b[z - 1] <= 32u8 { z -= 1 }
-            // Marked as raw, what is in it is no XML.
-            let raw = z - a >= 12 && place_of(b, a, "<![CDATA[") == a && place_of(b, z - 3, "]]>") == z - 3
-            let words = if raw { one_line(std.text.from_utf8_lossy(b[a + 9..z - 3])) } else { xml_words(b, a, z, true) }
-            if title.len() == 0 { title = move words } else if words.len() > 0 { body.push("${if body.len() > 0 { " " } else { "" }}${words}") }
+            let words = words_between(b, end + 1, to)
+            if words.len() > 0 { lines.push(move words) }
             i = to
         } else if name == "binding" {
             // The kinds from before Windows 10 have one picture and don't say what for.
@@ -194,47 +228,22 @@ fn toast_in(b: [u8]) -> Toast {
             if t.picture[0] == 0u8 && (what == "applogooverride" || (old && what.len() == 0)) && whole(mut t.picture, xml_value(b, n, end, "src") ?? "") {
                 t.round = flag(std.text.ascii_lower_str(xml_value(b, n, end, "hint-crop") ?? "") == "circle")
             }
-        } else if name == "input" {
-            if field.len() == 0 && (xml_value(b, n, end, "type") ?? "") == "text" {
-                field = xml_value(b, n, end, "id") ?? ""
-                put(mut t.hint, one_line(xml_value(b, n, end, "placeHolderContent") ?? (xml_value(b, n, end, "title") ?? "")))
-            }
-        } else if name == "action" {
+        } else if name == "input" && field.len() == 0 && (xml_value(b, n, end, "type") ?? "") == "text" {
+            field = xml_value(b, n, end, "id") ?? ""
+            put(mut t.hint, one_line(xml_value(b, n, end, "placeHolderContent") ?? (xml_value(b, n, end, "title") ?? "")))
+        } else if name == "action" && (xml_value(b, n, end, "placement") ?? "") != "contextMenu" {
             let args = xml_value(b, n, end, "arguments") ?? ""
-            let way = std.text.ascii_lower_str(xml_value(b, n, end, "activationType") ?? "foreground")
-            // What Windows itself would do, later or never, it does no more once the notification is here.
-            let how = if way == "protocol" { if good_link(args) { A_LINK } else { 0u32 } } else if way == "foreground" || way == "background" { A_APP } else { 0u32 }
-            if how != 0u32 { acts.push(Act { label: one_line(xml_value(b, n, end, "content") ?? ""), args, how, field: xml_value(b, n, end, "hint-inputId") ?? "", menu: (xml_value(b, n, end, "placement") ?? "") == "contextMenu" }) }
+            let how = press_kind(xml_value(b, n, end, "activationType") ?? "", args)
+            if how != 0u32 { acts.push(Act { label: one_line(xml_value(b, n, end, "content") ?? ""), args, how, by: xml_value(b, n, end, "hint-inputId") ?? "" }) }
         }
     }
-    put(mut t.title, unmarked(title))
+    if lines.len() > 0 { put(mut t.title, unmarked(lines[0])) }
+    let body = ""
+    for k in 1..lines.len() { if body.len() > 0 { body.push(" ") }; body.push(lines[k]) }
     put(mut t.body, unmarked(body))
-    // The button that sends says which field it is for. If none does and there is only one, that is it.
     let send = acts.len()
-    if field.len() > 0 {
-        let apps: u64 = 0
-        let last: u64 = 0
-        for k in 0..acts.len() {
-            if acts[k].how != A_APP || acts[k].menu { continue }
-            if acts[k].field == field && send == acts.len() { send = k }
-            apps += 1
-            last = k
-        }
-        if send == acts.len() && apps == 1 { send = last }
-        if send < acts.len() && whole(mut t.field, field) && whole(mut t.send, acts[send].args) { t.flags = t.flags | T_REPLY }
-    }
-    for k in 0..acts.len() {
-        if k == send || t.count == 3u32 || acts[k].menu || acts[k].label.len() == 0 || acts[k].field.len() > 0 || acts[k].args.len() >= 1024 { continue }
-        let at = t.count.to_u64()
-        t.how[at] = acts[k].how
-        let label: [u8; 40] = [0u8; 40]
-        let args: [u8; 1024] = [0u8; 1024]
-        put(mut label, acts[k].label)
-        put(mut args, acts[k].args)
-        for j in 0..40u64 { t.labels[at * 40 + j] = label[j] }
-        for j in 0..1024u64 { t.args[at * 1024 + j] = args[j] }
-        t.count += 1u32
-    }
+    if sends_it(acts, field) is .Some(k) { send = k; if whole(mut t.field, field) && whole(mut t.send, acts[k].args) { t.flags = t.flags | T_REPLY } }
+    for k in 0..acts.len() { if k != send { add_button(mut t, acts[k]) } }
     t
 }
 @export("aorta_toast")

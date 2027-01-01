@@ -1,21 +1,65 @@
-/// Alt+Tab: how large its panel is, where the keys lead in the list, and which windows are meant by what the user types.
-/// `win/switch_win.c` shows them.
+/// Alt+Tab: how the pictures of the open windows are laid out, where the arrow keys lead among them, and which ones are meant by
+/// what the user types. `win/switch_win.c` shows them.
 namespace aorta
 
-/// The room for the picture, in points, on a screen of that size.
-fn switch_size(wide: f32, high: f32) -> (f32, f32) {
-    let w = std.num.clamp<f32>(wide * 0.42, 340.0, 992.0)
-    let h = std.num.min<f32>(std.num.max<f32>(w * 9.0 / 16.0, 280.0), high * 0.7)
-    (std.f32.round(w), std.f32.round(h))
+/// What is around the pictures, in points. Same numbers as in `win/switch_win.c`.
+const SWITCH_PAD: f32 = 14.0
+const SWITCH_GAP: f32 = 8.0
+const SWITCH_FOOT: f32 = 50.0
+const SWITCH_WORDS: f32 = 46.0
+const SWITCH_RIM: f32 = 8.0
+/// A tile is never wider than the first, and from the second on down there are rows to scroll to instead.
+const SWITCH_WIDEST: f32 = 300.0
+const SWITCH_LEAST: f32 = 176.0
+
+/// How high a tile of that width is: its picture is 16 by 10, its words go below.
+fn switch_high(tile: f32) -> f32 { std.f32.round((tile - 2.0 * SWITCH_RIM) * 0.625) + SWITCH_RIM + SWITCH_WORDS }
+/// How many tiles go beside each other, how many rows show, and how wide a tile is, for `n` windows on a screen of that size. Large
+/// pictures are best, but not at the price of a last row that is nearly empty.
+fn switch_grid(n: u64, wide: f32, high: f32) -> (u64, u64, f32) {
+    let across = std.num.min<f32>(wide * 0.88, 1540.0) - 2.0 * SWITCH_PAD
+    let down = high * 0.84 - SWITCH_PAD - SWITCH_FOOT
+    let all = std.num.max<u64>(n, 1)
+    let (cols, tile, best) = (1u64, 0.0f32, -10000.0f32)
+    for c in 1..std.num.min<u64>(all, 9) + 1 {
+        let rows = (all + c - 1) / c
+        let from_width = (across - SWITCH_GAP * (c - 1).to_f32()) / c.to_f32()
+        let each = (down - SWITCH_GAP * (rows - 1).to_f32()) / rows.to_f32()
+        let from_height = (each - SWITCH_RIM - SWITCH_WORDS) / 0.625 + 2.0 * SWITCH_RIM
+        let w = std.num.min<f32>(SWITCH_WIDEST, std.num.min<f32>(from_width, from_height))
+        let worth = w - 30.0 * (rows - 1).to_f32() - 10.0 * (rows * c - all).to_f32()
+        if w >= SWITCH_LEAST && worth > best { cols = c; tile = w; best = worth }
+    }
+    if tile > 0.0 { return (cols, (all + cols - 1) / cols, std.f32.floor(tile)) }
+    // Too many for one look.
+    cols = std.num.max<u64>(1, ((across + SWITCH_GAP) / (200.0 + SWITCH_GAP)).to_u64())
+    let w = std.f32.floor((across - SWITCH_GAP * (cols - 1).to_f32()) / cols.to_f32())
+    let rows = std.num.max<u64>(1, ((down + SWITCH_GAP) / (switch_high(w) + SWITCH_GAP)).to_u64())
+    (cols, std.num.min<u64>(rows, (all + cols - 1) / cols), w)
 }
-/// Which part of a window of that size fills a room of the other: left, top, width and height. What doesn't fit goes at the
-/// right or at the bottom, so that its title, tabs and menus stay. Its own border and round corners go too.
-fn switch_part(w: f32, h: f32, wide: f32, high: f32) -> (f32, f32, f32, f32) {
-    let rim: f32 = if w > 200.0 && h > 200.0 { 4.0 } else { 0.0 }
-    let (iw, ih) = (w - 2.0 * rim, h - 2.0 * rim)
-    if iw * high > ih * wide {
-        (rim, rim, ih * wide / high, ih)
-    } else { (rim, rim, iw, iw * high / wide) }
+/// Where a key leads from `at`: 1 on, 2 back, 3 up, 4 down. Past an edge it goes on at the opposite one.
+fn switch_walk(n: u64, cols: u64, at: u64, way: u32) -> u64 {
+    if n == 0 || at >= n || cols == 0 { return 0 }
+    if way == 1u32 { return if at + 1 == n { 0 } else { at + 1 } }
+    if way == 2u32 { return if at == 0 { n - 1 } else { at - 1 } }
+    let (row, col, last) = (at / cols, at % cols, (n - 1) / cols)
+    if last == 0 { return at }
+    let to = if way == 3u32 { if row == 0 { last } else { row - 1 } } else if row == last { 0 } else { row + 1 }
+    // The last row may be shorter.
+    std.num.min<u64>(to * cols + col, n - 1)
+}
+/// The first row that shows: as it was, unless the row `at` would be out of sight.
+fn switch_top(rows: u64, room: u64, at: u64, top: u64) -> u64 {
+    if room == 0 || rows <= room { return 0 }
+    let up = if at < top { at } else if at + 1 > top + room { at + 1 - room } else { top }
+    std.num.min<u64>(up, rows - room)
+}
+
+/// Every word that is typed is somewhere in the title or the name of the app.
+fn window_meant(typed: str, title: str, app: str) -> bool {
+    let all = std.text.lower("${title} ${app}")
+    for w in std.text.lower(typed).split(" ") { if w.len() > 0 && !all.contains(w) { return false } }
+    true
 }
 /// The title without the app's name at its end, as that is written below it. Empty titles get the name.
 fn switch_title(title: str, app: str) -> str {
@@ -26,41 +70,31 @@ fn switch_title(title: str, app: str) -> str {
     }
     title.clone()
 }
-/// `way`: 1 on, 2 back. Past the end it goes on at the other.
-fn switch_after(n: u64, at: u64, way: u32) -> u64 {
-    if n == 0 || at >= n { return 0 }
-    if way == 1u32 { (at + 1) % n } else { (at + n - 1) % n }
-}
-/// The first row to show, of `n` with room for `room`, so that `at` is among them and the list moves no more than it has to.
-fn switch_first(n: u64, room: u64, at: u64, first: u64) -> u64 {
-    if n <= room || room == 0 { return 0 }
-    let from = std.num.min<u64>(first, n - room)
-    if at < from { at } else if at >= from + room { at + 1 - room } else { from }
+/// Which part of a window of that size fills a room of the other: left, top, width and height. Its border stays outside; what is too
+/// much is taken from the right or the bottom, so that its title and menus can be seen.
+fn window_part(w: f32, h: f32, wide: f32, high: f32) -> (f32, f32, f32, f32) {
+    let rim: f32 = if w > 200.0 && h > 200.0 { 4.0 } else { 0.0 }
+    let (iw, ih) = (w - 2.0 * rim, h - 2.0 * rim)
+    let by = std.num.min<f32>(iw / wide, ih / high)
+    (rim, rim, wide * by, high * by)
 }
 
-/// Every word that is typed is somewhere in the title or the name of the app.
-fn window_meant(typed: str, title: str, app: str) -> bool {
-    let all = std.text.lower("${title} ${app}")
-    for w in std.text.lower(typed).split(" ") { if w.len() > 0 && !all.contains(w) { return false } }
-    true
+@export("aorta_switch_grid")
+pub fn aorta_switch_grid(n: u64, wide: f32, high: f32, mut out: [f32]) {
+    let (cols, rows, tile) = switch_grid(n, wide, high)
+    if out.len() >= 4 { out[0] = cols.to_f32(); out[1] = rows.to_f32(); out[2] = tile; out[3] = switch_high(tile) }
 }
-
-@export("aorta_switch_size")
-pub fn aorta_switch_size(wide: f32, high: f32, mut size: [f32]) {
-    let (w, h) = switch_size(wide, high)
-    if size.len() >= 2 { size[0] = w; size[1] = h }
-}
-@export("aorta_switch_part")
-pub fn aorta_switch_part(w: f32, h: f32, wide: f32, high: f32, mut out: [f32]) {
-    let (x, y, pw, ph) = switch_part(w, h, wide, high)
+@export("aorta_switch_walk")
+pub fn aorta_switch_walk(n: u64, cols: u64, at: u64, way: u32) -> u64 { switch_walk(n, cols, at, way) }
+@export("aorta_switch_top")
+pub fn aorta_switch_top(rows: u64, room: u64, at: u64, top: u64) -> u64 { switch_top(rows, room, at, top) }
+@export("aorta_window_part")
+pub fn aorta_window_part(w: f32, h: f32, wide: f32, high: f32, mut out: [f32]) {
+    let (x, y, pw, ph) = window_part(w, h, wide, high)
     if out.len() >= 4 { out[0] = x; out[1] = y; out[2] = pw; out[3] = ph }
 }
 @export("aorta_switch_title")
 pub fn aorta_switch_title(title: [u8], app: [u8], mut out: [u8]) -> u64 { hand(mut out, switch_title(std.text.from_utf8_lossy(title), std.text.from_utf8_lossy(app))) }
-@export("aorta_switch_after")
-pub fn aorta_switch_after(n: u64, at: u64, way: u32) -> u64 { switch_after(n, at, way) }
-@export("aorta_switch_first")
-pub fn aorta_switch_first(n: u64, room: u64, at: u64, first: u64) -> u64 { switch_first(n, room, at, first) }
 @export("aorta_window_meant")
 pub fn aorta_window_meant(typed: [u8], title: [u8], app: [u8]) -> u32 {
     flag(window_meant(std.text.from_utf8_lossy(typed), std.text.from_utf8_lossy(title), std.text.from_utf8_lossy(app)))
@@ -68,35 +102,40 @@ pub fn aorta_window_meant(typed: [u8], title: [u8], app: [u8]) -> u32 {
 
 // ---- Tests ----
 
-test "how large the panel for Alt+Tab is" {
-    let (w, h) = switch_size(3440.0, 1440.0)
-    assert w == 992.0 && h == 558.0
+test "the pictures of Alt+Tab fit the screen" {
     for (wide, high) in [(3440.0f32, 1440.0f32), (1920.0, 1080.0), (1280.0, 720.0), (1080.0, 1920.0), (800.0, 600.0)] {
-        let (w, h) = switch_size(wide, high)
-        assert w + 456.0 <= wide && h + 24.0 <= high && h > 200.0
+        for n in 0..65u64 {
+            let (cols, rows, tile) = switch_grid(n, wide, high)
+            let w = tile * cols.to_f32() + SWITCH_GAP * (cols - 1).to_f32() + 2.0 * SWITCH_PAD
+            let h = switch_high(tile) * rows.to_f32() + SWITCH_GAP * (rows - 1).to_f32() + SWITCH_PAD + SWITCH_FOOT
+            assert cols >= 1 && rows >= 1 && tile >= 150.0 && tile <= 400.0 && w <= wide && h <= high
+        }
     }
+}
+test "no lonely last row in Alt+Tab" {
+    for (n, c, r) in [(1u64, 1u64, 1u64), (2, 2, 1), (4, 4, 1), (5, 5, 1), (6, 3, 2), (8, 4, 2), (9, 5, 2), (12, 4, 3)] {
+        let (cols, rows, _) = switch_grid(n, 2560.0, 1440.0)
+        assert cols == c && rows == r
+    }
+}
+test "where the keys of Alt+Tab lead" {
+    assert switch_walk(7, 4, 6, 1u32) == 0 && switch_walk(7, 4, 0, 2u32) == 6 && switch_walk(7, 4, 2, 1u32) == 3
+    assert switch_walk(7, 4, 1, 4u32) == 5 && switch_walk(7, 4, 3, 4u32) == 6 && switch_walk(7, 4, 5, 4u32) == 1 && switch_walk(7, 4, 2, 3u32) == 6 && switch_walk(7, 4, 4, 3u32) == 0
+    assert switch_walk(3, 4, 1, 4u32) == 1 && switch_walk(0, 4, 0, 1u32) == 0 && switch_walk(3, 4, 99, 1u32) == 0 && switch_walk(1, 1, 0, 2u32) == 0
+}
+test "which rows of Alt+Tab show" {
+    assert switch_top(3, 5, 2, 1) == 0 && switch_top(9, 3, 0, 4) == 0 && switch_top(9, 3, 3, 0) == 1 && switch_top(9, 3, 8, 0) == 6 && switch_top(9, 3, 5, 4) == 4 && switch_top(5, 3, 4, 9) == 2 && switch_top(5, 0, 4, 1) == 0
 }
 test "every window fills the same room" {
     for (w, h) in [(3440.0f32, 1392.0f32), (1720.0, 1392.0), (500.0, 900.0), (800.0, 500.0), (150.0, 90.0)] {
-        let (x, y, pw, ph) = switch_part(w, h, 992.0, 558.0)
-        assert x >= 0.0 && y >= 0.0 && x + pw <= w + 0.1 && y + ph <= h + 0.1 && std.f32.abs(pw / ph - 992.0 / 558.0) < 0.01
+        let (x, y, pw, ph) = window_part(w, h, 284.0, 177.0)
+        assert x >= 0.0 && y >= 0.0 && x + pw <= w + 0.1 && y + ph <= h + 0.1 && std.f32.abs(pw / ph - 284.0 / 177.0) < 0.01
         assert x <= 4.0 && y <= 4.0 && (pw >= w - 8.1 || ph >= h - 8.1)
     }
 }
 test "the app is not named twice" {
     assert switch_title("Inbox - Mail", "Mail") == "Inbox" && switch_title("Inbox — Mail", "Mail") == "Inbox" && switch_title("Mail", "Mail") == "Mail"
     assert switch_title("", "Mail") == "Mail" && switch_title("a - b", "") == "a - b" && switch_title(" - Mail", "Mail") == " - Mail"
-}
-test "where the keys lead" {
-    assert switch_after(7, 6, 1u32) == 0 && switch_after(7, 0, 2u32) == 6 && switch_after(7, 2, 1u32) == 3 && switch_after(1, 0, 2u32) == 0
-    assert switch_after(0, 0, 1u32) == 0 && switch_after(3, 99, 1u32) == 0
-}
-test "which part of the list shows" {
-    assert switch_first(5, 10, 4, 3) == 0 && switch_first(30, 10, 0, 7) == 0 && switch_first(30, 10, 9, 0) == 0
-    assert switch_first(30, 10, 10, 0) == 1 && switch_first(30, 10, 29, 0) == 20 && switch_first(12, 10, 5, 20) == 2 && switch_first(3, 0, 1, 1) == 0
-    let first: u64 = 0
-    let at: u64 = 0
-    for _ in 0..70u64 { at = switch_after(23, at, 1u32); first = switch_first(23, 9, at, first); assert at >= first && at < first + 9 && first <= 14 }
 }
 test "which windows are meant" {
     assert window_meant("", "Any", "app") && window_meant("inv exc", "Invoices 2026", "Excel") && !window_meant("inv word", "Invoices 2026", "Excel")

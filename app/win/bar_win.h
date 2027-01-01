@@ -75,6 +75,8 @@ void aorta_toast(const uint8_t *xml, size_t len, BarToast *out);
 typedef struct BarNote { uint32_t id, side, minutes, flags, count; char app[64], title[128], body[256], hint[64], labels[3][40]; } BarNote;
 void bar_notes_start(void);
 bool bar_notes_there(void);                       // Windows lets us read them
+bool bar_ear(const wchar_t *app, GUID *out);      // Who hears about its notifications, and telling them: ears_win.c
+bool bar_ear_tell(const GUID *class, const wchar_t *app, const wchar_t *args, const wchar_t *field, const wchar_t *text);
 void bar_hush(bool want);                         // Windows' own pop-ups, see hush_win.c
 void bar_hush_back(void);
 bool bar_hush_noted(void);
@@ -103,7 +105,7 @@ void bar_starts_look(void);
 uint32_t bar_bottom(void);
 
 // The settings, see settings.blood. Same order as the P_ constants in settings.blood.
-enum { P_BOTTOM, P_REPLACE, P_ROOM, P_HIDE, P_WIN, P_KEYS, P_MIDDLE, P_MUSIC, P_TRAY, P_CONTROLS, P_BELL, P_ICONS, P_H12, P_SECONDS, P_DATE, P_SUNDAY, P_ACCENT, P_SHADE, P_FOCUS, P_CLIPS, P_PEEK, P_CENTER, P_FAR, P_HOME, P_SIZE, P_NEWS, P_DRIVES, P_UPDATES, P_AI, P_CODEX, P_CLAUDE, P_AGY, P_VIBE, P_GROK, P_GO, P_T3, P_AI_EACH, P_WEATHER, P_UNITS, P_RECENT, P_VOICE, P_ALWAYS, P_TALK, P_SWITCH, P_TASKS, P_SHOT, P_F11, P_THEME, P_POPUPS, P_VAULT, P_BITWARDEN, P_PROTON, P_VAULT_LOCK, P_VAULT_HOW, P_SECRETS, P_MENUS, P_GIT, P_N };
+enum { P_BOTTOM, P_REPLACE, P_ROOM, P_HIDE, P_WIN, P_KEYS, P_MIDDLE, P_MUSIC, P_TRAY, P_CONTROLS, P_BELL, P_ICONS, P_H12, P_SECONDS, P_DATE, P_SUNDAY, P_ACCENT, P_SHADE, P_FOCUS, P_CLIPS, P_PEEK, P_CENTER, P_FAR, P_HOME, P_SIZE, P_NEWS, P_DRIVES, P_UPDATES, P_AI, P_CODEX, P_CLAUDE, P_AGY, P_VIBE, P_GROK, P_GO, P_T3, P_AI_EACH, P_WEATHER, P_UNITS, P_RECENT, P_VOICE, P_ALWAYS, P_TALK, P_SWITCH, P_TASKS, P_SHOT, P_F11, P_THEME, P_POPUPS, P_VAULT, P_BITWARDEN, P_PROTON, P_VAULT_LOCK, P_VAULT_HOW, P_SECRETS, P_MENUS, P_GIT, P_START_W, P_START_H, P_TOLD, P_RAN, P_N };
 uint32_t bar_pref(uint32_t i);
 int bar_room(void);                               // Points from the edge that belong to the bar.
 void bar_desk_prefs(void);                        // Settings have changed: put the bar and the taskbar where they say.
@@ -133,12 +135,14 @@ void bar_look(BarLook *l);
 bool bar_drag_begin(void);
 void bar_clip_give(const uint8_t *png, size_t len, const wchar_t *path); // In a test, instead of the clipboard
 
-// Alt+Tab. The keys, for `bar_switch_key`; from TAB_NEXT to TAB_DOWN as `tile_after` in switch.blood has them.
-enum { TAB_FIRST = 1, TAB_FIRST_BACK, TAB_NEXT, TAB_BACK, TAB_UP, TAB_DOWN, TAB_ERASE, TAB_CLOSE, TAB_CANCEL, TAB_COMMIT, TAB_TYPE, TAB_SHOT };
+// Alt+Tab. While it is open every key goes to `bar_switch_press`, and how it was pressed.
+enum { PRESS_SHIFT = 1, PRESS_CAPS = 2, PRESS_AGAIN = 4 };
 void bar_switch_prefs(bool on);
 bool bar_switch_ready(void);
 bool bar_switching(void);
-void bar_switch_key(uint32_t what, wchar_t c);
+void bar_switch_start(bool back);
+void bar_switch_press(DWORD vk, DWORD scan, uint32_t how);
+void bar_switch_letgo(void);
 bool bar_has_button(HWND h);                      // Whether a window belongs in the bar, and so in Alt+Tab
 // What the windows we paint by hand share (draw_win.c)
 typedef struct BarSheet { HDC dc; HBITMAP bitmap; HGDIOBJ old; uint32_t *px; int w, h; } BarSheet;
@@ -169,11 +173,11 @@ bool bar_menu_over(POINT p);
 bool bar_menu_key(UINT vk, bool down);
 uint8_t *bar_window_icon(HWND h, uint32_t *side, char name[96]); // The icon of its app, to be freed, and the name
 uint8_t *bar_window_big_icon(HWND h, uint32_t want, uint32_t *side); // From a thread with COM
-void aorta_switch_size(float wide, float high, float *size, size_t two);
-void aorta_switch_part(float w, float h, float wide, float high, float *out, size_t four);
+void aorta_switch_grid(uint64_t n, float wide, float high, float *out, size_t four);
+uint64_t aorta_switch_walk(uint64_t n, uint64_t cols, uint64_t at, uint32_t way);
+uint64_t aorta_switch_top(uint64_t rows, uint64_t room, uint64_t at, uint64_t top);
+void aorta_window_part(float w, float h, float wide, float high, float *out, size_t four);
 uint64_t aorta_switch_title(const uint8_t *title, size_t title_n, const uint8_t *app, size_t app_n, uint8_t *out, size_t cap);
-uint64_t aorta_switch_after(uint64_t n, uint64_t at, uint32_t way);
-uint64_t aorta_switch_first(uint64_t n, uint64_t room, uint64_t at, uint64_t first);
 uint32_t aorta_window_meant(const uint8_t *typed, size_t typed_n, const uint8_t *title, size_t title_n, const uint8_t *app, size_t app_n);
 
 // The bar out of sight: `bar_slide` says how far, 0 to 1. A panel, or a program that fills the screen, decides too.

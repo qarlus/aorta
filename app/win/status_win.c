@@ -612,6 +612,18 @@ static DWORD WINAPI buttons(void *arg) {
 
 // ---- The thread ----
 
+// A test never looks at what the user hears: AORTA_SONG is "title|artist" of a made-up song, with a made-up cover.
+static bool pretend(Song *s) {
+    wchar_t w[256];
+    DWORD n = bar_testing() ? GetEnvironmentVariableW(L"AORTA_SONG", w, 256) : 0;
+    if (!n || n >= 256) return false;
+    bar_utf8(w, s->title, sizeof s->title);
+    char *cut = strchr(s->title, '|');
+    if (cut) { *cut = 0; (void)strcpy_s(s->artist, sizeof s->artist, cut + 1); }
+    s->cover = malloc(COVER * COVER * 4);
+    for (int i = 0; s->cover && i < COVER * COVER; i++) { uint8_t *p = s->cover + i * 4; p[0] = (uint8_t)(90 + i % COVER); p[1] = (uint8_t)(40 + i / COVER); p[2] = 170; p[3] = 255; }
+    return true;
+}
 static DWORD WINAPI run(void *arg) {
     (void)arg;
     if (FAILED(RoInitialize(RO_INIT_MULTITHREADED))) return 1;
@@ -655,11 +667,11 @@ static DWORD WINAPI run(void *arg) {
         if (new_song) {
             old = song.cover;
             Song next = { 0 };
-            if (at.s) (void)read_song(at.s, &next);
+            if (at.s) (void)read_song(at.s, &next); else if (pretend(&next)) { s.playing = s.can_prev = s.can_next = 1; }
             song = next;
             s.has_media = song.title[0] != 0;
         }
-        if (what & (SESSION | SONG | PLAY)) read_play(at.s, &s);
+        if ((what & (SESSION | SONG | PLAY)) && (at.s || !bar_testing())) read_play(at.s, &s);
         if (at.s && (what & SEEK)) {
             __FIAsyncOperation_1_boolean *op = NULL;
             (void)at.s->lpVtbl->TryChangePlaybackPositionAsync(at.s, (INT64)g_want_seek * 10000LL, &op);
@@ -708,8 +720,8 @@ static DWORD WINAPI run(void *arg) {
             EventRegistrationToken t;
             if (net) (void)net->lpVtbl->add_NetworkStatusChanged(net, (void *)&moved, &t);
             what = NET;
-            media = open_media();
-            if (media) (void)InterlockedOr(&g_todo, SESSION);
+            media = bar_testing() ? NULL : open_media();
+            if (media || bar_testing()) (void)InterlockedOr(&g_todo, SESSION);
             continue;
         }
         while ((what = InterlockedExchange(&g_todo, 0)) == 0) {

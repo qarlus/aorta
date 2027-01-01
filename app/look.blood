@@ -63,7 +63,7 @@ fn dyed(px: Vec<u8>, light: bool) -> Vec<u8> {
 fn on_pen(s: State) -> ui.Color { if is_light(s) { snow(1.0) } else { coal() } }
 /// White and black whatever the look: on a picture, or on a colour.
 fn snow(a: f32) -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, a) }
-fn coal() -> ui.Color { ui.Color.srgb(12u8, 12u8, 14u8, 1.0) }
+fn coal() -> ui.Color { ui.Color.srgb(16u8, 16u8, 19u8, 1.0) }
 /// How bright a colour is, 0 to 1.
 fn bright(c: ui.Color) -> f32 { c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722 }
 /// For words on a button filled with `c`.
@@ -160,22 +160,38 @@ fn part(s: State, q: f32, i: u64, n: u64) -> f32 {
 // ---- What panels are made of ----
 
 /// Most panels are this wide. What can be pressed reaches to `BRIM` from the rim, words begin `INSET` further in.
-const SLIM: f32 = 304.0
-const BRIM: f32 = 6.0
+const SLIM: f32 = 332.0
+const BRIM: f32 = 10.0
 const INSET: f32 = 10.0
-const LINE: f32 = 32.0
+const LINE: f32 = 34.0
 const SLIM_IN: f32 = SLIM - 2.0 * BRIM
 /// Between two parts of a panel.
-const HAIR: f32 = 9.0
-const CAP: f32 = 24.0
+const HAIR: f32 = 11.0
+const CAP: f32 = 26.0
 
+/// Parts that belong together lie on a sheet, a little lighter than the panel.
+fn card_tone(s: State) -> ui.Color { tone(s, 27u8) }
+fn sheet_look(mut v: ui.View<Msg>, s: State, a: f32) -> ui.StyleId { v.style(ui.Style { opacity: a, radius: 16.0, corners: .Squircle, bg: .Some(card_tone(s)) }) }
+fn sheet(mut v: ui.View<Msg>, s: State, key: str, w: f32, h: f32, a: f32, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { w: .Fixed(w), h: .Fixed(h), pad: ui.Insets.all(12.0), style: sheet_look(mut v, s, a) }) { mut v => body(mut v) }
+}
+/// A button that is only words, and a sign if it has one.
+fn quiet_button(mut v: ui.View<Msg>, s: State, key: str, icon: str, text: str, move msg: Msg) {
+    let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(tone(s, 40u8)), pressed_bg: .Some(tone(s, 50u8)) })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: look }) { mut v =>
+        v.on_click(msg.clone())
+        v.describe_click_label(text)
+        if icon.len() > 0 { sign(mut v, "i", icon, 12.0, pen(s, 0.6)) }
+        line(mut v, "t", text, 12.0, ui.FACE_MEDIUM, pen(s, 0.7))
+    }
+}
 fn frame(mut v: ui.View<Msg>, key: str, w: f32, body: |mut ui.View<Msg>| -> ()) {
     v.col(key, ui.Box { w: .Fixed(w), pad: ui.Insets.all(BRIM) }) { mut v => body(mut v) }
 }
 /// The first line of a panel: its name, a word on how things are, and small buttons.
 fn head(mut v: ui.View<Msg>, s: State, name: str, more: str, w: f32, a: f32, end: |mut ui.View<Msg>| -> ()) {
     v.row("head", ui.Box { w: .Fixed(w), h: .Fixed(LINE), gap: 8.0, align: .Center, pad: ui.Insets { left: INSET, right: 2.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: a }) }) { mut v =>
-        line(mut v, "t", name, 12.5, ui.FACE_SEMIBOLD, pen(s, 1.0))
+        line(mut v, "t", name, 14.0, ui.FACE_SEMIBOLD, pen(s, 1.0))
         v.row("m", ui.Box { w: .Fill, h: .Fixed(LINE), align: .Center }) { mut v => if more.len() > 0 { line(mut v, "t", more, 11.5, 0u8, pen(s, 0.5)) } }
         v.row("end", ui.Box { w: .Hug, h: .Fixed(LINE), align: .Center }) { mut v => end(mut v) }
     }

@@ -101,3 +101,6 @@ test "what plays, and where" {
     assert title_parts("Criminal Minds | Disney+") == ("Criminal Minds", "Disney+")
     assert title_parts("Plain") == ("Plain", "")
 }
+
+/// "07"
+fn two(n: u64) -> str { if n < 10 { "0${n}" } else { "${n}" } }

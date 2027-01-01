@@ -1,118 +1,37 @@
-/// Home: what was copied on the left, a focus timer and what is to do on the right; the notifications in a second tab. And the calendar, behind the clock.
-/// The arrangement follows Smooth's (GPL-3.0): crates/shell/src/views/home.rs.
+/// Home: the week or the month with what there is to do on a day; music, the focus timer, this PC and what was copied last beside it. Tabs for all
+/// that was copied, for files (`files.blood`) and for notifications. And the calendar behind the clock.
+/// The arrangement began as Smooth's (GPL-3.0): crates/shell/src/views/home.rs.
 namespace aorta
 
-const HOME_W: f32 = 712.0
-/// Between the header and the foot, and in all.
-const BODY_H: f32 = 408.0
-const HOME_H: f32 = 2.0 * BRIM + 36.0 + BODY_H + 4.0 + 28.0
-const LEFT_W: f32 = 380.0
-const RIGHT_W: f32 = HOME_W - 2.0 * BRIM - 17.0 - LEFT_W
+const HOME_W: f32 = 720.0
+const HOME_IN: f32 = HOME_W - 2.0 * BRIM
+const HOME_HEAD: f32 = 42.0
+/// Below the header.
+const BODY_H: f32 = 440.0
+const HOME_H: f32 = 2.0 * BRIM + HOME_HEAD + BODY_H
 const TITLE_H: f32 = 28.0
-const FIELD_H: f32 = 34.0
-const LIST_H: f32 = BODY_H - TITLE_H - 4.0 - FIELD_H
-const TIMER_H: f32 = TITLE_H
-const TODO_H: f32 = LIST_H - TIMER_H
+const FIELD_H: f32 = 36.0
+/// The tabs of Home.
+const TAB_DAY: u64 = 0
+const TAB_NOTES: u64 = 1
+const TAB_SET: u64 = 2
+const TAB_CLIPS: u64 = 3
+const TAB_FILES: u64 = 4
 
 fn seek_id() -> ui.Id {
-    ui.Id.root().child("root").child("all").child("bar").child("home").child("island").child("panel").child("in").child("tab").child("body").child("left").child("seek")
+    ui.Id.root().child("root").child("all").child("bar").child("home").child("island").child("panel").child("in").child("tab").child("clips").child("seek")
 }
 
 // ---- Days ----
 
-/// A day as one number: 2026-12-28 is 20261228.
-fn day_number(y: i64, m: u64, d: u64) -> i64 { y * 10000 + m.to_i64() * 100 + d.to_i64() }
 fn today_of(s: State) -> i64 { day_number(s.now.year.to_i64(), s.now.month.to_u64(), s.now.day.to_u64()) }
-fn day_after(day: i64) -> i64 {
-    let y = day / 10000
-    let m = (day / 100 % 100).to_u64()
-    let d = (day % 100).to_u64()
-    if d < month_days(y.to_u64(), m) { day + 1 } else if m < 12 { day_number(y, m + 1, 1) } else { day_number(y + 1, 1, 1) }
-}
-fn day_before(day: i64) -> i64 {
-    let y = day / 10000
-    let m = (day / 100 % 100).to_u64()
-    if day % 100 > 1 { day - 1 } else if m > 1 { day_number(y, m - 1, month_days(y.to_u64(), m - 1)) } else { day_number(y - 1, 12, 31) }
-}
 fn chosen_day(s: State) -> i64 { if s.day == 0 { today_of(s) } else { s.day } }
-/// "Monday, 28 December"
-fn day_name(day: i64) -> str {
-    let m = (day / 100 % 100).to_u64()
-    let d = (day % 100).to_u64()
-    "${LONG_DAYS[weekday_of(day / 10000, m, d.to_i64())]}, ${d} ${MONTHS[(m + 11) % 12]}"
-}
 /// Minutes after midnight as the clock shows them.
 fn time_text(s: State, at: i64) -> str {
     let h = at / 60
     if has(s, P_H12) { "${(h + 11) % 12 + 1}:${two((at % 60).to_u64())} ${if h < 12 { "am" } else { "pm" }}" } else { "${two(h.to_u64())}:${two((at % 60).to_u64())}" }
 }
 
-/// "13:00", "9.30", "3pm", "3:30pm" or "15h" as minutes after midnight, or -1.
-fn time_of(word: str) -> i64 {
-    let t = std.bytes.of_str(word)
-    let (h, a) = digits(t, 0)
-    if a == 0 || a > 2 { return -1 }
-    let m: i64 = 0
-    let i = a
-    let sure = false
-    if i + 2 < t.len() && (t[i] == 58u8 || t[i] == 46u8) {
-        let (mm, b) = digits(t, i + 1)
-        if b != i + 3 || mm > 59 { return -1 }
-        m = mm
-        i = b
-        sure = true
-    }
-    let rest = word[i..word.len()]
-    if rest == "pm" || rest == "PM" { if h < 1 || h > 12 { return -1 }; return (h % 12 + 12) * 60 + m }
-    if rest == "am" || rest == "AM" { if h < 1 || h > 12 { return -1 }; return h % 12 * 60 + m }
-    if h > 23 || (rest == "h" && sure) || (rest.len() > 0 && rest != "h") || (rest.len() == 0 && !sure) { return -1 }
-    h * 60 + m
-}
-/// "lunch 13:00" on `day`: takes the time out of the words, and "tomorrow" too.
-fn event_of(text: str, day: i64, today: i64) -> Event {
-    let e = Event { day, at: -1, text: "" }
-    let t = std.bytes.of_str(text)
-    let i: u64 = 0
-    while i < t.len() {
-        while i < t.len() && t[i] == 32u8 { i += 1 }
-        let from = i
-        while i < t.len() && t[i] != 32u8 { i += 1 }
-        if i > from {
-            let word: str = text[from..i].clone()
-            let at = if e.at < 0 { time_of(word) } else { -1 }
-            if at >= 0 {
-                e.at = at
-                // "at 13:00" leaves no "at" behind.
-                if e.text.ends_with(" at") { e.text = e.text[0..e.text.len() - 3].clone() }
-            } else if word == "tomorrow" || word == "Tomorrow" { e.day = day_after(today) } else {
-                if e.text.len() > 0 { e.text.push(" ") }
-                e.text.push(word)
-            }
-        }
-    }
-    e
-}
-/// "2026-12-28 13:00 Lunch", or without the time for the whole day.
-fn read_event(l: str) -> Option<Event> {
-    let t = std.bytes.of_str(l)
-    if t.len() < 12 || t[4] != 45u8 || t[7] != 45u8 || t[10] != 32u8 { return .None }
-    let (y, a) = digits(t, 0)
-    let (m, b) = digits(t, 5)
-    let (d, c) = digits(t, 8)
-    if a != 4 || b != 7 || c != 10 || m < 1 || m > 12 || d < 1 || d > 31 { return .None }
-    let at: i64 = -1
-    let from: u64 = 11
-    if t.len() > 17 && t[13] == 58u8 && t[16] == 32u8 {
-        let (h, e) = digits(t, 11)
-        let (n, f) = digits(t, 14)
-        if e == 13 && f == 16 && h < 24 && n < 60 { at = h * 60 + n; from = 17 }
-    }
-    .Some(Event { day: y * 10000 + m * 100 + d, at, text: l[from..l.len()].trim().clone() })
-}
-fn write_event(e: Event) -> str {
-    let time = if e.at < 0 { "" } else { "${two((e.at / 60).to_u64())}:${two((e.at % 60).to_u64())} " }
-    "${e.day / 10000}-${two((e.day / 100 % 100).to_u64())}-${two((e.day % 100).to_u64())} ${time}${e.text}\r\n"
-}
 /// Keeps the calendar in order of time.
 fn add_event(mut s: State, move e: Event) {
     let i: u64 = 0
@@ -129,26 +48,11 @@ fn events_on(s: State, day: i64) -> u64 {
 
 // ---- The parts ----
 
-fn text_box(mut v: ui.View<Msg>, s: State, a: f32, full: bool) -> ui.StyleId { text_box_of(mut v, s, a, full, 34.0) }
+fn text_box(mut v: ui.View<Msg>, s: State, a: f32, full: bool) -> ui.StyleId { text_box_of(mut v, s, a, full, FIELD_H) }
 /// `h`: how tall the field is.
 fn text_box_of(mut v: ui.View<Msg>, s: State, a: f32, full: bool, h: f32) -> ui.StyleId {
     // Never quite invisible: what cannot be seen cannot take the keyboard.
-    v.style(ui.Style { opacity: std.num.max<f32>(a, 0.02), radius: 11.0, corners: .Squircle, bg: .Some(tone(s, 30u8)), hover_bg: .Some(tone(s, 38u8)), pressed_bg: .Some(tone(s, 38u8)), color: .Some(pen(s, if full { 0.97 } else { 0.5 })), font: ui.Font.sized(12.5, 0u8), pad: ui.Insets.xy(INSET, (h - 18.0) / 2.0) })
-}
-
-fn timer_row(mut v: ui.View<Msg>, s: State, w: f32, a: f32) {
-    let run = s.ends != 0
-    v.row("timer", ui.Box { w: .Fixed(w), h: .Fixed(TIMER_H), gap: 8.0, align: .Center, pad: ui.Insets { left: INSET, right: 4.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: a }) }) { mut v =>
-        ring(mut v, "r", 18.0, 3.0, s.left.to_f32() / s.whole.to_f32(), orange(s))
-        line(mut v, "n", countdown(s), 14.0, ui.FACE_SEMIBOLD, pen(s, 1.0))
-        line(mut v, "s", if run { "Focus" } else if s.left != s.whole { "Paused" } else { "Focus timer" }, 11.5, 0u8, pen(s, 0.5))
-        v.space()
-        if s.left == s.whole && !run {
-            mini(mut v, s, "less", "minus", "Five minutes less", .TimerAdd { minutes: -5 })
-            mini(mut v, s, "add", "plus", "Five minutes more", .TimerAdd { minutes: 5 })
-        } else { mini(mut v, s, "again", "arrow.counterclockwise", "Start over", .TimerReset) }
-        glyph_in(mut v, s, "go", if run { "pause.fill" } else { "play.fill" }, "Start or pause the timer", 28.0, 13.0, 1.0, orange(s), .TimerRun)
-    }
+    v.style(ui.Style { opacity: std.num.max<f32>(a, 0.02), radius: 11.0, corners: .Squircle, bg: .Some(tone(s, 32u8)), hover_bg: .Some(tone(s, 38u8)), pressed_bg: .Some(tone(s, 38u8)), color: .Some(pen(s, if full { 0.97 } else { 0.5 })), font: ui.Font.sized(12.5, 0u8), pad: ui.Insets.xy(INSET, (h - 18.0) / 2.0) })
 }
 
 /// What a list is of, and how many wait in it.
@@ -164,86 +68,6 @@ fn nothing(mut v: ui.View<Msg>, s: State, icon: str, what: str, more: str, w: f3
         sign(mut v, "i", icon, 20.0, pen(s, 0.25))
         line(mut v, "a", what, 12.5, ui.FACE_SEMIBOLD, pen(s, 0.7))
         line(mut v, "b", more, 11.5, 0u8, pen(s, 0.42))
-    }
-}
-
-const CLIP_ROW: f32 = 34.0
-fn clip_row(mut v: ui.View<Msg>, s: State, i: u64) {
-    let c = s.clips[i].info
-    let id = c.id
-    let on = s.clip_paste && i == s.clip_at
-    let row = v.id_at("clip", id.to_u64())
-    let over = v.hover_within(row)
-    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(if on { tone(s, 52u8) } else if over { tone(s, 34u8) } else { ui.Color.clear() }), pressed_bg: .Some(tone(s, 46u8)) })
-    v.row_at("clip", id.to_u64(), ui.Box { w: .Fixed(LEFT_W), h: .Fixed(CLIP_ROW), gap: 9.0, align: .Center, pad: ui.Insets { left: INSET - 2.0, right: 4.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
-        // A picture is on the clipboard already: a press has the card show it. After Win+V it goes where the user was.
-        let look = c.kind == 3u32 && !s.clip_paste
-        let press: Msg = if look { .Clip { id, what: 5u32 } } else { .ClipUse { id } }
-        v.on_click(press.clone())
-        if c.kind != 1u32 { hand_out(mut v, s, .ClipDrag { id }, press.clone()) }
-        v.describe_click_label(if look { "Look at it, or drag it into a program: ${s.clips[i].text}" } else { "Copy: ${s.clips[i].text}" })
-        if !s.clips[i].image.is_none() { v.row("p", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), style: v.style(ui.Style { radius: 6.0, clip_children: true }) }) { mut v => v.image("i", ui.Size { w: 26.0, h: 26.0 }, s.clips[i].image) } } else {
-            v.row("i", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center }) { mut v => sign(mut v, "s", if c.kind == 2u32 { "folder" } else { "doc.on.doc" }, 13.0, pen(s, 0.5)) }
-        }
-        v.row("t", ui.Box { w: .Fixed(LEFT_W - 12.0 - 26.0 - 38.0 - 24.0 - 26.0 - 45.0) }) { mut v => line(mut v, "l", s.clips[i].text, 12.5, 0u8, pen(s, 0.95)) }
-        v.space()
-        v.row("w", ui.Box { w: .Fixed(38.0), justify: .End }) { mut v => line(mut v, "l", ago(c.minutes), 11.0, 0u8, pen(s, 0.4)) }
-        glyph_in(mut v, s, "pin", if c.pinned != 0u32 { "pin.fill" } else { "pin" }, if c.pinned != 0u32 { "Unpin" } else { "Keep it" }, 24.0, 11.0, if c.pinned != 0u32 { 1.0 } else { 0.45 }, if c.pinned != 0u32 { accent(s) } else { pen(s, 1.0) }, .Clip { id, what: 2u32 })
-        remove(mut v, s, over || on, .Clip { id, what: 3u32 })
-    }
-}
-
-fn copied(mut v: ui.View<Msg>, s: State, a: f32) {
-    let fade = v.style(ui.Style { opacity: a })
-    v.col("copied", ui.Box { w: .Fixed(LEFT_W), h: .Fixed(LIST_H), style: fade }) { mut v =>
-        if s.clips.len() == 0 {
-            if s.clip_query.len() > 0 { nothing(mut v, s, "doc.on.doc", "Not found", "Nothing you copied has that in it", LEFT_W, LIST_H) } else { nothing(mut v, s, "doc.on.doc", "Nothing here yet", "What you copy waits here for you", LEFT_W, LIST_H) }
-        } else {
-            v.scroll("list", ui.Box { w: .Fixed(LEFT_W), h: .Fixed(LIST_H) }) { mut v => for i in 0..s.clips.len() { clip_row(mut v, s, i) } }
-        }
-    }
-}
-
-fn todo(mut v: ui.View<Msg>, s: State, w: f32, a: f32) {
-    let fade = v.style(ui.Style { opacity: a })
-    v.col("todo", ui.Box { w: .Fixed(w), h: .Fixed(TODO_H), style: fade }) { mut v =>
-        if s.todo.len() == 0 { nothing(mut v, s, "checkmark", "All done", "Write down what you must not forget", w, TODO_H) } else {
-            v.scroll("list", ui.Box { w: .Fixed(w), h: .Fixed(TODO_H) }) { mut v =>
-                let theirs = s.todo.any({ t => t.from.len() > 0 })
-                for i in 0..s.todo.len() {
-                    let t = s.todo[i]
-                    let done = t.done
-                    if theirs && (i == 0 || s.todo[i - 1].from != t.from) {
-                        v.row_at("of", i, ui.Box { w: .Fixed(w), h: .Fixed(if i == 0 { 22.0 } else { 28.0 }), align: .End, pad: ui.Insets { left: 9.0, right: 9.0, top: 0.0, bottom: 5.0 } }) { mut v => v.row("t", ui.Box { w: .Fixed(w - 18.0) }) { mut v => line(mut v, "t", if t.from.len() > 0 { t.place } else { "Your own" }, 11.5, ui.FACE_SEMIBOLD, if t.from.len() > 0 { accent(s) } else { pen(s, 0.5) }) } }
-                    }
-                    let row = v.id_at("item", i)
-                    let over = v.hover_within(row)
-                    let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(if over { tone(s, 34u8) } else { ui.Color.clear() }), pressed_bg: .Some(tone(s, 46u8)) })
-                    let room = w - 96.0
-                    // What a thread asks for may take as many lines as it needs.
-                    let long = t.from.len() > 0 && v.measure_text(t.text, ui.Font.sized(12.5, 0u8)) > room
-                    v.row_at("item", i, ui.Box { w: .Fixed(w), h: if long { .Hug } else { .Fixed(32.0) }, gap: 10.0, align: .Center, pad: ui.Insets { left: 9.0, right: 6.0, top: if long { 7.0 } else { 0.0 }, bottom: if long { 7.0 } else { 0.0 } }, style: look }) { mut v =>
-                        v.on_click(if t.from.len() > 0 { Msg.TodoGo { ix: i } } else { Msg.TodoDone { ix: i } })
-                        v.describe_click_label(if t.from.len() > 0 { "Open the thread: ${t.text}" } else { t.text })
-                        let dot = v.style(ui.Style { corners: .Circle, bg: .Some(if done { accent(s) } else { ui.Color.clear() }), hover_bg: .Some(if done { accent(s) } else { pen(s, 0.2) }), border_w: if done { 0.0 } else { 1.5 }, border: .Some(pen(s, 0.45)) })
-                        v.row("dot", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, justify: .Center, style: dot }) { mut v =>
-                            v.on_click(.TodoDone { ix: i })
-                            v.describe_click_label(if done { "To do again" } else { "Done" })
-                            if done { sign(mut v, "c", "checkmark", 9.0, on_pen(s)) }
-                        }
-                        v.row("t", ui.Box { w: .Fixed(room) }) { mut v =>
-                            let color = pen(s, if done { 0.4 } else { 0.95 })
-                            if long {
-                                let st = text_style(mut v, 12.5, 0u8, color)
-                                v.text_box("t", t.text, .Fixed(room), .Hug, st)
-                            } else { line(mut v, "t", t.text, 12.5, 0u8, color) }
-                        }
-                        v.space()
-                        remove(mut v, s, over, .TodoDrop { ix: i })
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -339,131 +163,6 @@ fn plan(mut v: ui.View<Msg>, s: State, a: f32) {
     }
 }
 
-/// "Memory 50%", with a ring that says the same.
-fn share(mut v: ui.View<Msg>, s: State, key: str, used: f32, all: f32, color: ui.Color, text: str) {
-    v.row(key, ui.Box { w: .Hug, h: .Fixed(24.0), gap: 7.0, align: .Center }) { mut v =>
-        ring(mut v, "r", 14.0, 2.5, used / std.num.max<f32>(all, 0.01), color)
-        line(mut v, "t", text, 11.5, 0u8, pen(s, 0.5))
-    }
-}
-
-fn home_tab(mut v: ui.View<Msg>, s: State, key: str, text: str, more: str, to: u64) {
-    let on = s.home_tab == to
-    let look = pick_look(mut v, s, on, false)
-    v.row(key, ui.Box { w: .Hug, h: .Fixed(26.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
-        v.on_click(.HomeTab { to })
-        v.describe_click_label(text)
-        line(mut v, "t", text, 12.0, ui.FACE_MEDIUM, pen(s, if on { 1.0 } else { 0.6 }))
-        if more.len() > 0 { line(mut v, "n", more, 11.5, ui.FACE_SEMIBOLD, if s.unseen > 0 { orange(s) } else { pen(s, 0.45) }) }
-    }
-}
-
-/// The cog behind the tabs: the settings, and back.
-fn home_cog(mut v: ui.View<Msg>, s: State) {
-    let on = s.home_tab == 2
-    let look = pick_look(mut v, s, on, false)
-    v.row("cog", ui.Box { w: .Fixed(30.0), h: .Fixed(26.0), align: .Center, justify: .Center, style: look }) { mut v =>
-        v.on_click(.HomeTab { to: if on { 0 } else { 2 } })
-        v.describe_click_label("Aorta settings")
-        // A newer Aorta is there.
-        sign(mut v, "i", "gear", 13.0, if (has_update(s) || s.ended.is_some()) && !on { orange(s) } else { pen(s, if on { 1.0 } else { 0.65 }) })
-    }
-}
-
-fn home_panel(mut v: ui.View<Msg>, s: State, q: f32) {
-    let w = HOME_W - 2.0 * BRIM
-    let clips = has(s, P_CLIPS)
-    let notes = has(s, P_BELL)
-    let first = s.home_tab == 0 || (s.home_tab == 1 && !notes)
-    // What a tab holds fades in where the last one was. On the way in from the bar its parts already do that.
-    let fresh: f32 = 1.0
-    for i in 0..3u64 {
-        let at = v.spring("home.tab${i}", if s.home_tab == i { 0.03 } else { 0.0 }, motion.REFLOW) / 0.03
-        if s.home_tab == i && q > 0.99 { fresh = std.num.max<f32>(ui.clamp01(at), 0.05) }
-    }
-    let high = if s.home_tab == 2 { SET_H } else { BODY_H }
-    // Without the history the rest has the room to itself.
-    let right = if clips { RIGHT_W } else { w }
-    v.col("in", ui.Box { w: .Fixed(HOME_W), pad: ui.Insets.all(BRIM) }) { mut v =>
-        v.row("head", ui.Box { w: .Fixed(w), h: .Fixed(36.0), align: .Center, pad: ui.Insets { left: INSET, right: 2.0, top: 0.0, bottom: 4.0 }, style: v.style(ui.Style { opacity: part(s, q, 0, 4) }) }) { mut v =>
-            if s.home_tab == 2 {
-                // The name of the page stands above what is on it, so the page itself has all the room.
-                v.row("g", ui.Box { w: .Fixed(PAGES_W + 17.0 + 12.0 - INSET) }) { mut v => line(mut v, "t", "Settings", 14.0, ui.FACE_SEMIBOLD, pen(s, 1.0)) }
-                line(mut v, "p", PAGES[s.page], 14.0, ui.FACE_SEMIBOLD, pen(s, 1.0))
-            } else { line(mut v, "g", hello(s), 14.0, ui.FACE_SEMIBOLD, pen(s, 1.0)) }
-            v.space()
-            v.row("tabs", ui.Box { w: .Hug, h: .Fixed(26.0), gap: 2.0 }) { mut v =>
-                home_tab(mut v, s, "first", "Overview", "", 0)
-                if notes { home_tab(mut v, s, "notes", "Notifications", if s.notes.len() > 0 { note_count(s) } else { "" }, 1) }
-                home_cog(mut v, s)
-            }
-        }
-        v.col("tab", ui.Box { w: .Fixed(w), h: .Fixed(high), style: v.style(ui.Style { opacity: fresh }) }) { mut v => if s.home_tab == 2 { settings_body(mut v, s, w, high, part(s, q, 1, 4)) } else if !first { notes_list(mut v, s, w, high, part(s, q, 1, 4)) } else { v.row("body", ui.Box { w: .Fixed(w) }) { mut v =>
-            if clips {
-                let a = part(s, q, 1, 4)
-                v.col("left", ui.Box { w: .Fixed(LEFT_W) }) { mut v =>
-                    v.row("top", ui.Box { w: .Fixed(LEFT_W), h: .Fixed(TITLE_H), align: .Center }) { mut v =>
-                        title(mut v, s, "name", "Clipboard", "", LEFT_W - 150.0, a)
-                        v.space()
-                        // The way back to those that were taken lately.
-                        if s.shots.len() > 0 {
-                            let look = v.style(ui.Style { opacity: a, radius: 9.0, corners: .Squircle, hover_bg: .Some(tone(s, 38u8)) })
-                            v.row("shots", ui.Box { w: .Hug, h: .Fixed(26.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
-                                v.on_click(.Show { panel: .Shot })
-                                v.describe_click_label("The last screenshots")
-                                sign(mut v, "i", "camera.viewfinder", 12.0, pen(s, 0.8))
-                                line(mut v, "t", if s.shots.len() == 1 { "1 screenshot" } else { "${s.shots.len()} screenshots" }, 11.5, ui.FACE_MEDIUM, pen(s, 0.85))
-                            }
-                        }
-                    }
-                    copied(mut v, s, a)
-                    v.spacer("s", .Fill, .Fixed(4.0))
-                    let look = text_box(mut v, s, a, s.clip_query.len() > 0)
-                    v.field("seek", "Search what you copied", s.clip_query, ui.FieldSpec { w: .Fixed(LEFT_W), h: .Fixed(FIELD_H), style: look }) { move text => .ClipFind { text: move text } }
-                    v.on_key(.Enter, ui.Mods {}, .ClipRun)
-                    v.on_key(.Down, ui.Mods {}, .ClipMove { by: 1 })
-                    v.on_key(.Up, ui.Mods {}, .ClipMove { by: -1 })
-                }
-                hair_up(mut v, s, BODY_H)
-            }
-            v.col("right", ui.Box { w: .Fixed(right) }) { mut v =>
-                timer_row(mut v, s, right, part(s, q, 1, 4))
-                let a = part(s, q, 2, 4)
-                let open: u64 = 0
-                for t in s.todo { if !t.done { open += 1 } }
-                title(mut v, s, "name", "To do", if open > 0 { "${open}" } else { "" }, right, a)
-                todo(mut v, s, right, a)
-                v.spacer("s", .Fill, .Fixed(4.0))
-                let look = text_box(mut v, s, a, s.draft.len() > 0)
-                v.field("new", "Add something to do", s.draft, ui.FieldSpec { w: .Fixed(right), h: .Fixed(FIELD_H), style: look }) { move text => .Draft { text: move text } }
-                v.on_key(.Enter, ui.Mods {}, .TodoAdd)
-            }
-        } } }
-        if s.home_tab == 2 { return }
-        v.row("foot", ui.Box { w: .Fixed(w), h: .Fixed(32.0), gap: 12.0, align: .End, pad: ui.Insets { left: 2.0, right: 2.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: part(s, q, 3, 4) }) }) { mut v =>
-            // How full the memory is leads to what fills it.
-            let to = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(tone(s, 34u8)), pressed_bg: .Some(tone(s, 46u8)) })
-            v.row("tasks", ui.Box { w: .Hug, h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: to }) { mut v =>
-                v.on_click(.ManOpen)
-                v.describe_click_label("Task manager")
-                share(mut v, s, "mem", s.shares[0], s.shares[1], accent(s), "${std.f32.round(100.0 * s.shares[0] / std.num.max<f32>(s.shares[1], 0.01)).to_u32()}% of memory used")
-            }
-            share(mut v, s, "disk", s.shares[2], s.shares[3], green(s), "${std.f32.round(s.shares[3] - s.shares[2]).to_u32()} GB free on C:")
-            v.space()
-            let wipe = if first { clips && s.clips.len() > 0 && s.clip_query.len() == 0 } else { s.home_tab == 1 && s.notes.len() > 0 }
-            if wipe {
-                let what = if first { "Clear the clipboard" } else { "Clear all notifications" }
-                let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(tone(s, 34u8)) })
-                v.row("clear", ui.Box { w: .Hug, h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
-                    v.on_click(if first { .Clip { id: 0u32, what: 4u32 } } else { .Note { id: 0u32, what: 2u32 } })
-                    v.describe_click_label(what)
-                    line(mut v, "t", what, 11.5, 0u8, pen(s, 0.6))
-                }
-            }
-        }
-    }
-}
-
 /// Behind the clock: the time, the calendar, and what is planned.
 fn days_height(s: State) -> f32 { 2.0 * BRIM + 44.0 + rows_height(clocks(s).len()) + MONTH_H + HAIR + CAP + plan_height(s) + FIELD_H + 4.0 }
 fn days_panel(mut v: ui.View<Msg>, s: State, q: f32) {
@@ -482,5 +181,220 @@ fn days_panel(mut v: ui.View<Msg>, s: State, q: f32) {
         month(mut v, s, part(s, q, 1, 3))
         hair(mut v, s, "r", SLIM_IN)
         plan(mut v, s, part(s, q, 2, 3))
+    }
+}
+
+// ---- What was copied ----
+
+const CLIP_ROW: f32 = 36.0
+/// `small`: in the card of the first tab, where there is room for its words and nothing else.
+fn clip_row(mut v: ui.View<Msg>, s: State, i: u64, w: f32, small: bool) {
+    let c = s.clips[i].info
+    let id = c.id
+    let on = s.clip_paste && !small && i == s.clip_at
+    let row = v.id_at("clip", id.to_u64())
+    let over = v.hover_within(row)
+    let look = v.style(ui.Style { radius: 10.0, corners: .Squircle, bg: .Some(if on { tone(s, 52u8) } else if over { tone(s, 38u8) } else { ui.Color.clear() }), pressed_bg: .Some(tone(s, 48u8)) })
+    v.row_at("clip", id.to_u64(), ui.Box { w: .Fixed(w), h: .Fixed(if small { 32.0 } else { CLIP_ROW }), gap: 9.0, align: .Center, pad: ui.Insets { left: INSET - 4.0, right: 4.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
+        // A picture is on the clipboard already: a press has the card show it. After Win+V it goes where the user was.
+        let look = c.kind == 3u32 && !s.clip_paste
+        let press: Msg = if look { .Clip { id, what: 5u32 } } else { .ClipUse { id } }
+        v.on_click(press.clone())
+        if c.kind != 1u32 { hand_out(mut v, s, .ClipDrag { id }, press.clone()) }
+        v.describe_click_label(if look { "Look at it, or drag it into a program: ${s.clips[i].text}" } else { "Copy: ${s.clips[i].text}" })
+        if !s.clips[i].image.is_none() { v.row("p", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), style: v.style(ui.Style { radius: 6.0, clip_children: true }) }) { mut v => v.image("i", ui.Size { w: 26.0, h: 26.0 }, s.clips[i].image) } } else {
+            v.row("i", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center }) { mut v => sign(mut v, "s", if c.kind == 2u32 { "folder" } else { "doc.on.doc" }, 13.0, pen(s, 0.5)) }
+        }
+        v.row("t", ui.Box { w: .Fixed(w - 10.0 - 26.0 - 9.0 - (if small { 34.0 } else { 146.0 })) }) { mut v => line(mut v, "l", s.clips[i].text, 12.5, 0u8, pen(s, 0.92)) }
+        v.space()
+        if !small {
+            v.row("w", ui.Box { w: .Fixed(54.0), justify: .End }) { mut v => line(mut v, "l", ago(c.minutes), 11.5, 0u8, pen(s, 0.42)) }
+            glyph_in(mut v, s, "pin", if c.pinned != 0u32 { "pin.fill" } else { "pin" }, if c.pinned != 0u32 { "Unpin" } else { "Keep it" }, 26.0, 12.0, if c.pinned != 0u32 { 1.0 } else { 0.45 }, if c.pinned != 0u32 { accent(s) } else { pen(s, 1.0) }, .Clip { id, what: 2u32 })
+        }
+        remove(mut v, s, over || on, .Clip { id, what: 3u32 })
+    }
+}
+
+/// All of it, to look through.
+fn clips_tab(mut v: ui.View<Msg>, s: State, w: f32, h: f32, a: f32) {
+    let low: f32 = 32.0
+    v.col("clips", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        let look = text_box(mut v, s, a, s.clip_query.len() > 0)
+        v.field("seek", "Search what you copied", s.clip_query, ui.FieldSpec { w: .Fixed(w), h: .Fixed(FIELD_H), style: look }) { move text => .ClipFind { text: move text } }
+        v.on_key(.Enter, ui.Mods {}, .ClipRun)
+        v.on_key(.Down, ui.Mods {}, .ClipMove { by: 1 })
+        v.on_key(.Up, ui.Mods {}, .ClipMove { by: -1 })
+        v.spacer("s", .Fill, .Fixed(8.0))
+        let high = h - FIELD_H - 8.0 - low
+        v.col("list", ui.Box { w: .Fixed(w), h: .Fixed(high), style: v.style(ui.Style { opacity: a }) }) { mut v =>
+            if s.clips.len() == 0 {
+                if s.clip_query.len() > 0 { nothing(mut v, s, "doc.on.doc", "Not found", "Nothing you copied has that in it", w, high) } else { nothing(mut v, s, "doc.on.doc", "Nothing here yet", "What you copy waits here for you", w, high) }
+            } else { v.scroll("list", ui.Box { w: .Fixed(w), h: .Fixed(high) }) { mut v => for i in 0..s.clips.len() { clip_row(mut v, s, i, w, false) } } }
+        }
+        v.row("low", ui.Box { w: .Fixed(w), h: .Fixed(low), gap: 4.0, align: .End, style: v.style(ui.Style { opacity: a }) }) { mut v =>
+            line(mut v, "how", if s.clip_paste { "  Enter pastes it where you were" } else { "  A click copies it again" }, 11.5, 0u8, pen(s, 0.42))
+            v.space()
+            // The way back to those that were taken lately.
+            if s.shots.len() > 0 { quiet_button(mut v, s, "shots", "camera.viewfinder", if s.shots.len() == 1 { "1 screenshot" } else { "${s.shots.len()} screenshots" }, .Show { panel: .Shot }) }
+            if s.clips.len() > 0 && s.clip_query.len() == 0 { quiet_button(mut v, s, "clear", "trash", "Clear", .Clip { id: 0u32, what: 4u32 }) }
+        }
+    }
+}
+
+// ---- Beside the day ----
+
+const BESIDE_W: f32 = 272.0
+const MUSIC_H: f32 = 124.0
+const FOCUS_H: f32 = 68.0
+const HERE_H: f32 = 84.0
+/// There is something to hear, and it belongs in here.
+fn music_here(s: State) -> bool { s.sys.has_media != 0u32 && pref(s, P_MUSIC) == MUSIC_HOME }
+fn music_card(mut v: ui.View<Msg>, s: State, a: f32) {
+    sheet(mut v, s, "music", BESIDE_W, MUSIC_H, a) { mut v =>
+        let art: f32 = if s.cover.is_none() { 0.0 } else { 48.0 }
+        v.row("song", ui.Box { w: .Fill, h: .Fixed(48.0), gap: 12.0, align: .Center }) { mut v =>
+            if art > 0.0 { v.row("cover", ui.Box { w: .Fixed(art), h: .Fixed(art), style: v.style(ui.Style { radius: 10.0, corners: .Squircle, clip_children: true }) }) { mut v => v.image("i", ui.Size { w: art, h: art }, s.cover) } }
+            v.col("words", ui.Box { w: .Fixed(BESIDE_W - 24.0 - (if art > 0.0 { art + 12.0 } else { 0.0 })), gap: 1.0 }) { mut v =>
+                line(mut v, "t", s.title, 13.5, ui.FACE_SEMIBOLD, pen(s, 1.0))
+                if s.artist.len() > 0 { line(mut v, "a", s.artist, 12.0, 0u8, pen(s, 0.55)) }
+            }
+        }
+        v.row("at", ui.Box { w: .Fill, h: .Fixed(18.0), align: .Center }) { mut v => if s.song[1] > 0.0 { song_bar(mut v, s, BESIDE_W - 24.0) } }
+        v.row("keys", ui.Box { w: .Fill, h: .Fixed(34.0), align: .Center }) { mut v =>
+            song_time(mut v, s, "past", s.song[0], false)
+            v.space()
+            song_keys(mut v, s)
+            v.space()
+            song_time(mut v, s, "whole", s.song[1], true)
+        }
+    }
+}
+fn focus_card(mut v: ui.View<Msg>, s: State, a: f32) {
+    let run = s.ends != 0
+    sheet(mut v, s, "focus", BESIDE_W, FOCUS_H, a) { mut v =>
+        v.row("r", ui.Box { w: .Fill, h: .Fill, gap: 12.0, align: .Center }) { mut v =>
+            ring(mut v, "r", 42.0, 4.5, s.left.to_f32() / s.whole.to_f32(), orange(s))
+            v.col("t", ui.Box { w: .Hug }) { mut v =>
+                line(mut v, "n", countdown(s), 18.0, ui.FACE_SEMIBOLD, pen(s, 1.0))
+                line(mut v, "s", if run { "Focus" } else if s.left != s.whole { "Paused" } else { "Focus timer" }, 11.5, 0u8, pen(s, 0.5))
+            }
+            v.space()
+            v.row("b", ui.Box { w: .Hug, align: .Center, gap: 2.0 }) { mut v =>
+                if s.left == s.whole && !run {
+                    mini(mut v, s, "less", "minus", "Five minutes less", .TimerAdd { minutes: -5 })
+                    mini(mut v, s, "add", "plus", "Five minutes more", .TimerAdd { minutes: 5 })
+                } else { mini(mut v, s, "again", "arrow.counterclockwise", "Start over", .TimerReset) }
+                round(mut v, s, "go", if run { "pause.fill" } else { "play.fill" }, if run { "Pause the timer" } else { "Start the timer" }, 32.0, 13.0, orange(s), .TimerRun)
+            }
+        }
+    }
+}
+/// How full something is: its name, a bar and a word. Leads somewhere.
+fn level_row(mut v: ui.View<Msg>, s: State, key: str, name: str, used: f32, all: f32, color: ui.Color, text: str, label: str, move msg: Msg) {
+    let level = used / std.num.max<f32>(all, 0.01)
+    let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(tone(s, 38u8)), pressed_bg: .Some(tone(s, 48u8)) })
+    v.row(key, ui.Box { w: .Fixed(BESIDE_W - 12.0), h: .Fixed(30.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: look }) { mut v =>
+        v.on_click(msg.clone())
+        v.describe_click_label(label)
+        v.row("n", ui.Box { w: .Fixed(56.0) }) { mut v => line(mut v, "t", name, 12.0, ui.FACE_MEDIUM, pen(s, 0.85)) }
+        gauge_bar(mut v, s, "g", level, BESIDE_W - 12.0 - 16.0 - 56.0 - 20.0 - 72.0, if level > 0.9 { orange(s) } else { color })
+        v.row("w", ui.Box { w: .Fixed(72.0), justify: .End }) { mut v => line(mut v, "t", text, 11.5, 0u8, pen(s, 0.5)) }
+    }
+}
+fn here_card(mut v: ui.View<Msg>, s: State, a: f32) {
+    v.col("here", ui.Box { w: .Fixed(BESIDE_W), h: .Fixed(HERE_H), justify: .Center, pad: ui.Insets.xy(6.0, 0.0), style: sheet_look(mut v, s, a) }) { mut v =>
+        level_row(mut v, s, "mem", "Memory", s.shares[0], s.shares[1], accent(s), "${std.f32.round(100.0 * s.shares[0] / std.num.max<f32>(s.shares[1], 0.01)).to_u32()}% used", "Task manager", .ManOpen)
+        level_row(mut v, s, "disk", "Drive C", s.shares[2], s.shares[3], green(s), "${std.f32.round(s.shares[3] - s.shares[2]).to_u32()} GB free", "Clean up", .FilesShow { part: FILES_CLEAN })
+    }
+}
+fn lately_card(mut v: ui.View<Msg>, s: State, h: f32, a: f32) {
+    v.col("lately", ui.Box { w: .Fixed(BESIDE_W), h: .Fixed(h), pad: ui.Insets.all(6.0), style: sheet_look(mut v, s, a) }) { mut v =>
+        let more = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(tone(s, 38u8)) })
+        v.row("top", ui.Box { w: .Fixed(BESIDE_W - 12.0), h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: more }) { mut v =>
+            v.on_click(.HomeTab { to: TAB_CLIPS })
+            v.describe_click_label("All you copied")
+            line(mut v, "t", "Clipboard", 12.5, ui.FACE_SEMIBOLD, pen(s, 0.95))
+            v.space()
+            sign(mut v, "i", "chevron.right", 8.0, pen(s, 0.4))
+        }
+        let rows = ((h - 12.0 - 28.0) / 32.0).to_u64()
+        if s.clips.len() == 0 { nothing(mut v, s, "doc.on.doc", "Nothing copied yet", "It waits here for you", BESIDE_W - 12.0, h - 40.0) }
+        for i in 0..std.num.min<u64>(rows, s.clips.len()) { clip_row(mut v, s, i, BESIDE_W - 12.0, true) }
+    }
+}
+fn side(mut v: ui.View<Msg>, s: State, q: f32) {
+    v.col("side", ui.Box { w: .Fixed(BESIDE_W), h: .Fixed(BODY_H), gap: 8.0 }) { mut v =>
+        let left = BODY_H - FOCUS_H - 8.0 - HERE_H - 8.0
+        if music_here(s) { music_card(mut v, s, part(s, q, 1, 4)); left -= MUSIC_H + 8.0 }
+        focus_card(mut v, s, part(s, q, 1, 4))
+        if has(s, P_CLIPS) { lately_card(mut v, s, left, part(s, q, 2, 4)) }
+        here_card(mut v, s, part(s, q, 3, 4))
+    }
+}
+
+// ---- The panel ----
+
+fn home_tab(mut v: ui.View<Msg>, s: State, key: str, text: str, more: str, to: u64) {
+    let on = s.home_tab == to
+    let look = pick_look(mut v, s, on, false)
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: look }) { mut v =>
+        v.on_click(.HomeTab { to })
+        v.describe_click_label(text)
+        line(mut v, "t", text, 12.5, ui.FACE_MEDIUM, pen(s, if on { 1.0 } else { 0.6 }))
+        if more.len() > 0 { line(mut v, "n", more, 11.5, ui.FACE_SEMIBOLD, if s.unseen > 0 { orange(s) } else { pen(s, 0.45) }) }
+    }
+}
+
+/// The cog behind the tabs: the settings, and back.
+fn home_cog(mut v: ui.View<Msg>, s: State) {
+    let on = s.home_tab == TAB_SET
+    let look = pick_look(mut v, s, on, false)
+    v.row("cog", ui.Box { w: .Fixed(32.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: look }) { mut v =>
+        v.on_click(.HomeTab { to: if on { TAB_DAY } else { TAB_SET } })
+        v.describe_click_label("Aorta settings")
+        // A newer Aorta is there.
+        sign(mut v, "i", "gear", 14.0, if (has_update(s) || s.ended.is_some()) && !on { orange(s) } else { pen(s, if on { 1.0 } else { 0.65 }) })
+    }
+}
+
+fn home_panel(mut v: ui.View<Msg>, s: State, q: f32) {
+    let w = HOME_IN
+    // What a tab holds fades in where the last one was. On the way in from the bar its parts already do that.
+    let fresh: f32 = 1.0
+    for i in 0..5u64 {
+        let at = v.spring("home.tab${i}", if s.home_tab == i { 0.03 } else { 0.0 }, motion.REFLOW) / 0.03
+        if s.home_tab == i && q > 0.99 { fresh = std.num.max<f32>(ui.clamp01(at), 0.05) }
+    }
+    v.col("in", ui.Box { w: .Fixed(HOME_W), pad: ui.Insets.all(BRIM) }) { mut v =>
+        v.row("head", ui.Box { w: .Fixed(w), h: .Fixed(HOME_HEAD), align: .Center, pad: ui.Insets { left: 8.0, right: 0.0, top: 0.0, bottom: 10.0 }, style: v.style(ui.Style { opacity: part(s, q, 0, 4) }) }) { mut v =>
+            if s.home_tab == TAB_SET {
+                // The name of the page stands above what is on it, so the page itself has all the room.
+                v.row("g", ui.Box { w: .Fixed(PAGES_W + 17.0 + 12.0 - 8.0) }) { mut v => line(mut v, "t", "Settings", 16.0, ui.FACE_SEMIBOLD, pen(s, 1.0)) }
+                line(mut v, "p", PAGES[s.page], 16.0, ui.FACE_SEMIBOLD, pen(s, 1.0))
+            } else { line(mut v, "g", hello(s), 16.0, ui.FACE_SEMIBOLD, pen(s, 1.0)) }
+            v.space()
+            v.row("tabs", ui.Box { w: .Hug, h: .Fixed(28.0), gap: 2.0 }) { mut v =>
+                if s.home_tab != TAB_SET {
+                    home_tab(mut v, s, "first", "Day", "", TAB_DAY)
+                    if has(s, P_CLIPS) { home_tab(mut v, s, "clips", "Clipboard", "", TAB_CLIPS) }
+                    home_tab(mut v, s, "files", "Files", "", TAB_FILES)
+                    if has(s, P_BELL) { home_tab(mut v, s, "notes", "Notifications", if s.notes.len() > 0 { note_count(s) } else { "" }, TAB_NOTES) }
+                }
+                home_cog(mut v, s)
+            }
+        }
+        let a = part(s, q, 1, 4)
+        v.col("tab", ui.Box { w: .Fixed(w), h: .Fixed(BODY_H), style: v.style(ui.Style { opacity: fresh }) }) { mut v =>
+            if s.home_tab == TAB_SET { settings_body(mut v, s, w, BODY_H, a) } else if s.home_tab == TAB_CLIPS && has(s, P_CLIPS) { clips_tab(mut v, s, w, BODY_H, a) } else if s.home_tab == TAB_FILES { files_tab(mut v, s, w, BODY_H, a) } else if s.home_tab == TAB_NOTES && has(s, P_BELL) {
+                let some = s.notes.len() > 0
+                notes_list(mut v, s, w, if some { BODY_H - 32.0 } else { BODY_H }, a)
+                if some { v.row("low", ui.Box { w: .Fixed(w), h: .Fixed(32.0), align: .End }) { mut v => v.space(); quiet_button(mut v, s, "clear", "trash", "Clear all", .Note { id: 0u32, what: 2u32 }) } }
+            } else {
+                v.row("body", ui.Box { w: .Fixed(w), h: .Fixed(BODY_H), gap: 12.0 }) { mut v =>
+                    day_side(mut v, s, w - BESIDE_W - 12.0, q)
+                    side(mut v, s, q)
+                }
+            }
+        }
     }
 }

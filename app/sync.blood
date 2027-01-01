@@ -1,6 +1,5 @@
 namespace aorta
 
-fn two(n: u64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
 
 /// Minutes after midnight as the clock in the bar shows them.
 fn clock_words(s: State, at: i64) -> str {
@@ -50,6 +49,7 @@ fn look(mut s: State) needs { User32 } { let _ = look_tick(mut s) }
 
 /// What follows from the settings.
 fn use_prefs(mut s: State) {
+    if !s.sizing { s.start_size = [std.num.clamp<f32>(pref(s, P_START_W).to_f32(), START_LEAST[0], START_MOST[0]), std.num.clamp<f32>(pref(s, P_START_H).to_f32(), START_LEAST[1], START_MOST[1])] }
     s.bottom = has(s, P_BOTTOM)
     let whole = pref(s, P_FOCUS).to_u64() * 60000
     if whole != s.whole && s.ends == 0 && s.left == s.whole {
@@ -266,14 +266,18 @@ fn save(s: State) needs { Sys } {
 fn obey(mut s: State, w: Wish) -> (u32, str) needs { Sys, User32 } {
     if w.what == O_LIST {
         let out = ""
-        for i in 0..s.todo.len() { out.push("${if i > 0 { "\n" } else { "" }}${i + 1}. [${if s.todo[i].done { "x" } else { " " }}] ${s.todo[i].text}${if s.todo[i].place.len() > 0 { " (${s.todo[i].place})" } else { "" }}") }
+        for i in 0..s.todo.len() { out.push("${if i > 0 { "\n" } else { "" }}${i + 1}. [${if s.todo[i].done { "x" } else { " " }}] ${s.todo[i].text}${if s.todo[i].place.len() > 0 { " (${s.todo[i].place})" } else if s.todo[i].day != 0 && s.todo[i].day != today_of(s) { " (${day_code(s.todo[i].day)})" } else { "" }}") }
         return (0u32, if out.len() > 0 { out } else { "Nothing to do" })
     }
     if w.what == O_ADD {
         if s.todo.len() >= TODO_MOST { return (1u32, "The list is full") }
-        s.todo.push(Todo { text: w.text.clone(), done: false })
+        // "tomorrow" or "on friday" says when. A time stays in the words.
+        let day = today_of(s)
+        let e = event_of(w.text, day, day)
+        if e.at >= 0 || e.text.len() == 0 { e = Event { day, at: -1, text: w.text.clone() } }
+        s.todo.push(Todo { text: e.text.clone(), done: false, day: e.day })
         save(s)
-        return (0u32, "Added as ${s.todo.len()}: ${w.text}")
+        return (0u32, "Added as ${s.todo.len()}: ${e.text}${if e.day != day { " (${day_code(e.day)})" } else { "" }}")
     }
     if w.what == O_DONE || w.what == O_UNDO || w.what == O_REMOVE {
         let all: Vec<str> = []

@@ -58,6 +58,38 @@ pub fn aorta_release(text: [u8], mine: [u8], mut out: Release) -> u32 {
     1u32
 }
 
+/// "0.18.4" as one number, to compare and to keep. 0 for anything else.
+fn version_code(t: str) -> u32 {
+    let v = version_in(t) ?? return 0u32
+    if v[0] > 3999 || v[1] > 999 || v[2] > 999 { return 0u32 }
+    (v[0] * 1000000 + v[1] * 1000 + v[2]).to_u32()
+}
+
+/// What is new in a version: the lines of `CHANGELOG.md` below its name.
+pub struct Change { version: str, date: str, lines: Vec<str> }
+const CHANGES_MOST: u64 = 40
+/// "## 0.18.4 (2026-12-31)", and below it a line for each thing, that begins with "- ".
+fn changes_in(text: str) -> Vec<Change> {
+    let out: Vec<Change> = []
+    for raw in text.split("\n") {
+        let t = raw.trim()
+        if t.starts_with("## ") {
+            if out.len() >= CHANGES_MOST { return out }
+            let words = words_in(t[3..t.len()])
+            if words.len() == 0 || version_code(words[0]) == 0u32 { continue }
+            let day = if words.len() > 1 { day_in(words[1].replace("(", "").replace(")", "")) } else { 0 }
+            out.push(Change { version: words[0].clone(), date: if day > 0 { "${day % 100} ${MONTHS[(day / 100 % 100 - 1).to_u64()]} ${day / 10000}" } else { "" }, lines: [] })
+        } else if t.starts_with("- ") && out.len() > 0 { let last = out.len() - 1; out[last].lines.push(t[2..t.len()].trim().replace("*", "").replace("`", "")) }
+    }
+    out
+}
+test "what is new" {
+    let all = changes_in("# What's new\r\n\r\n- lost\r\n## 0.19.0 (2027-01-01)\r\n\r\n- One.\r\n- Two: **x**, *y* and `z`.\n\n## nonsense\n## 0.18.4\n- Three\n")
+    assert all.len() == 2 && all[0].version == "0.19.0" && all[0].date == "1 January 2027" && all[0].lines.len() == 2 && all[0].lines[0] == "One." && all[0].lines[1] == "Two: x, y and z."
+    assert all[1].date == "" && all[1].lines[0] == "Three" && changes_in("").len() == 0
+    assert version_code("0.18.4") == 18004u32 && version_code("1.0.0") > version_code("0.99.9") && version_code("x") == 0u32
+}
+
 const SUM: str = "00ff10a0b1c2d3e4f5061728394a5b6c7d8e9f00112233445566778899aabbcc"
 test "which version is newer" {
     let a = version_in("0.6.9") ?? [0i64; 3]

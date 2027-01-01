@@ -74,12 +74,21 @@ const P_SECRETS: u32 = 54
 const P_MENUS: u32 = 55
 /// The pill with what the user has done on GitHub.
 const P_GIT: u32 = 56
-const PREFS: u64 = 57
+/// How large the user has made Start, in points.
+const P_START_W: u32 = 57
+const P_START_H: u32 = 58
+/// The newest version the user was told of, and the one that ran last, as `version_code` has them.
+const P_TOLD: u32 = 59
+const P_RAN: u32 = 60
+const PREFS: u64 = 61
+/// `P_MUSIC`: what plays is not shown, stands in Home, or has a pill of its own.
+const MUSIC_HOME: u32 = 1
+const MUSIC_PILL: u32 = 2
 
 /// A setting: its name in the file, what it is at first, and the most it can be.
 struct Pref { name: str, first: u32, most: u32 }
 /// In the order of the constants above.
-const PREF: [Pref; 57] = [
+const PREF: [Pref; 61] = [
     Pref { name: "bar_at_bottom", first: 0u32, most: 1u32 },
     Pref { name: "hide_windows_taskbar", first: 1u32, most: 1u32 },
     Pref { name: "keep_windows_clear", first: 1u32, most: 1u32 },
@@ -87,7 +96,7 @@ const PREF: [Pref; 57] = [
     Pref { name: "windows_key", first: 1u32, most: 1u32 },
     Pref { name: "shortcuts", first: 1u32, most: 1u32 },
     Pref { name: "middle_click_closes", first: 0u32, most: 1u32 },
-    Pref { name: "show_music", first: 1u32, most: 1u32 },
+    Pref { name: "show_music", first: 1u32, most: 2u32 },
     Pref { name: "show_tray", first: 1u32, most: 1u32 },
     Pref { name: "show_controls", first: 1u32, most: 1u32 },
     Pref { name: "show_bell", first: 1u32, most: 1u32 },
@@ -137,11 +146,15 @@ const PREF: [Pref; 57] = [
     Pref { name: "passwords_bitwarden_secrets", first: 1u32, most: 1u32 },
     Pref { name: "right_click_menus", first: 0u32, most: 1u32 },
     Pref { name: "show_github", first: 1u32, most: 1u32 },
+    Pref { name: "start_width", first: 560u32, most: 1100u32 },
+    Pref { name: "start_height", first: 540u32, most: 740u32 },
+    Pref { name: "update_told", first: 0u32, most: 4000000000u32 },
+    Pref { name: "last_version", first: 0u32, most: 4000000000u32 },
 ]
 
 /// The settings in `text`: a line each, `name = number`. What isn't there, or makes no sense, is as it was at first.
-fn prefs_in(text: str) -> [u32; 57] {
-    let out: [u32; 57] = [0u32; 57]
+fn prefs_in(text: str) -> [u32; 61] {
+    let out: [u32; 61] = [0u32; 61]
     for i in 0..PREFS { out[i] = PREF[i].first }
     for l in text.lines() {
         let at = l.find("=") catch { _ => continue }

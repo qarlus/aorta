@@ -230,6 +230,20 @@ static uint8_t *window_icon(HWND h, int side) {
 
 // ---- Windows ----
 
+// Windows hides the frame of a minimised Store app while it has the app asleep. It is still the user's: on this desktop, and
+// minimised. Frames that are hidden for another reason are left over from an app that has gone, or wait for one to start.
+static bool asleep(HWND h) {
+    wchar_t c[32] = L"";
+    BOOL here = FALSE;
+    GUID desk = { 0 };
+    IVirtualDesktopManager *m = NULL;
+    if (!IsIconic(h) || !GetClassNameW(h, c, ARRAYSIZE(c)) || wcscmp(c, L"ApplicationFrameWindow") != 0) return false;
+    if (FAILED(CoCreateInstance(&CLSID_VirtualDesktopManager, NULL, CLSCTX_INPROC_SERVER, &IID_IVirtualDesktopManager, (void **)&m))) return false;
+    bool mine = SUCCEEDED(IVirtualDesktopManager_IsWindowOnCurrentVirtualDesktop(m, h, &here)) && here
+        && SUCCEEDED(IVirtualDesktopManager_GetWindowDesktopId(m, h, &desk)) && !IsEqualGUID(&desk, &(GUID){ 0 });
+    bar_drop(m);
+    return mine;
+}
 static bool on_taskbar(HWND h) {
     if (!IsWindowVisible(h)) return false;
     LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
@@ -238,7 +252,7 @@ static bool on_taskbar(HWND h) {
     if (GetPropW(h, L"ITaskList_Deleted")) return false;
     DWORD cloaked = 0;
     (void)DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof cloaked);
-    if (cloaked || GetWindowTextLengthW(h) == 0) return false;
+    if (GetWindowTextLengthW(h) == 0 || (cloaked && !(cloaked == DWM_CLOAKED_SHELL && asleep(h)))) return false;
     wchar_t c[64] = L"";
     (void)GetClassNameW(h, c, 64);
     return wcscmp(c, L"Progman") != 0 && wcscmp(c, L"WorkerW") != 0 && wcscmp(c, L"Shell_TrayWnd") != 0 && wcscmp(c, L"Shell_SecondaryTrayWnd") != 0;

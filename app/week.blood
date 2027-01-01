@@ -1,0 +1,234 @@
+/// The calendar in Home: this week at first, a month or a year when it is opened, and below it what there is to do on the chosen day.
+namespace aorta
+
+/// How much of it is open.
+const CAL_WEEK: u64 = 0
+const CAL_MONTH: u64 = 1
+const CAL_YEAR: u64 = 2
+const CAL_PAD: f32 = 8.0
+const CAL_HEAD: f32 = 34.0
+const CAL_DAY: f32 = 58.0
+const CAL_ROW: f32 = 30.0
+
+/// Something to do on that day, or planned.
+fn busy_on(s: State, day: i64, today: i64) -> bool { events_on(s, day) > 0 || s.todo.any({ t => t.from.len() == 0 && !t.done && todo_on(t, day, today) }) }
+/// Year and month on screen, as months since year 0. In the week it is that of the chosen day.
+fn month_on(s: State) -> i64 {
+    if s.cal == CAL_WEEK { let d = chosen_day(s); return d / 10000 * 12 + d / 100 % 100 - 1 }
+    s.now.year.to_i64() * 12 + s.now.month.to_i64() - 1 + s.month
+}
+fn late_start(s: State) -> u64 { if has(s, P_SUNDAY) { 6 } else { 0 } }
+
+/// A day in the week: its name, its number, and a dot if there is something to do.
+fn week_day(mut v: ui.View<Msg>, s: State, i: u64, day: i64, w: f32) {
+    let today = today_of(s)
+    let on = day == chosen_day(s)
+    let ink = if on { over_fill(accent(s), 1.0) } else if day == today { accent(s) } else { pen(s, if weekday_on(day) > 4 { 0.6 } else { 0.95 }) }
+    let look = v.style(ui.Style { radius: 13.0, corners: .Squircle, bg: .Some(if on { accent(s) } else { ui.Color.clear() }), hover_bg: .Some(if on { accent(s) } else { tone(s, 40u8) }), pressed_bg: .Some(if on { accent(s) } else { tone(s, 50u8) }) })
+    v.col_ix(i, ui.Box { w: .Fixed(w), h: .Fixed(CAL_DAY), align: .Center, justify: .Center, gap: 2.0, style: look }) { mut v =>
+        v.on_click(.Day { day })
+        v.describe_click_label(day_name(day))
+        line(mut v, "w", DAYS[weekday_on(day)], 11.0, ui.FACE_MEDIUM, if on { over_fill(accent(s), 0.8) } else { pen(s, 0.45) })
+        line(mut v, "n", "${day % 100}", 16.0, ui.FACE_SEMIBOLD, ink)
+        v.rect("o", ui.Box { w: .Fixed(4.0), h: .Fixed(4.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(if !busy_on(s, day, today) { ui.Color.clear() } else if on { over_fill(accent(s), 0.9) } else { accent(s) }) }) })
+    }
+}
+
+fn cal_weeks(mut v: ui.View<Msg>, s: State, w: f32) {
+    let late = late_start(s)
+    let from = week_from(chosen_day(s), late)
+    v.row("week", ui.Box { w: .Fixed(w), h: .Fixed(CAL_DAY), gap: 2.0 }) { mut v => for i in 0..7u64 { week_day(mut v, s, i, day_plus(from, i.to_i64()), (w - 12.0) / 7.0) } }
+}
+
+fn cal_month(mut v: ui.View<Msg>, s: State, w: f32) {
+    let at = month_on(s)
+    let first = day_number(at / 12, (at % 12).to_u64() + 1, 1)
+    let late = late_start(s)
+    let day = week_from(first, late)
+    let today = today_of(s)
+    let on_day = chosen_day(s)
+    let each = w / 7.0
+    v.row("names", ui.Box { w: .Fixed(w), h: .Fixed(20.0), align: .Center }) { mut v =>
+        for i in 0..7u64 { v.row_ix(i, ui.Box { w: .Fixed(each), justify: .Center }) { mut v => line(mut v, "n", DAYS[(i + late) % 7], 11.0, ui.FACE_MEDIUM, pen(s, 0.42)) } }
+    }
+    for r in 0..6u64 {
+        v.row_at("r", r, ui.Box { w: .Fixed(w), h: .Fixed(CAL_ROW) }) { mut v =>
+            for i in 0..7u64 {
+                let d = day
+                let on = d == on_day
+                let mine = d / 100 == first / 100
+                let fill = accent(s)
+                v.row_ix(i, ui.Box { w: .Fixed(each), h: .Fixed(CAL_ROW), align: .Center, justify: .Center }) { mut v =>
+                    let look = v.style(ui.Style { radius: 9.0, corners: .Squircle, bg: .Some(if on { fill } else { ui.Color.clear() }), hover_bg: .Some(if on { fill } else { tone(s, 42u8) }) })
+                    v.stack("d", ui.Box { w: .Fixed(40.0), h: .Fixed(27.0), style: look }) { mut v =>
+                        v.on_click(.Day { day: d })
+                        v.describe_click_label(day_name(d))
+                        v.row("n", ui.Box { w: .Fixed(40.0), h: .Fixed(25.0), align: .Center, justify: .Center }) { mut v => line(mut v, "t", "${d % 100}", 12.5, if on || d == today { ui.FACE_SEMIBOLD } else { 0u8 }, if on { over_fill(fill, 1.0) } else if d == today { fill } else { pen(s, if !mine { 0.25 } else if weekday_on(d) > 4 { 0.55 } else { 0.92 }) }) }
+                        if busy_on(s, d, today) { v.col("b", ui.Box { w: .Fixed(40.0), h: .Fixed(27.0), align: .Center, justify: .End, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: 2.0 } }) { mut v => v.rect("o", ui.Box { w: .Fixed(4.0), h: .Fixed(4.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(if on { over_fill(fill, 0.9) } else { fill }) }) }) } }
+                    }
+                }
+                day = day_after(day)
+            }
+        }
+    }
+}
+
+/// Twelve small months, each a grid of dots: bright where there is something to do.
+fn cal_year(mut v: ui.View<Msg>, s: State, w: f32, h: f32) {
+    let y = month_on(s) / 12
+    let today = today_of(s)
+    let late = late_start(s)
+    let bw = (w - 3.0 * 6.0) / 4.0
+    let bh = (h - 2.0 * 6.0) / 3.0
+    for r in 0..3u64 {
+        v.row_at("y", r, ui.Box { w: .Fixed(w), h: .Fixed(bh + 6.0), gap: 6.0 }) { mut v =>
+            for c in 0..4u64 {
+                let m = r * 4 + c + 1
+                let this = today / 100 == y * 100 + m.to_i64()
+                let look = v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(if this { tone(s, 36u8) } else { ui.Color.clear() }), hover_bg: .Some(tone(s, 42u8)), pressed_bg: .Some(tone(s, 50u8)) })
+                v.col_ix(c, ui.Box { w: .Fixed(bw), h: .Fixed(bh), gap: 7.0, pad: ui.Insets.xy(9.0, 9.0), style: look }) { mut v =>
+                    v.on_click(.CalMonth { at: y * 12 + m.to_i64() - 1 })
+                    v.describe_click_label("${MONTHS[m - 1]} ${y}")
+                    line(mut v, "n", MONTHS[m - 1], 12.5, ui.FACE_SEMIBOLD, if this { accent(s) } else { pen(s, 0.9) })
+                    let first = day_number(y, m, 1)
+                    let lead = (weekday_on(first) + 7 - late) % 7
+                    let many = month_days(y.to_u64(), m)
+                    // Worked out here, as the drawing has nothing of the state.
+                    let inks: [ui.Color; 31] = [ui.Color.clear(); 31]
+                    for d in 0..many {
+                        let day = first + d.to_i64()
+                        inks[d] = if day == today { orange(s) } else if busy_on(s, day, today) { accent(s) } else { pen(s, if day < today { 0.12 } else { 0.28 }) }
+                    }
+                    let step = (bw - 18.0) / 7.0
+                    v.canvas("dots", ui.Size { w: bw - 18.0, h: step * 6.0 }) { mut g, _t =>
+                        for d in 0..many {
+                            let at = lead + d
+                            let p = ui.canvas.Pt.new((at % 7).to_f32() * step + step / 2.0, (at / 7).to_f32() * step + step / 2.0)
+                            g.arc(p, 1.2, 0.0, 6.2831855, ui.canvas.StrokeStyle { width: 2.4, ink: inks[d] })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// How high the calendar is when it stands still.
+fn cal_height(s: State) -> f32 {
+    if s.cal == CAL_YEAR { BODY_H } else { 2.0 * CAL_PAD + CAL_HEAD + (if s.cal == CAL_MONTH { 20.0 + 6.0 * CAL_ROW } else { CAL_DAY }) }
+}
+fn cal_card(mut v: ui.View<Msg>, s: State, w: f32, h: f32, a: f32) {
+    let in_w = w - 2.0 * CAL_PAD
+    let at = month_on(s)
+    let look = v.style(ui.Style { opacity: a, radius: 16.0, corners: .Squircle, bg: .Some(card_tone(s)), clip_children: true, pad: ui.Insets.all(CAL_PAD) })
+    v.col("cal", ui.Box { w: .Fixed(w), h: .Fixed(h), style: look }) { mut v =>
+        v.row("head", ui.Box { w: .Fixed(in_w), h: .Fixed(CAL_HEAD), gap: 2.0, align: .Center }) { mut v =>
+            // The name leads further out: from the week or the month to the year, and back.
+            let name = v.style(ui.Style { radius: 9.0, corners: .Squircle, hover_bg: .Some(tone(s, 40u8)), pressed_bg: .Some(tone(s, 50u8)) })
+            v.row("name", ui.Box { w: .Hug, h: .Fixed(28.0), gap: 7.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: name }) { mut v =>
+                v.on_click(.Cal { to: if s.cal == CAL_YEAR { CAL_MONTH } else { CAL_YEAR } })
+                v.describe_click_label(if s.cal == CAL_YEAR { "Back to the month" } else { "The whole year" })
+                line(mut v, "m", if s.cal == CAL_YEAR { "${at / 12}" } else { "${MONTHS[(at % 12).to_u64()]} ${at / 12}" }, 13.5, ui.FACE_SEMIBOLD, pen(s, 1.0))
+                sign(mut v, "c", if s.cal == CAL_YEAR { "chevron.up" } else { "chevron.down" }, 8.0, pen(s, 0.45))
+            }
+            v.space()
+            if chosen_day(s) != today_of(s) || (s.cal != CAL_WEEK && s.month != 0) { quiet_button(mut v, s, "now", "", "Today", .Day { day: 0 }) }
+            let what = if s.cal == CAL_WEEK { "week" } else if s.cal == CAL_MONTH { "month" } else { "year" }
+            glyph(mut v, s, "prev", "chevron.left", "The ${what} before", 28.0, 10.0, 0.7, .CalMove { by: -1 })
+            glyph(mut v, s, "next", "chevron.right", "The next ${what}", 28.0, 10.0, 0.7, .CalMove { by: 1 })
+            quiet_button(mut v, s, "more", "", if s.cal == CAL_WEEK { "Month" } else { "Week" }, .Cal { to: if s.cal == CAL_WEEK { CAL_MONTH } else { CAL_WEEK } })
+        }
+        if s.cal == CAL_WEEK { cal_weeks(mut v, s, in_w) } else if s.cal == CAL_MONTH { cal_month(mut v, s, in_w) } else { cal_year(mut v, s, in_w, BODY_H - 2.0 * CAL_PAD - CAL_HEAD) }
+    }
+}
+
+// ---- What there is to do that day ----
+
+const DO_ROW: f32 = 34.0
+/// What the lines below are about: a thread, or what stands there from before.
+fn do_head(mut v: ui.View<Msg>, s: State, i: u64, text: str, color: ui.Color, w: f32) {
+    v.row_at("of", i, ui.Box { w: .Fixed(w), h: .Fixed(26.0), align: .End, pad: ui.Insets { left: 10.0, right: 10.0, top: 0.0, bottom: 4.0 } }) { mut v => v.row("t", ui.Box { w: .Fixed(w - 20.0) }) { mut v => line(mut v, "t", text, 11.5, ui.FACE_SEMIBOLD, color) } }
+}
+fn plan_row(mut v: ui.View<Msg>, s: State, i: u64, day: i64, w: f32) {
+    let today = today_of(s)
+    let now = s.now.hour.to_i64() * 60 + s.now.minute.to_i64()
+    let at = s.events[i].at
+    let past = day < today || (day == today && at >= 0 && at < now)
+    let over = v.hover_within(v.id_at("plan", i))
+    let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(if over { tone(s, 30u8) } else { ui.Color.clear() }) })
+    v.row_at("plan", i, ui.Box { w: .Fixed(w), h: .Fixed(DO_ROW), gap: 10.0, align: .Center, pad: ui.Insets { left: 10.0, right: 6.0, top: 0.0, bottom: 0.0 }, style: look }) { mut v =>
+        v.rect("bar", ui.Box { w: .Fixed(3.0), h: .Fixed(18.0), style: v.style(ui.Style { radius: 1.5, bg: .Some(if past { pen(s, 0.2) } else { accent(s) }) }) })
+        v.row("w", ui.Box { w: .Hug }) { mut v => line(mut v, "t", if at < 0 { "All day" } else { time_text(s, at) }, 12.5, ui.FACE_SEMIBOLD, pen(s, if past { 0.4 } else { 0.95 })) }
+        v.row("t", ui.Box { w: .Fill }) { mut v => line(mut v, "t", s.events[i].text, 13.0, 0u8, pen(s, if past { 0.45 } else { 0.95 })) }
+        remove(mut v, s, over, .EventDrop { ix: i })
+    }
+}
+fn todo_row(mut v: ui.View<Msg>, s: State, i: u64, day: i64, w: f32) {
+    let t = s.todo[i]
+    let done = t.done
+    let theirs = t.from.len() > 0
+    let over = v.hover_within(v.id_at("item", i))
+    let look = v.style(ui.Style { radius: 11.0, corners: .Squircle, bg: .Some(if over { tone(s, 30u8) } else { ui.Color.clear() }), pressed_bg: .Some(tone(s, 42u8)) })
+    // From before, and still to be done.
+    let old = if t.day != 0 && t.day != day { day_short(t.day, today_of(s)) } else { "" }
+    let room = w - 78.0 - (if old.len() > 0 { 66.0 } else { 0.0 })
+    // What a thread asks for may take as many lines as it needs.
+    let long = theirs && v.measure_text(t.text, ui.Font.sized(13.0, 0u8)) > room
+    v.row_at("item", i, ui.Box { w: .Fixed(w), h: if long { .Hug } else { .Fixed(DO_ROW) }, gap: 11.0, align: .Center, pad: ui.Insets { left: 10.0, right: 6.0, top: if long { 7.0 } else { 0.0 }, bottom: if long { 7.0 } else { 0.0 } }, style: look }) { mut v =>
+        v.on_click(if theirs { Msg.TodoGo { ix: i } } else { Msg.TodoDone { ix: i } })
+        v.describe_click_label(if theirs { "Open the thread: ${t.text}" } else { t.text })
+        let dot = v.style(ui.Style { radius: 6.0, corners: .Squircle, bg: .Some(if done { accent(s) } else { ui.Color.clear() }), hover_bg: .Some(if done { accent(s) } else { pen(s, 0.2) }), border_w: if done { 0.0 } else { 1.5 }, border: .Some(pen(s, 0.4)) })
+        v.row("dot", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center, style: dot }) { mut v =>
+            v.on_click(.TodoDone { ix: i })
+            v.describe_click_label(if done { "To do again" } else { "Done" })
+            if done { sign(mut v, "c", "checkmark", 10.0, over_fill(accent(s), 1.0)) }
+        }
+        v.row("t", ui.Box { w: .Fixed(room) }) { mut v =>
+            let color = pen(s, if done { 0.4 } else { 0.95 })
+            if long { v.text_box("t", t.text, .Fixed(room), .Hug, text_style(mut v, 13.0, 0u8, color)) } else { line(mut v, "t", t.text, 13.0, 0u8, color) }
+        }
+        v.space()
+        if old.len() > 0 { line(mut v, "o", old, 11.5, ui.FACE_MEDIUM, orange(s)) }
+        remove(mut v, s, over, .TodoDrop { ix: i })
+    }
+}
+/// Plans by their time, then the user's own to-dos, the done ones last, and then what threads ask for.
+fn day_list(mut v: ui.View<Msg>, s: State, day: i64, w: f32, h: f32) {
+    let today = today_of(s)
+    if !s.events.any({ e => e.day == day }) && !s.todo.any({ t => todo_on(t, day, today) }) {
+        nothing(mut v, s, "checkmark", if day < today { "Nothing was planned" } else { "Nothing planned" }, if day < today { "" } else { "Write something down below" }, w, h)
+        return
+    }
+    v.scroll("list", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        for i in 0..s.events.len() { if s.events[i].day == day { plan_row(mut v, s, i, day, w) } }
+        for done in [false, true] { for i in 0..s.todo.len() { if s.todo[i].from.len() == 0 && s.todo[i].done == done && todo_on(s.todo[i], day, today) { todo_row(mut v, s, i, day, w) } } }
+        if day == today {
+            for i in 0..s.todo.len() {
+                if s.todo[i].from.len() == 0 { continue }
+                if i == 0 || s.todo[i - 1].from != s.todo[i].from { do_head(mut v, s, i, s.todo[i].place, accent(s), w) }
+                todo_row(mut v, s, i, day, w)
+            }
+        }
+    }
+}
+/// The left side of Home.
+fn day_side(mut v: ui.View<Msg>, s: State, w: f32, q: f32) {
+    let day = chosen_day(s)
+    let today = today_of(s)
+    let cal = points(mut v, "home.cal", cal_height(s))
+    v.col("day", ui.Box { w: .Fixed(w), h: .Fixed(BODY_H), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        cal_card(mut v, s, w, cal, part(s, q, 1, 4))
+        let h = BODY_H - cal - 8.0
+        if h < 90.0 { return }
+        let a = part(s, q, 2, 4) * ui.clamp01((h - 90.0) / 60.0)
+        let open: u64 = 0
+        for t in s.todo { if !t.done && todo_on(t, day, today) { open += 1 } }
+        v.spacer("s", .Fill, .Fixed(8.0))
+        title(mut v, s, "name", day_title(day, today), if open > 0 { "${open} to do" } else { "" }, w, a)
+        v.col("todo", ui.Box { w: .Fixed(w), h: .Fixed(h - TITLE_H - FIELD_H - 6.0), style: v.style(ui.Style { opacity: a }) }) { mut v => day_list(mut v, s, day, w, h - TITLE_H - FIELD_H - 6.0) }
+        v.spacer("t", .Fill, .Fixed(6.0))
+        let look = text_box(mut v, s, a, s.draft.len() > 0)
+        v.field("new", "Add a to-do, or a plan: lunch 13:00", s.draft, ui.FieldSpec { w: .Fixed(w), h: .Fixed(FIELD_H), style: look }) { move text => .Draft { text: move text } }
+        v.on_key(.Enter, ui.Mods {}, .TodoAdd)
+    }
+}

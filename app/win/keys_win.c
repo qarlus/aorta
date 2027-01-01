@@ -12,10 +12,11 @@ static DWORD g_id;
 
 // win: held. used: Windows saw another key with it. kept: we took one, so Windows thinks Win was pressed alone.
 // with: Ctrl, Alt or Shift was held too, so letting go doesn't mean Start.
-static struct { bool win, seen, used, kept, with, by_hand, alt, shift, choosing; DWORD at, alt_at; bool down[256], eaten[256]; } g;
+static struct { bool win, seen, used, kept, with, by_hand, alt, shift, picking; DWORD at, alt_at; bool down[256], eaten[256]; } g;
 
-typedef struct { bool swallow, mask; LONG key; int turn; uint32_t go, shot; } Verdict; // go: for Alt+Tab, TAB_FIRST and so on; shot: SHOT_SCREEN and so on
+typedef struct { bool swallow, mask; LONG key; int turn; uint32_t go, shot; } Verdict; // go: for Alt+Tab, as below; shot: SHOT_SCREEN and so on
 
+enum { GO_START = 1, GO_BACK, GO_KEY, GO_LETGO };
 static bool g_switch;                             // Alt+Tab is ours. Only looked up when it is pressed.
 
 static bool g_tasks;                              // Ctrl+Shift+Esc is ours.
@@ -41,27 +42,6 @@ static void agree(DWORD vk, DWORD now) {
     g.shift = g.shift && held(VK_SHIFT);
     if (!held(VK_CONTROL)) g.down[VK_LCONTROL] = g.down[VK_RCONTROL] = false;
 }
-// While the windows are on screen every key is about them.
-static Verdict choose(DWORD vk, bool was) {
-    uint32_t go = 0;
-    bool walks = true;
-    switch (vk) {
-    case VK_TAB: go = g.shift ? TAB_BACK : TAB_NEXT; break;
-    case VK_LEFT: go = TAB_BACK; break;
-    case VK_RIGHT: go = TAB_NEXT; break;
-    case VK_UP: go = TAB_UP; break;
-    case VK_DOWN: go = TAB_DOWN; break;
-    case VK_BACK: go = TAB_ERASE; break;
-    case VK_DELETE: go = TAB_CLOSE; walks = false; break;
-    case VK_ESCAPE: go = TAB_CANCEL; break;
-    case VK_RETURN: go = TAB_COMMIT; break;
-    // With Alt down, Windows would take the window behind.
-    case VK_SNAPSHOT: go = TAB_SHOT; walks = false; break;
-    default: go = TAB_TYPE; walks = false; break;
-    }
-    if (go == TAB_CANCEL || go == TAB_COMMIT) g.choosing = false;
-    return (Verdict){ .swallow = true, .go = was && !walks ? 0 : go };
-}
 static Verdict decide(DWORD vk, bool down, bool was, bool win, bool more, DWORD now) {
     Verdict no = { 0 };
     if (vk == VK_LWIN || vk == VK_RWIN) {
@@ -83,18 +63,14 @@ static Verdict decide(DWORD vk, bool down, bool was, bool win, bool more, DWORD 
         if (down && !g.alt) g.alt_at = now;
         g.alt = down;
         g.used |= g.win;
-        if (down || !g.choosing) return no;
-        g.choosing = false;                       // Letting go picks the window. Windows hears of it as well.
-        return (Verdict){ .go = TAB_COMMIT };
+        return (Verdict){ .go = !down && g.picking ? GO_LETGO : 0 }; // Windows hears of it as well.
     }
     if (vk == VK_LSHIFT || vk == VK_RSHIFT || vk == VK_SHIFT) { g.shift = down; g.with |= g.win && down; return no; }
     if (vk == VK_LCONTROL || vk == VK_RCONTROL || vk == VK_CONTROL) { g.used |= g.win && down; return no; }
-    if (g.choosing) return down ? choose(vk, was) : (Verdict){ .swallow = true };
-    if (vk == VK_TAB && down && !was && g.alt && !g.win && !ctrl() && g_switch) {
-        g.choosing = true;
-        // Without another key in between, letting go of Alt would open the menu of the window in front.
-        return (Verdict){ .swallow = true, .mask = true, .go = g.shift ? TAB_FIRST_BACK : TAB_FIRST };
-    }
+    // While the windows are on screen the keys are about them, but for those of the sound and the music.
+    if (g.picking && !(vk >= VK_VOLUME_MUTE && vk <= VK_MEDIA_PLAY_PAUSE)) return (Verdict){ .swallow = true, .go = down ? GO_KEY : 0 };
+    // The mask is for the program in front: Alt pressed and let go alone would open its menu.
+    if (vk == VK_TAB && down && !was && g_switch && g.alt && !g.win && !ctrl()) return (Verdict){ .swallow = true, .mask = true, .go = g.shift ? GO_BACK : GO_START };
     if (g_dial && !g.win && (vk == VK_VOLUME_UP || vk == VK_VOLUME_DOWN)) return (Verdict){ .swallow = true, .turn = !down ? 0 : vk == VK_VOLUME_UP ? 1 : -1 };
     // Ctrl+Esc is the other way to Start; Ctrl+Shift+Esc is the task manager, below.
     if (win && vk == VK_ESCAPE && !g.win && !g.alt && !g.shift && ctrl()) return (Verdict){ .swallow = true, .key = down && !was ? KEY_START : 0 };
@@ -151,15 +127,6 @@ static void mask(void) {
     INPUT i[2] = { { .type = INPUT_KEYBOARD, .ki = { .wVk = 0xE8, .dwExtraInfo = OURS } }, { .type = INPUT_KEYBOARD, .ki = { .wVk = 0xE8, .dwFlags = KEYEVENTF_KEYUP, .dwExtraInfo = OURS } } };
     (void)SendInput(2, i, sizeof *i);
 }
-// The letter on a key as the user's keyboard has it, as if Alt weren't held. 0: none.
-static wchar_t letter(const KBDLLHOOKSTRUCT *k) {
-    BYTE down[256] = { 0 };
-    wchar_t t[4];
-    if (g.shift) down[VK_SHIFT] = 0x80;
-    if (GetKeyState(VK_CAPITAL) & 1) down[VK_CAPITAL] = 1;
-    // 4: accents that wait for their letter stay as they are.
-    return ToUnicodeEx(k->vkCode, k->scanCode, down, t, 4, 4, GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), NULL))) == 1 && t[0] >= 32 ? t[0] : 0;
-}
 static LRESULT CALLBACK hook(int code, WPARAM w, LPARAM l) {
     const KBDLLHOOKSTRUCT *k = (const KBDLLHOOKSTRUCT *)l;
     if (code == HC_ACTION && k->dwExtraInfo != OURS && k->vkCode < 256) {
@@ -170,11 +137,14 @@ static LRESULT CALLBACK hook(int code, WPARAM w, LPARAM l) {
         g_f11 = bar_pref(P_F11) != 0;
         float loud;
         g_dial = bar_dial_volume(&loud);
-        if (g.choosing && !bar_switching()) g.choosing = false; // A click has picked one, or something else came to the front.
-        g_switch = k->vkCode == VK_TAB && g.alt && !g.choosing && bar_switch_ready();
+        g.picking = bar_switching();
+        g_switch = k->vkCode == VK_TAB && g.alt && !g.picking && bar_switch_ready();
+        bool again = g.down[k->vkCode];
         Verdict v = step(k->vkCode, w == WM_KEYDOWN || w == WM_SYSKEYDOWN, (k->flags & LLKHF_INJECTED) != 0, bar_pref(P_WIN) != 0, bar_pref(P_KEYS) != 0, k->time);
         if (v.mask) mask();
-        if (v.go) { wchar_t c = v.go == TAB_TYPE ? letter(k) : 0; if (v.go != TAB_TYPE || c) bar_switch_key(v.go, c); }
+        if (v.go == GO_START || v.go == GO_BACK) bar_switch_start(v.go == GO_BACK);
+        else if (v.go == GO_KEY) bar_switch_press(k->vkCode, k->scanCode, (g.shift ? PRESS_SHIFT : 0) | (GetKeyState(VK_CAPITAL) & 1 ? PRESS_CAPS : 0) | (again ? PRESS_AGAIN : 0));
+        else if (v.go == GO_LETGO) bar_switch_letgo();
         if (v.shot) bar_shot(v.shot);
         if (v.key) { (void)InterlockedExchange(&g_key, v.key); bar_changed(); }
         if (v.turn && bar_dial_step(v.turn)) { bar_sound_news(); if (v.turn > 0) bar_set_mute(0); }

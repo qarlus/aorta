@@ -151,6 +151,8 @@ pub extern service Dimmer {
     fn rev() -> u32 = "bar_quick_rev"
     fn read(mut out: Quick) = "bar_quick"
     fn set(what: u32, to: f32) = "bar_quick_set"
+    /// Not 0: neither the PC nor its screens go to sleep by themselves.
+    fn awake(on: u32) = "bar_awake"
 }
 pub extern service Sys {
     fn start() = "bar_start"
@@ -174,6 +176,8 @@ pub extern service Sys {
     fn left() -> u32 = "bar_left"
     fn host(host: u64) = "bar_host"
     fn make_way() = "bar_make_way"
+    /// 1: a window covers the whole screen, and the bar is below it.
+    fn under() -> u32 = "bar_is_under"
     /// Puts the window at its edge, with room for a panel or not, and says how wide it is.
     fn frame(host: u64, tall: u32) -> f32 = "bar_frame"
     fn tidy() = "bar_tidy"

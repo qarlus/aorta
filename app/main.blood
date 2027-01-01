@@ -1,10 +1,8 @@
 namespace aorta
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.18.4"
+const VERSION: str = "0.19.0"
 const WIDE: f32 = 2900.0
-/// Rows that fit in Start.
-const ROWS: u64 = 10
 /// Notifications shown at once.
 const SHORT: f32 = 60.0
 /// `Sys.act`: turns Windows light or dark.
@@ -57,20 +55,21 @@ fn ai_time_changed(s: State, was: i64, now: i64) -> bool {
 }
 
 /// Runs time-based checks without forcing a rebuild when nothing shown has changed.
-fn tick_due(mut s: State) -> bool needs { User32, Ai, Update, Sys } {
+fn tick_due(mut s: State) -> bool needs { User32, Ai, Update, Sys, Tidy } {
     let ticks = User32.ticks()
     let changed = look_tick(mut s)
     if look_ahead_changed(mut s) { changed = true }
     if ticks >= s.next_slow {
         // Slightly under 1000 ms so a 1 s idle wake never skips a beat on timer jitter.
         s.next_slow = ticks + 950
-        Sys.make_way()
+        make_way(mut s)
         if age_told(mut s) && ((s.open == .Home && s.home_tab == 1) || s.open == .Answer) { changed = true }
         if has(s, P_AI) || has(s, P_T3) {
             let was = s.ai_now
             s.ai_now = Ai.now()
             if ai_time_changed(s, was, s.ai_now) { changed = true }
         }
+        if files_open(s) && s.files_part <= FILES_SORT { Tidy.look() }
         if has(s, P_UPDATES) { Update.look(std.bytes.of_str(VERSION), 0u32) }
         if s.open == .Home && s.home_tab == 0 {
             let was = s.shares
@@ -117,7 +116,8 @@ fn on_page(s: State, page: u64) -> bool { s.open == .Home && s.home_tab == 2 && 
 fn turned(s: State, p: Panel) -> bool { (s.open == p) != (s.was_open == p) }
 
 /// Tells the window and the C side what the open panel needs. Runs between turns.
-fn follow(mut s: State, host: u64) needs { Dimmer, Sys, Apps, Net, Far, Files, Ai, T3, Log, Cli, Vault, GitHub } {
+fn follow(mut s: State, host: u64) needs { Dimmer, Sys, Apps, Net, Far, Files, Ai, T3, Log, Cli, Vault, GitHub, Tidy } {
+    files_need(mut s)
     // Home has it all; only what waits for the user is still there afterwards.
     if s.open == .Home && telling(s) { s.news = s.news.filter({ n => news_stays(n) }) }
     if s.open == .Home || s.open == .Answer || s.open == .Shot { s.home_is = s.open }
@@ -178,10 +178,12 @@ fn follow(mut s: State, host: u64) needs { Dimmer, Sys, Apps, Net, Far, Files, A
 }
 
 /// Fetches what has other news since the last turn and has no pictures. Says whether that shows.
-fn hear(mut s: State) -> bool needs { Looks, Update, Net, Far, Ai, Dimmer, Sky, Zones, T3, Sys, User32, Desk, Vault, GitHub } {
+fn hear(mut s: State) -> bool needs { Looks, Update, Net, Far, Ai, Dimmer, Sky, Zones, T3, Sys, User32, Desk, Vault, GitHub, Tidy } {
     let again = sync_hue(mut s)
     if again { s.safe_stale = true }
-    if Update.rev() != s.update.rev { Update.read(mut s.update); again = true }
+    if Update.rev() != s.update.rev { sync_update(mut s); again = true }
+    if files_open(s) && Tidy.rev() != s.tidy_rev { sync_tidy(mut s); again = true }
+    if !s.tall && (s.downs.len() > 0 || s.large.len() > 0) { s.downs = []; s.large = []; s.tidy_rev = 0u32 }
     if Net.rev() != s.net.rev { sync_net(mut s); again = true }
     if Far.rev() != s.info.rev { sync_far(mut s); again = true }
     if Ai.rev() != s.ai_rev { sync_ai(mut s); again = true }
@@ -201,6 +203,11 @@ fn hear(mut s: State) -> bool needs { Looks, Update, Net, Far, Ai, Dimmer, Sky, 
 /// The same for what comes with pictures, and lets go of those that are out of sight.
 fn show(mut s: State, mut sh: ui.Window) -> bool needs { Sys, User32, Apps, Desk, Files, Order, Shots, Talk, Clips, ui.WindowHost } {
     let again = false
+    let edge = if s.open == .Start { s.edge } else { 0u32 }
+    if edge != s.edge_was {
+        s.edge_was = edge
+        let _ = sh.set_cursor(if edge == 1u32 { .ResizeEW } else if edge == 2u32 { .ResizeNS } else { .Default })
+    }
     if Sys.rev() != s.rev {
         s.rev = Sys.rev()
         sync(mut s, mut sh)
@@ -305,7 +312,7 @@ fn slim(mut r: ui.app.Runner<Win, Msg>, wide: f32) -> bool {
 }
 
 /// Once a turn while the passwords have a window.
-fn safe_follow(mut s: State, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost, Vault, Shots, Dimmer, Sky, Zones, User32, Sys, Apps, Desk, Clips, Net, Far, Files, Update, Ai, T3, Talk, Log, Cli, Tasks, GitHub } {
+fn safe_follow(mut s: State, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost, Vault, Shots, Dimmer, Sky, Zones, User32, Sys, Apps, Desk, Clips, Net, Far, Files, Update, Ai, T3, Talk, Log, Cli, Tasks, GitHub, Tidy } {
     if !has(s, P_VAULT) { safe_close(mut s); return }
     let was = (s.safe_place[2], s.safe_place[3])
     if Vault.place(mut s.safe_place) != 0u32 { s.safe_placed = true }
@@ -319,7 +326,7 @@ fn safe_follow(mut s: State, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHo
 }
 
 pub fn main() -> u8 {
-    provide { Looks, Shots, Dimmer, Sky, Zones, ui.WindowHost, User32, Sys, Apps, Desk, Clips, Net, Far, Order, Files, Update, Ai, T3, Talk, Log, Cli, Tasks, Vault, GitHub } {
+    provide { Looks, Shots, Dimmer, Sky, Zones, ui.WindowHost, User32, Sys, Apps, Desk, Clips, Net, Far, Order, Files, Update, Ai, T3, Talk, Log, Cli, Tasks, Vault, GitHub, Tidy } {
         let asked = Tasks.asked()
         if asked != 0u32 { if asked == 1u32 { task_manager() }; return 0u8 }
         if Desk.helper() != 0u32 { return 0u8 }
@@ -360,7 +367,7 @@ pub fn main() -> u8 {
                     sh.window_with(.Safe, "Passwords", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: at[2], h: at[3] }, initial_origin: if s.safe_placed && Tasks.fits(at[0], at[1]) != 0u32 { .Some(ui.app.Point { x: at[0], y: at[1] }) } else { .None }, min: .Some(ui.Size { w: SAFE_LEAST_W, h: SAFE_LEAST_H }) }, theme: theme_of(s), capacity: 512u64 })
                     sh.on_close(.SafeClose)
                 }
-                if s.sys.playing != 0u32 && s.open == .Music { sh.every("song", std.time.millis(250), .Song) }
+                if s.sys.playing != 0u32 && (s.open == .Music || s.open == .Home && s.home_tab == TAB_DAY && music_here(s)) { sh.every("song", std.time.millis(250), .Song) }
                 if telling(s) && (s.lit_until != 0 || !news_stays(s.news[0])) { sh.every("news", std.time.millis(200), .Tick) }
                 if Update.waiting() != 0u32 { sh.every("wait", std.time.millis(50), .Tick) }
                 if s.loud_until != 0 { sh.every("loud", std.time.millis(200), .Tick) }
@@ -375,6 +382,7 @@ pub fn main() -> u8 {
                 load_places(mut s)
                 ask_sky(s)
                 ask_zones(s)
+                told_version(mut s)
                 Sys.start()
                 Sys.host(r.window_handle(.Bar))
             }
@@ -390,7 +398,7 @@ pub fn main() -> u8 {
             let front = Sys.front_rev()
             if front != s.front_rev {
                 s.front_rev = front
-                Sys.make_way()
+                make_way(mut s)
                 look(mut s)
                 r.invalidate(.Bar)
             }
@@ -432,7 +440,7 @@ pub fn main() -> u8 {
                 if voice == 0u32 && s.open == .Voice { s.open = .None }
                 r.invalidate(.Bar)
             }
-            if s.open == .Home && s.home_tab > 0 {
+            if s.open == .Home && (s.home_tab == TAB_NOTES || s.home_tab == TAB_SET) {
                 let q = Desk.quiet()
                 if q != s.quiet { s.quiet = q; r.invalidate(.Bar) }
             }

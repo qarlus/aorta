@@ -1,0 +1,93 @@
+/// Downloads: which file is of what kind, which are still coming, and where sorting puts them. `files.blood` shows it.
+namespace aorta
+
+/// The kinds, in the order they are shown. The folders have the same names.
+const KINDS: [str; 8] = ["Pictures", "Videos", "Music", "Documents", "Archives", "Installers", "Code", "Other"]
+const KIND_OTHER: u64 = 7
+const KIND_SIGNS: [str; 8] = ["photo", "play.fill", "music.note", "doc.text", "tray", "macwindow", "terminal", "doc"]
+/// What their names end in, each between two bars.
+const KIND_ENDS: [str; 7] = [
+    "|png|jpg|jpeg|gif|webp|bmp|svg|heic|heif|avif|tif|tiff|ico|psd|raw|cr2|nef|dng|jxl|",
+    "|mp4|mkv|mov|avi|webm|wmv|m4v|mpg|mpeg|flv|ts|3gp|",
+    "|mp3|wav|flac|m4a|ogg|opus|aac|wma|aiff|mid|midi|",
+    "|pdf|doc|docx|odt|rtf|txt|md|xls|xlsx|ods|csv|tsv|ppt|pptx|odp|epub|mobi|pages|numbers|key|ics|eml|",
+    "|zip|7z|rar|tar|gz|tgz|bz2|xz|zst|cab|",
+    "|exe|msi|msix|msixbundle|appx|appxbundle|appinstaller|iso|img|apk|dmg|vhdx|",
+    "|json|xml|yaml|yml|toml|js|py|sh|ps1|bat|cmd|c|h|cpp|cs|rs|go|java|jar|html|htm|css|sql|log|ipynb|patch|diff|",
+]
+/// What a browser calls a file it is still fetching.
+const COMING_ENDS: str = "|crdownload|part|partial|opdownload|download|tmp|"
+
+/// What the name ends in, in small letters, or "".
+fn ending(name: str) -> str {
+    let b = std.bytes.of_str(name)
+    let i = b.len()
+    while i > 0 && b[i - 1] != '.' { i -= 1 }
+    if i < 2 || i == b.len() { "" } else { std.text.ascii_lower_str(name[i..name.len()].clone()) }
+}
+fn file_kind(name: str) -> u64 {
+    let e = ending(name)
+    if e.len() == 0 { return KIND_OTHER }
+    for k in 0..KIND_ENDS.len() { if KIND_ENDS[k].contains("|${e}|") { return k } }
+    KIND_OTHER
+}
+fn is_coming(name: str) -> bool { let e = ending(name); e.len() > 0 && COMING_ENDS.contains("|${e}|") }
+/// As it will be called once it is there. Some browsers only say a number until then.
+fn coming_name(name: str) -> str {
+    let t = name[0..name.len() - ending(name).len() - 1].clone()
+    if t.starts_with("Unconfirmed ") { return "A download from your browser" }
+    // Firefox puts a word of its own in between: "paper.Xy12AbCd.pdf.part".
+    t
+}
+
+/// A whole number of any length, or what of it there is.
+fn long_number(t: str) -> i64 {
+    let n: i64 = 0
+    for c in std.bytes.of_str(t) { if c < '0' || c > '9' || n > 100000000000000000 { return n }; n = n * 10 + (c - 48u8).to_i64() }
+    n
+}
+/// A file in Downloads. `at`: in seconds since 1970. `speed`: bytes a second, while it is coming.
+pub struct Down { name: str, size: u64, at: i64, kind: u64, coming: bool = false, speed: u64 = 0, minutes: u32 = 0 }
+
+/// The list `win/tidy_win.c` makes: those that are coming first, then the newest.
+fn downs_in(text: str, now: i64) -> Vec<Down> {
+    let out: Vec<Down> = []
+    for l in text.split("\n") {
+        let parts: Vec<str> = l.split("\t")
+        if parts.len() != 3 || parts[2].len() == 0 { continue }
+        let size = long_number(parts[0])
+        let at = long_number(parts[1])
+        let name = parts[2].clone()
+        let coming = is_coming(name)
+        let kind = if coming { file_kind(coming_name(name)) } else { file_kind(name) }
+        out.push(Down { name, size: size.to_u64(), at, kind, coming, minutes: (std.num.max<i64>(now - at, 0) / 60).to_u32() })
+    }
+    out.sort_by({ a, b => if a.coming != b.coming { if a.coming { .Less } else { .Greater } } else if a.at != b.at { if a.at > b.at { .Less } else { .Greater } } else { .Equal } })
+    out
+}
+/// Whether sorting would move it. What is still coming stays where it is, and so does what is empty: a browser keeps the place of a file with that.
+fn sortable(d: Down, off: u32) -> bool { !d.coming && d.size > 0 && ((off >> d.kind.to_u32()) & 1u32) == 0u32 }
+/// What `bar_tidy_sort` is to do, a line for each.
+fn sort_plan(all: Vec<Down>, off: u32) -> str {
+    let out = ""
+    for d in all { if sortable(d, off) { out.push("${d.name}\t${KINDS[d.kind]}\n") } }
+    out
+}
+
+test "what kind of file it is" {
+    for (name, k) in [("a.PNG", 0u64), ("film.mkv", 1), ("song.flac", 2), ("Report.final.pdf", 3), ("x.tar.gz", 4), ("setup.exe", 5), ("main.rs", 6), ("noending", 7), (".gitignore", 7), ("odd.", 7), ("a.b|c", 7)] { assert file_kind(name) == k }
+    assert is_coming("Unconfirmed 12.crdownload") && is_coming("a.zip.part") && !is_coming("part") && !is_coming("a.zip")
+    assert coming_name("Unconfirmed 12.crdownload") == "A download from your browser" && coming_name("a.zip.part") == "a.zip"
+}
+test "the list of downloads" {
+    let all = downs_in("10\t1000\told.txt\n5\t2000\tnew.png\n7\t500\tbig.iso.crdownload\n\nbad\n3\t1\t\n", 2120)
+    assert all.len() == 3 && all[0].coming && all[0].kind == 5 && all[1].name == "new.png" && all[1].minutes == 2u32 && all[2].name == "old.txt" && all[2].size == 10
+}
+test "large files and real dates" {
+    let all = downs_in("123456789012\t1798828800\tfilm.mkv\n", 1798828800 + 7200)
+    assert all[0].size == 123456789012 && all[0].minutes == 120u32 && long_number("") == 0 && long_number("12x") == 12 && long_number("-5") == 0
+}
+test "where sorting puts them" {
+    let all = downs_in("10\t1000\told.txt\n5\t2000\tnew.png\n7\t500\tbig.iso.crdownload\n9\t1\tthing\n0\t1\tempty.png\n", 2000)
+    assert sort_plan(all, 128u32) == "new.png\tPictures\nold.txt\tDocuments\n" && sort_plan(all, 1u32 | 128u32) == "old.txt\tDocuments\n" && sort_plan([], 0u32) == ""
+}

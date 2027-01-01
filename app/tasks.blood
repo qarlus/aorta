@@ -3,8 +3,8 @@
 /// it any more is gone here too. Ticks and removals stay on this PC.
 namespace aorta
 
-/// `from`: "server/thread", or "" for what the user wrote. `place`: the title of that thread.
-@derive(Eq) pub struct Todo { text: str, done: bool, from: str = "", place: str = "" }
+/// `from`: "server/thread", or "" for what the user wrote. `place`: the title of that thread. `day`: when it is to be done, or 0.
+@derive(Eq) pub struct Todo { text: str, done: bool, from: str = "", place: str = "", day: i64 = 0 }
 /// Same layout as `BarTasks` in `win/bar_win.h`: whose list it is.
 @repr(C) @derive(Copy)
 pub struct TaskSource { env: [u8; 64] = [0u8; 64], id: [u8; 96] = [0u8; 96], title: [u8; 120] = [0u8; 120] }
@@ -171,10 +171,18 @@ fn take_over_list(mut todo: Vec<Todo>, mut gone: Vec<Todo>, from: str, place: st
     todo = move out
     todo != was || gone.len() != had
 }
-/// Lines of the file: `[ ] text`, and after tabs whose it is. `[-]` is one that was removed.
+/// Whether it stands on the page of `day`: its own day, and today also what has none and what was left undone.
+fn todo_on(t: Todo, day: i64, today: i64) -> bool { t.day == day || (day == today && (t.day == 0 || (t.day < today && !t.done))) }
+/// Lines of the file: `[ ] 2027-01-28 text`, without the day if it has none, and after tabs whose it is. `[-]` is one that was removed.
 fn todo_line(t: Todo, gone: bool) -> str {
     let mark = if gone { "[-]" } else if t.done { "[x]" } else { "[ ]" }
-    if t.from.len() == 0 { "${mark} ${t.text}\r\n" } else { "${mark} ${t.text.replace("\t", " ")}\t${t.from}\t${t.place.replace("\t", " ")}\r\n" }
+    if t.from.len() == 0 { "${mark} ${if t.day != 0 { "${day_code(t.day)} " } else { "" }}${t.text}\r\n" } else { "${mark} ${t.text.replace("\t", " ")}\t${t.from}\t${t.place.replace("\t", " ")}\r\n" }
+}
+fn todo_own(t: str, done: bool) -> Option<(Todo, bool)> {
+    let day = day_in(t)
+    let text = if day != 0 { t[10..t.len()].trim().clone() } else { t.clone() }
+    if text.len() == 0 { return .Some((Todo { text: t.clone(), done }, false)) }
+    .Some((Todo { text, done, day }, false))
 }
 fn todo_in(line: str) -> Option<(Todo, bool)> {
     let l = line.trim()
@@ -184,7 +192,7 @@ fn todo_in(line: str) -> Option<(Todo, bool)> {
     for p in rest.split("\t") { parts.push(p.trim().clone()) }
     if parts[0].len() == 0 { return .None }
     let theirs = parts.len() >= 3 && parts[parts.len() - 2].contains("/")
-    if !theirs { return if mark == "[-]" { .None } else { .Some((Todo { text: rest.trim().clone(), done: mark == "[x]" }, false)) } }
+    if !theirs { return if mark == "[-]" { .None } else { todo_own(rest.trim(), mark == "[x]") } }
     .Some((Todo { text: parts[0].clone(), done: mark == "[x]", from: parts[1].clone(), place: parts[2].clone() }, mark == "[-]"))
 }
 
@@ -221,9 +229,20 @@ test "lines of the list" {
     assert away && todo_in("  ").is_none()
     let (c, _g) = todo_in("[ ] Call Ada") ?? (Todo { text: "", done: true }, false)
     let (d, _h) = todo_in("just words") ?? (Todo { text: "", done: true }, false)
-    assert c.text == "Call Ada" && c.from == "" && !c.done && d.text == "just words"
+    let e = Todo { text: "Rent", done: true, day: 20270128 }
+    let (f, _i) = todo_in(todo_line(e, false)) ?? (Todo { text: "", done: false }, true)
+    assert f == e && todo_line(e, false) == "[x] 2027-01-28 Rent\r\n"
+    assert c.text == "Call Ada" && c.day == 0 && c.from == "" && !c.done && d.text == "just words"
 }
 test "threads that can have a list" {
     let v = results_in(std.bytes.of_str("{\"threads\":[{\"id\":\"a\",\"title\":\"A\",\"latestRunCompletedAt\":\"2026-12-25T10:00:00Z\"},{\"id\":\"b\",\"title\":\"B\",\"settledAt\":\"2026-12-26T10:00:00Z\",\"latestRunCompletedAt\":\"2026-12-26T10:00:00Z\"},{\"id\":\"c\"},{\"id\":\"d\",\"latestRunCompletedAt\":\"2026-11-25T10:00:00Z\"},{\"id\":\"e\",\"latestRunCompletedAt\":\"2026-12-26T10:00:00Z\",\"lineage\":{\"parentThreadId\":\"a\",\"relationshipToParent\":\"subagent\"}}]}"), T_NOW)
     assert v.len() == 2 && name_of(v[0].id) == "b" && name_of(v[1].id) == "a"
+}
+test "on which day a to-do stands" {
+    let t = Todo { text: "a", done: false, day: 20270105 }
+    assert todo_on(t, 20270105, 20270101) && !todo_on(t, 20270101, 20270101) && todo_on(t, 20270107, 20270107) && todo_on(t, 20270105, 20270107)
+    t.done = true
+    assert !todo_on(t, 20270107, 20270107)
+    t.day = 0
+    assert todo_on(t, 20270101, 20270101) && !todo_on(t, 20270102, 20270101)
 }
