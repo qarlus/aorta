@@ -1,5 +1,9 @@
 # What's new in Aorta
 
+## 0.21.2 (2027-01-01)
+
+- AI usage has one sign in the bar for all your tools, in place of the logo of a single one. The ring around it has a part for each tool, as full as what it has used, and the number beside it is the fullest's.
+
 ## 0.21.1 (2027-01-01)
 
 - New icons in the bar for T3 Code, GitHub and AI usage: each a sign in a ring, with a number beside it when there is one to know.

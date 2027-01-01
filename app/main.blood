@@ -1,7 +1,7 @@
 namespace aorta
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.21.1"
+const VERSION: str = "0.21.2"
 const WIDE: f32 = 2900.0
 /// Notifications shown at once.
 const SHORT: f32 = 60.0
