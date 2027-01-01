@@ -26,11 +26,24 @@ fn git_go(mut s: State, page: str) needs { Apps } {
     s.open = .None
 }
 
-/// Orange while somebody waits for the user's review, pale until the first commit of the day.
+/// How many wait for the user's review, or else what there is today.
+fn git_word(s: State) -> str { let n = if s.git.waiting > 0u32 { s.git.waiting } else { git_on(s.git, s.git_day, 0) }; if s.git.state == GH_TOLD && n > 0u32 { "${n}" } else { "" } }
+/// The mark in a ring of seven parts, the days of this week, as green as in the panel. Orange while somebody waits for the user's review.
 fn git_pill(mut v: ui.View<Msg>, s: State) {
     let call = s.git.waiting > 0u32 && !s.mark_call.is_none()
     let mark = if call { s.mark_call } else { s.mark }
-    if !mark.is_none() { v.image_styled("mark", ui.Size { w: even(s, 18.0), h: even(s, 18.0) }, mark, v.style(ui.Style { opacity: if call || git_on(s.git, s.git_day, 0) > 0u32 { 0.95 } else { 0.55 } })) }
+    dial_pill(mut v, s, git_word(s), if s.git.waiting > 0u32 { orange(s) } else { green(s) }, { mut v, d =>
+        let inks: [ui.Color; 7] = [pen(s, 0.2); 7]
+        let now = week_place(s, s.git_day)
+        for k in 0..now + 1 { let l = s.git_levels[now - k]; if l > 0u8 { inks[k] = level_color(s, if l < 2u8 { 2u8 } else { l }) } }
+        v.canvas("r", ui.Size { w: d, h: d }) { mut c, _t =>
+            let r = d / 2.0 - 1.5
+            for k in 0..7u64 {
+                let from = -1.5707964 + (k.to_f32() + 0.13) * 0.8975979
+                c.arc(ui.canvas.Pt.new(d / 2.0, d / 2.0), r, from, from + 0.66, ui.canvas.StrokeStyle { width: 2.0, ink: inks[k] })
+            }
+        }
+    }, { mut v, pt => if !mark.is_none() { v.image_styled("mark", ui.Size { w: pt, h: pt }, mark, v.style(ui.Style { opacity: if call || git_on(s.git, s.git_day, 0) > 0u32 { 0.95 } else { 0.65 } })) } })
 }
 
 // ---- The panel ----

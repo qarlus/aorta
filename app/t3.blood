@@ -95,10 +95,14 @@ const T3_SIGN: str = "chevron.left.forwardslash.chevron.right"
 
 // ---- In the bar ----
 
-/// Only the logo, as round as Start and the AI ring: orange while an agent waits for the user, pale when all is quiet.
+/// What matters most of them: 0 waits for the user, 1 works, 2 is done, 3 none of it.
+fn t3_most(s: State) -> u64 { let n = t3_counts(s); for k in 0..3u64 { if n[k] > 0 { return k } }; 3 }
+fn t3_word(s: State) -> str { let k = t3_most(s); if k < 3 { "${t3_counts(s)[k]}" } else { "" } }
+/// The logo in a ring: orange with how many wait for the user, turning while they work, green when they are done, pale when all is quiet.
 fn t3_pill(mut v: ui.View<Msg>, s: State) {
-    let n = t3_counts(s)
-    logo(mut v, s, if n[0] > 0 { LOGO_CALL } else { LOGO_T3 }, even(s, 20.0), if n[0] + n[1] + n[2] > 0 { 1.0 } else { 0.6 })
+    let k = t3_most(s)
+    let color = if k < 3 { t3_color(s, k) } else { pen(s, 0.5) }
+    dial_pill(mut v, s, t3_word(s), color, { mut v, d => if k == 1 { busy_ring(mut v, "r", d, color) } else { ring(mut v, "r", d, 2.0, if k < 3 { 1.0 } else { 0.0 }, color) } }, { mut v, pt => logo(mut v, s, if k == 0 { LOGO_CALL } else { LOGO_T3 }, pt, if k < 3 { 1.0 } else { 0.6 }) })
 }
 
 // ---- The panel ----

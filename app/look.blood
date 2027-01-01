@@ -292,6 +292,20 @@ fn wash(s: State, c: ui.Color, much: f32) -> ui.Color {
     let of = if is_light(s) && c == orange(s) { ui.Color.srgb(255u8, 172u8, 48u8, 1.0) } else { c.with_alpha(1.0) }
     over_ground(s, of, if is_light(s) { if c == orange(s) { much * 1.5 } else { much } } else if on_glass(s) { much * 0.42 } else { much })
 }
+/// T3 Code, GitHub and AI usage in the bar: a sign in a ring that says how it stands, and a number when there is one to know.
+fn dial(s: State) -> f32 { even(s, 28.0) }
+fn dial_width(mut v: ui.View<Msg>, s: State, text: str) -> f32 { if text.len() == 0 { pill_high(s) } else { pill_high(s) + z(s, 2.0) + wide(mut v, s, text, 60.0) + z(s, 11.0) } }
+fn dial_pill(mut v: ui.View<Msg>, s: State, text: str, color: ui.Color, hoop: |mut ui.View<Msg>, f32| -> (), inner: |mut ui.View<Msg>, f32| -> ()) {
+    let d = dial(s)
+    let left = (pill_high(s) - d) / 2.0
+    v.row("dial", ui.Box { w: .Fixed(dial_width(mut v, s, text)), h: .Fixed(pill_high(s)), gap: left + z(s, 2.0), align: .Center, pad: ui.Insets { left, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+        v.stack("d", ui.Box { w: .Fixed(d), h: .Fixed(d) }) { mut v =>
+            hoop(mut v, d)
+            v.row("c", ui.Box { w: .Fixed(d), h: .Fixed(d), align: .Center, justify: .Center }) { mut v => inner(mut v, even(s, 16.0)) }
+        }
+        if text.len() > 0 { line(mut v, "n", text, type_pt(s), ui.FACE_SEMIBOLD, color) }
+    }
+}
 /// A word on a breath of its own colour.
 fn chip(mut v: ui.View<Msg>, s: State, key: str, text: str, color: ui.Color) {
     v.row(key, ui.Box { w: .Hug, h: .Fixed(20.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 7.0, bg: .Some(wash(s, color, 0.17)) }) }) { mut v => line(mut v, "t", text, 11.0, ui.FACE_SEMIBOLD, color) }

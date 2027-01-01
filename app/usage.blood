@@ -111,58 +111,37 @@ fn logo(mut v: ui.View<Msg>, s: State, k: u64, size: f32, a: f32) {
 
 // ---- In the bar ----
 
-fn ai_width(s: State) -> f32 {
-    if !has(s, P_AI_EACH) { return even(s, 24.0) + 2.0 * z(s, 9.0) }
+/// The one that is nearest to a limit, of those that told. `AIS`: none has.
+fn ai_most(s: State) -> u64 {
+    let best = AIS
+    for k in 0..AIS { if ai_shown(s, k) && s.ai[k].state == A_TOLD && (best == AIS || fullest(s.ai[k], s.ai_now) > fullest(s.ai[best], s.ai_now)) { best = k } }
+    best
+}
+fn ai_word(s: State) -> str { let k = ai_most(s); if k < AIS { percent(fullest(s.ai[k], s.ai_now)) } else { "" } }
+fn ai_width(mut v: ui.View<Msg>, s: State) -> f32 {
+    if !has(s, P_AI_EACH) { return dial_width(mut v, s, ai_word(s)) }
     let n = std.num.max<u64>(ai_count(s), 1).to_f32()
-    n * even(s, 24.0) + (n - 1.0) * z(s, 6.0) + 2.0 * z(s, 9.0)
+    n * dial(s) + (n - 1.0) * z(s, 5.0) + pill_high(s) - dial(s)
 }
-/// All tools in one: the ring has a part for each, as full as its tightest limit.
-fn ai_one(mut v: ui.View<Msg>, s: State) {
-    let d = even(s, 24.0)
-    let n = ai_count(s)
-    let levels: [f32; 6] = [0.0; 6]
-    let inks: [ui.Color; 6] = [pen(s, 0.6); 6]
-    let i: u64 = 0
-    let only = LOGO_ANY
-    for k in 0..AIS {
-        if !ai_shown(s, k) { continue }
-        let full = fullest(s.ai[k], s.ai_now)
-        levels[i] = v.spring("ai.ring${k}", ui.clamp01(full), motion.REFLOW)
-        if s.ai[k].state == A_TOLD { inks[i] = ai_color(s, full) }
-        only = if n == 1 { k } else { LOGO_ANY }
-        i += 1
-    }
-    v.row("one", ui.Box { w: .Hug, h: .Fixed(pill_high(s)), align: .Center }) { mut v =>
-        v.stack("s", ui.Box { w: .Fixed(d), h: .Fixed(d) }) { mut v =>
-            v.canvas("r", ui.Size { w: d, h: d }) { mut c, _t =>
-                let mid = ui.canvas.Pt.new(d / 2.0, d / 2.0)
-                let r = (d - 2.0) / 2.0 - 0.5
-                let parts = std.num.max<u64>(n, 1)
-                let turn = 6.2831855 / parts.to_f32()
-                // Round ends reach over by half a line, so the gap is that much wider.
-                let gap: f32 = if parts > 1 { 4.6 / r } else { 0.0 }
-                for q in 0..parts {
-                    let from = -1.5707964 + turn * q.to_f32() + gap / 2.0
-                    let long = turn - gap
-                    c.arc(mid, r, from, from + long, ui.canvas.StrokeStyle { width: 2.0, ink: inks[q].with_alpha(0.25), caps: 3u32 })
-                    if levels[q] > 0.004 { c.arc(mid, r, from, from + long * ui.clamp01(levels[q]), ui.canvas.StrokeStyle { width: 2.0, ink: inks[q], caps: 3u32 }) }
-                }
-            }
-            v.row("c", ui.Box { w: .Fixed(d), h: .Fixed(d), align: .Center, justify: .Center }) { mut v => logo(mut v, s, only, even(s, 13.0), 0.95) }
-        }
-    }
-}
+/// The logo of the fullest in a ring as full as it is, and how much that is. Or a ring for each.
 fn ai_pill(mut v: ui.View<Msg>, s: State) {
-    if !has(s, P_AI_EACH) { ai_one(mut v, s); return }
-    v.row("rings", ui.Box { w: .Hug, h: .Fixed(pill_high(s)), gap: z(s, 6.0), align: .Center }) { mut v =>
+    if !has(s, P_AI_EACH) {
+        let k = ai_most(s)
+        let full = if k < AIS { fullest(s.ai[k], s.ai_now) } else { 0.0 }
+        let color = if k < AIS { ai_color(s, full) } else { pen(s, 0.5) }
+        let level = v.spring("ai.most", ui.clamp01(full), motion.REFLOW)
+        dial_pill(mut v, s, ai_word(s), if full >= 0.8 { color } else { pen(s, 0.95) }, { mut v, d => ring(mut v, "r", d, 2.0, level, color) }, { mut v, pt => logo(mut v, s, if k < AIS { k } else { LOGO_ANY }, pt, 0.95) })
+        return
+    }
+    v.row("rings", ui.Box { w: .Hug, h: .Fixed(pill_high(s)), gap: z(s, 5.0), align: .Center }) { mut v =>
         for k in 0..AIS {
             if !ai_shown(s, k) { continue }
             let u = s.ai[k]
             let level = v.spring("ai.ring${k}", ui.clamp01(fullest(u, s.ai_now)), motion.REFLOW)
-            let d = even(s, 24.0)
+            let d = dial(s)
             v.stack_ix(k, ui.Box { w: .Fixed(d), h: .Fixed(d) }) { mut v =>
-                ring(mut v, "r", d, 2.0, level, if u.state == A_TOLD { ai_color(s, fullest(u, s.ai_now)) } else { pen(s, 0.6) })
-                v.row("c", ui.Box { w: .Fixed(d), h: .Fixed(d), align: .Center, justify: .Center }) { mut v => logo(mut v, s, k, even(s, 13.0), if u.state == A_TOLD { 0.95 } else { 0.4 }) }
+                ring(mut v, "r", d, 2.0, level, if u.state == A_TOLD { ai_color(s, fullest(u, s.ai_now)) } else { pen(s, 0.5) })
+                v.row("c", ui.Box { w: .Fixed(d), h: .Fixed(d), align: .Center, justify: .Center }) { mut v => logo(mut v, s, k, even(s, 16.0), if u.state == A_TOLD { 0.95 } else { 0.4 }) }
             }
         }
     }
@@ -329,7 +308,7 @@ fn used_text(plan: str, level: f32) -> str {
 fn ai_page(mut v: ui.View<Msg>, s: State) {
     card(mut v, s, "bar", "In the bar") { mut v =>
         flip(mut v, s, "ai", "Show AI usage", "How much of your plans is used", P_AI)
-        choice(mut v, s, "each", "Icons", "One ring for all tools, or a ring each", P_AI_EACH, ["Grouped", "Separate"], 84.0)
+        choice(mut v, s, "each", "Icons", "The tool nearest to its limit, or all of them", P_AI_EACH, ["Fullest", "All"], 84.0)
     }
     card(mut v, s, "tools", "Tools") { mut v => ai_tools(mut v, s) }
 }

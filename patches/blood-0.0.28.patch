@@ -29,10 +29,10 @@ index 7f33bc1..4fc27b4 100644
  }
 diff --git a/pkg/ui/win/cpu_raster.h b/pkg/ui/win/cpu_raster.h
 new file mode 100644
-index 0000000..555aba3
+index 0000000..52f4270
 --- /dev/null
 +++ b/pkg/ui/win/cpu_raster.h
-@@ -0,0 +1,2011 @@
+@@ -0,0 +1,2022 @@
 +// CPU renderer for slim overlay windows (bars, docks, HUD strips), and for the ordinary windows of
 +// a program that sets BLOOD_UI_PAINT_ON_CPU. Included by d3d12_win.c only.
 +// Draws the frame that ui_gpu_render has already partitioned, shaped and snapped, with the formulas
@@ -842,7 +842,7 @@ index 0000000..555aba3
 +    uint16_t *turn;                // By day: the direction from the sun
 +    uint8_t *fall;                 // And how much of its light arrives
 +} CSky;
-+static struct { CSky card[SKY_CARDS]; uint32_t tick; int64_t from, each; float t; UiGpu *g; bool still; } g_sky;
++static struct { CSky card[SKY_CARDS]; uint32_t tick; int64_t from, each; float t; UiGpu *g; int has; bool still; } g_sky;
 +
 +static inline uint32_t k_hash(uint32_t x) { x ^= x >> 16; x *= 0x7FEB352Du; x ^= x >> 15; x *= 0x846CA68Bu; return x ^ x >> 16; }
 +static inline float k_rand(uint32_t a, uint32_t b) { return (float)(k_hash(a * 0x9E3779B9u ^ b * 0x85EBCA6Bu) >> 8) / 16777216.0f; }
@@ -1136,9 +1136,15 @@ index 0000000..555aba3
 +        }
 +    }
 +}
-+static bool c_has_sky(const UiGpu *g) {
-+    for (uint32_t i = 0, n = g->last_frame.base_t + g->last_frame.ov_t; i < n; i++) if ((g->tris[i].meta[1] & TRI_SKY) != 0u) return true;
-+    return false;
++// 0 nothing moves, 1 only rings, 2 a card with the weather too
++static int c_has_sky(const UiGpu *g) {
++    int has = 0;
++    for (uint32_t i = 0, n = g->last_frame.base_t + g->last_frame.ov_t; i < n && has < 2; i++) {
++        if ((g->tris[i].meta[1] & TRI_SKY) == 0u) continue;
++        V4 how = c_v4(&g->tris[i].ink_a);
++        has = how.r * 16.0f < ((float)SKY_RING - 0.5f) * how.a ? 2 : 1;
++    }
++    return has;
 +}
 +
 +static void cpu_tris(CpuDraw *d, uint32_t first, uint32_t count) {
@@ -2021,7 +2027,11 @@ index 0000000..555aba3
 +    (void)m; (void)at;
 +    UiGpu *g = g_sky.g;
 +    LARGE_INTEGER now;
-+    if (g && g->cpu && (HWND)g->surf.hwnd == h && c_has_sky(g)) {
++    int has = g && g->cpu && (HWND)g->surf.hwnd == h ? c_has_sky(g) : 0;
++    if (has) {
++        // A ring in the bar may turn for hours: half as often is enough for it.
++        if (!g_sky.still && has != g_sky.has) { g_sky.has = has; (void)SetTimer(h, id, has == 2 ? SKY_MS : 2 * SKY_MS, sky_next); }
++        if (!IsWindowVisible(h)) return;
 +        (void)QueryPerformanceCounter(&now);
 +        g_sky.t = 30.0f + (float)((double)(now.QuadPart - g_sky.from) / (double)g_sky.each);
 +        g_sky.tick++;
@@ -2041,6 +2051,7 @@ index 0000000..555aba3
 +    (void)QueryPerformanceFrequency(&each);
 +    g_sky.from = now.QuadPart; g_sky.each = each.QuadPart; g_sky.t = 30.0f; g_sky.tick++;
 +    g_sky.still = !move;
++    g_sky.has = 2;
 +    // Without animations it comes once a minute, to see whether all of it can go.
 +    if (SetTimer((HWND)g->surf.hwnd, 0x5C1u, move ? SKY_MS : 60000u, sky_next)) g_sky.g = g;
 +}

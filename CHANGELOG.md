@@ -1,5 +1,12 @@
 # What's new in Aorta
 
+## 0.21.1 (2027-01-01)
+
+- New icons in the bar for T3 Code, GitHub and AI usage: each a sign in a ring, with a number beside it when there is one to know.
+- T3 Code: orange with how many agents wait for you, a turning blue ring with how many work, green with how many are done.
+- GitHub: a ring of seven parts, one for each day of this week, and your contributions today. It turns orange with the number of reviews that wait for you.
+- AI usage: the tool nearest to its limit, and how much of it is used. *AI Usage* in the settings can show a ring for every tool instead.
+
 ## 0.21.0 (2027-01-01)
 
 - Weather cards that move like the weather outside: sun with turning rays, drifting clouds, rain that leans with the wind, snow, fog, lightning, and a night with moon and stars. Harder rain and stronger wind look it.
