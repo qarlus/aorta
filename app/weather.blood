@@ -15,6 +15,13 @@ fn sky_of(code: i64) -> u64 {
     if code == 0 || code == 1 { SKY_CLEAR } else if code == 2 { SKY_PARTLY } else if code == 45 || code == 48 { SKY_FOG } else if (code >= 51 && code <= 67) || (code >= 80 && code <= 82) { SKY_RAIN } else if (code >= 71 && code <= 77) || code == 85 || code == 86 { SKY_SNOW } else if code >= 95 { SKY_STORM } else { SKY_CLOUDY }
 }
 
+/// How hard it rains or snows, 0 to 1.
+fn force_of(code: i64) -> f32 {
+    for k in [51i64, 56, 61, 66, 71, 77, 80, 85] { if code == k { return 0.15 } }
+    for k in [55i64, 57, 65, 67, 75, 82, 86, 96, 99] { if code == k { return 1.0 } }
+    0.5
+}
+
 /// `lat`, `lon`: to about a kilometre, which is all that is ever sent.
 /// `zone`: of its clocks, "Asia/Tokyo", or nothing while that isn't known.
 pub struct Town { name: str, area: str, lat: str, lon: str, zone: str }
@@ -23,7 +30,7 @@ const PLACES: u64 = 6
 /// `rain`: how likely, in percent. Always Celsius and km/h here.
 @derive(Copy) pub struct SkyHour { hour: i64, temp: f32, sky: u64, rain: f32, day: bool }
 @derive(Copy) pub struct SkyDay { day: i64, low: f32, high: f32, sky: u64, rain: f32 }
-pub struct Weather { temp: f32, feels: f32, wind: f32, humid: f32, sky: u64, day: bool, hours: Vec<SkyHour>, days: Vec<SkyDay>, zone: str }
+pub struct Weather { temp: f32, feels: f32, wind: f32, humid: f32, sky: u64, force: f32, day: bool, hours: Vec<SkyHour>, days: Vec<SkyDay>, zone: str }
 
 // ---- Questions ----
 
@@ -187,7 +194,7 @@ fn weather_at(all: std.json.Cursor) -> Option<Weather> {
         }
     }
     if hours.len() == 0 || days.len() == 0 { return .None }
-    .Some(Weather { temp: temp.to_f32(), feels: small(number_in(now, "apparent_temperature")), wind: small(number_in(now, "wind_speed_10m")), humid: small(number_in(now, "relative_humidity_2m")), sky: sky_of(small(number_in(now, "weather_code")).to_i64()), day: small(number_in(now, "is_day")) > 0.5, hours, days, zone: zone_in(text_in(all, "timezone")) })
+    .Some(Weather { temp: temp.to_f32(), feels: small(number_in(now, "apparent_temperature")), wind: small(number_in(now, "wind_speed_10m")), humid: small(number_in(now, "relative_humidity_2m")), sky: sky_of(small(number_in(now, "weather_code")).to_i64()), force: force_of(small(number_in(now, "weather_code")).to_i64()), day: small(number_in(now, "is_day")) > 0.5, hours, days, zone: zone_in(text_in(all, "timezone")) })
 }
 
 // ---- Time elsewhere ----
@@ -354,4 +361,5 @@ test "every sky has a picture" {
         for i in 0..24u64 { assert p[i * 4 + 3] < 128u8 && p[(23 * 24 + i) * 4 + 3] < 128u8 && p[i * 24 * 4 + 3] < 128u8 && p[(i * 24 + 23) * 4 + 3] < 128u8 }
     }
     assert sky_pic(SKY_CLEAR, false) == 7 && sky_pic(SKY_PARTLY, false) == 8 && sky_pic(SKY_RAIN, false) == SKY_RAIN && sky_of(3) == SKY_CLOUDY && sky_of(99) == SKY_STORM
+    assert force_of(61) < force_of(63) && force_of(63) < force_of(65) && force_of(0) == 0.5
 }

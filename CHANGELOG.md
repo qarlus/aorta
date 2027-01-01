@@ -1,5 +1,14 @@
 # What's new in Aorta
 
+## 0.21.0 (2027-01-01)
+
+- Weather cards that move like the weather outside: sun with turning rays, drifting clouds, rain that leans with the wind, snow, fog, lightning, and a night with moon and stars. Harder rain and stronger wind look it.
+- Each of your other places has a small moving card of its own. Click one to switch to it. Warm and cold days have their own colours in the week.
+- T3 Code has a new panel: how many agents wait, work and are done in large numbers, and a card for each thread with its model and project, its sub-agents on the same card. A ring turns around what is at work.
+- GitHub has a new panel: your contributions this week and your days in a row, the squares with their months, pull requests as cards, and commits along a line. Point at a day for its count.
+- AI usage has a new panel: a ring for each tool, and below it the limits of the one you point at, with a bar for each.
+- The cards only move while their panel is open, and stand still if animations are off in Windows.
+
 ## 0.20.0 (2027-01-01)
 
 - A new look for all of Aorta: panes of glass with your wallpaper showing softly through them, dark and light. The pills stay where they are, and what opens is a panel of its own below.

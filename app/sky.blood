@@ -78,9 +78,7 @@ fn sync_sky(mut s: State) needs { Sky, Zones, Sys } {
     s.towns_told = Sky.found() != 0u32
 }
 
-/// The pictures come in two sizes: for the bar and lists, and for the panel's large one.
 const SKY_SMALL: u64 = 40
-const SKY_LARGE: u64 = 112
 fn sky_sign(mut v: ui.View<Msg>, key: str, all: [ui.ImageId; 9], k: u64, size: f32) {
     if !all[k].is_none() { v.image(key, ui.Size { w: size, h: size }, all[k]) } else { v.rect(key, ui.Box { w: .Fixed(size), h: .Fixed(size) }) }
 }
@@ -108,8 +106,8 @@ fn sky_door(mut v: ui.View<Msg>, s: State, p: Place) {
 
 // ---- The panel ----
 
-const SKY_ROW: f32 = 26.0
-/// The places to switch between, under the head of a panel. One alone needs no list.
+const SKY_ROW: f32 = 24.0
+/// The clocks to switch between, under the head of a panel. One alone needs no list.
 const PLACE_ROW: f32 = 28.0
 fn rows_height(n: u64) -> f32 { if n > 1 { n.to_f32() * PLACE_ROW + HAIR } else { 0.0 } }
 /// `room`: for the `end`, so that what stands before it is in line.
@@ -152,8 +150,62 @@ fn clock_rows(mut v: ui.View<Msg>, s: State, a: f32) {
     }
 }
 
-fn sky_height(s: State) -> f32 { SKY_H + rows_height(s.places.len()) }
-const SKY_H: f32 = 2.0 * BRIM + 48.0 + 40.0 + HAIR + 84.0 + HAIR + 7.0 * SKY_ROW + 22.0
+const SKY_CARD: f32 = 146.0
+const SKY_FACTS: f32 = 50.0
+const SKY_HOURS: f32 = 94.0
+const SKY_PLACE: f32 = 52.0
+const SKY_H: f32 = 2.0 * BRIM + SKY_CARD + SKY_FACTS + SKY_HOURS + 7.0 * SKY_ROW + 14.0 + 3.0 * AIR + 24.0
+/// The other places are small cards, up to three beside each other.
+fn places_wide(n: u64) -> u64 { if n == 4 { 2 } else { std.num.clamp<u64>(n, 1, 3) } }
+fn places_rows(s: State) -> u64 { let n = std.num.max<u64>(s.places.len(), 1) - 1; (n + places_wide(n) - 1) / places_wide(n) }
+fn sky_height(s: State) -> f32 { SKY_H + places_rows(s).to_f32() * (SKY_PLACE + AIR) }
+
+/// The weather as it looks outside, moving.
+fn sky_air(mut v: ui.View<Msg>, w: Weather, size: ui.Size) {
+    v.canvas("air", size) { mut c, _t =>
+        let what = ui.Color { r: w.sky.to_f32() / 16.0, g: w.force, b: if w.day { 1.0 } else { 0.0 }, a: 1.0 }
+        let how = ui.Color { r: std.num.clamp<f32>(w.wind, 0.0, 150.0) / 200.0, g: 0.13, b: 0.0, a: 1.0 }
+        c.tri(ui.canvas.Pt.new(0.0, 0.0), ui.canvas.Pt.new(size.w, size.h), ui.canvas.Pt.new(0.0, size.h), what, how, ui.Color.clear(), MOVING)
+    }
+}
+/// The place that is shown.
+fn sky_card(mut v: ui.View<Msg>, s: State, w: Weather, a: f32) {
+    let units = pref(s, P_UNITS)
+    let size = ui.Size { w: SLIM_IN, h: SKY_CARD }
+    v.stack("now", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: v.style(ui.Style { opacity: a }) }) { mut v =>
+        sky_air(mut v, w, size)
+        v.col("t", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), pad: ui.Insets { left: 16.0, right: 16.0, top: 12.0, bottom: 13.0 } }) { mut v =>
+            v.row("n", ui.Box { w: .Fixed(190.0) }) { mut v => line(mut v, "n", if s.place < s.places.len() { s.places[s.place].name } else { "" }, 13.5, ui.FACE_SEMIBOLD, snow(1.0)) }
+            line(mut v, "t", temp_text(w.temp, units), 46.0, ui.FACE_SEMIBOLD, snow(1.0))
+            v.space()
+            line(mut v, "s", SKY_NAMES[w.sky], 13.0, ui.FACE_SEMIBOLD, snow(1.0))
+            line(mut v, "h", "${temp_text(w.days[0].high, units)} / ${temp_text(w.days[0].low, units)}", 12.0, ui.FACE_MEDIUM, snow(0.85))
+        }
+    }
+}
+/// Another one, to change to.
+fn sky_place(mut v: ui.View<Msg>, s: State, i: u64, wide: f32) {
+    let size = ui.Size { w: wide, h: SKY_PLACE }
+    let temp = if s.airs[i] is .Some(w) { temp_text(w.temp, pref(s, P_UNITS)) } else { "–" }
+    let look = v.style(ui.Style { radius: 13.0, bg: .Some(card_tone(s)), hover_opacity: .Some(0.82), pressed_opacity: .Some(0.68) })
+    v.stack_at("place", i, ui.Box { w: .Fixed(wide), h: .Fixed(SKY_PLACE), style: look }) { mut v =>
+        v.on_click(.PlaceShow { ix: i })
+        v.describe_click_label("${s.places[i].name}, ${temp}")
+        let lit = s.airs[i].is_some()
+        if s.airs[i] is .Some(w) { sky_air(mut v, w, size) }
+        v.col("t", ui.Box { w: .Fixed(wide), h: .Fixed(SKY_PLACE), justify: .Center, pad: ui.Insets.xy(11.0, 0.0) }) { mut v =>
+            v.row("n", ui.Box { w: .Fixed(wide - 20.0) }) { mut v => line(mut v, "t", s.places[i].name, 11.5, ui.FACE_SEMIBOLD, if lit { snow(0.95) } else { pen(s, 0.8) }) }
+            line(mut v, "d", temp, 17.0, ui.FACE_SEMIBOLD, if lit { snow(1.0) } else { pen(s, 0.9) })
+        }
+    }
+}
+/// From blue for frost to orange for heat.
+fn warmth(s: State, c: f32) -> ui.Color {
+    let marks: [(f32, [u8; 3]); 5] = [(-6.0, [92u8, 132u8, 240u8]), (6.0, [62u8, 178u8, 232u8]), (15.0, [74u8, 200u8, 140u8]), (23.0, [246u8, 196u8, 70u8]), (32.0, [244u8, 110u8, 60u8])]
+    let out = solid(marks[0].1)
+    for i in 1..5u64 { out = ui.Color.mix_srgb(out, solid(marks[i].1), ui.clamp01((c - marks[i - 1].0) / (marks[i].0 - marks[i - 1].0))) }
+    out.with_alpha(if is_light(s) { 1.0 } else { 0.95 })
+}
 
 /// A number and what it is.
 fn sky_fact(mut v: ui.View<Msg>, s: State, key: str, name: str, text: str) {
@@ -171,76 +223,68 @@ fn sky_panel(mut v: ui.View<Msg>, s: State, q: f32) {
             nothing(mut v, s, "sun.max", if s.sky_state == S_ASKING { "One moment" } else { "No weather" }, if s.sky_state == S_SILENT { "Open-Meteo doesn't answer" } else { "" }, SLIM_IN, sky_height(s) - 2.0 * BRIM)
             return
         }
-        v.row("now", ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(48.0), gap: 10.0, align: .Center, pad: ui.Insets { left: INSET, right: 2.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: part(s, q, 0, 4) }) }) { mut v =>
-            sky_sign(mut v, "i", s.skies_big, sky_pic(w.sky, w.day), 36.0)
-            line(mut v, "t", temp_text(w.temp, units), 26.0, ui.FACE_SEMIBOLD, pen(s, 1.0))
-            v.space()
-            v.col("where", ui.Box { w: .Hug, align: .End, gap: 1.0 }) { mut v =>
-                v.row("n", ui.Box { w: .Hug, max_w: 120.0 }) { mut v => line(mut v, "n", if s.place < s.places.len() { s.places[s.place].name } else { "" }, 12.5, ui.FACE_SEMIBOLD, pen(s, 0.95)) }
-                line(mut v, "s", SKY_NAMES[w.sky], 11.5, 0u8, pen(s, 0.55))
-            }
-            mini(mut v, s, "set", "gear", "Weather settings", .SetUp { page: PAGE_TIME })
-        }
-        if s.places.len() > 1 {
-            v.col("places", ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(rows_height(s.places.len())), style: v.style(ui.Style { opacity: part(s, q, 1, 4) }) }) { mut v =>
-                for i in 0..s.places.len() {
-                    let (sky, temp) = if s.airs[i] is .Some(a) { (sky_pic(a.sky, a.day), temp_text(a.temp, units)) } else { (SKY_PICS, "–") }
-                    place_row(mut v, s, i, s.place == i, s.places[i].name, s.places[i].area, temp, 32.0, { mut v => if sky < SKY_PICS { sky_sign(mut v, "i", s.skies, sky, 18.0) } }, .PlaceShow { ix: i })
-                }
-                hair(mut v, s, "l", SLIM_IN)
+        sky_card(mut v, s, w, part(s, q, 0, 4))
+        let others: Vec<u64> = []
+        for i in 0..s.places.len() { if i != s.place { others.push(i) } }
+        let beside = places_wide(others.len())
+        let wide = (SLIM_IN - AIR * (beside - 1).to_f32()) / beside.to_f32()
+        for r in 0..places_rows(s) {
+            v.row_at("row", r, ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(SKY_PLACE + AIR), gap: AIR, align: .End, style: v.style(ui.Style { opacity: part(s, q, 1, 4) }) }) { mut v =>
+                for k in r * beside..std.num.min<u64>((r + 1) * beside, others.len()) { sky_place(mut v, s, others[k], if others.len() == 5 && r == 1 { (SLIM_IN - AIR) / 2.0 } else { wide }) }
             }
         }
-        v.col("facts", ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(40.0 + HAIR), style: v.style(ui.Style { opacity: part(s, q, 1, 4) }) }) { mut v =>
-            v.row("r", ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(40.0), align: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
-                sky_fact(mut v, s, "feels", "Feels like", temp_text(w.feels, units))
-                sky_fact(mut v, s, "rain", "Rain today", "${std.f32.round(w.days[0].rain).to_i64()}%")
-                sky_fact(mut v, s, "wind", "Wind", wind_text(w.wind, units))
-                sky_fact(mut v, s, "humid", "Humidity", "${std.f32.round(w.humid).to_i64()}%")
-            }
-            hair(mut v, s, "l", SLIM_IN)
+        v.rect("g1", ui.Box { w: .Fixed(1.0), h: .Fixed(AIR) })
+        v.row("facts", ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(SKY_FACTS), align: .Center, pad: ui.Insets.xy(4.0, 0.0), style: sheet_look(mut v, s, part(s, q, 1, 4)) }) { mut v =>
+            sky_fact(mut v, s, "feels", "Feels like", temp_text(w.feels, units))
+            sky_fact(mut v, s, "rain", "Rain today", "${std.f32.round(w.days[0].rain).to_i64()}%")
+            sky_fact(mut v, s, "wind", "Wind", wind_text(w.wind, units))
+            sky_fact(mut v, s, "humid", "Humidity", "${std.f32.round(w.humid).to_i64()}%")
         }
-        v.col("hours", ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(84.0 + HAIR), style: v.style(ui.Style { opacity: part(s, q, 2, 4) }) }) { mut v =>
-            v.row("r", ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(84.0), align: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
-                // Every other hour, so that it reaches into the next part of the day.
-                for i in 0..std.num.min<u64>((w.hours.len() + 1) / 2, 7) {
-                    let h = w.hours[i * 2]
-                    if i == 0 { h.temp = w.temp; h.sky = w.sky; h.day = w.day }
-                    v.col_ix(i, ui.Box { w: .Fixed((SLIM_IN - 8.0) / 7.0), gap: 3.0, align: .Center }) { mut v =>
-                        line(mut v, "h", if i == 0 { "Now" } else { sky_hour(s, h.hour) }, 11.0, 0u8, pen(s, 0.5))
-                        sky_sign(mut v, "i", s.skies, sky_pic(h.sky, h.day), 20.0)
-                        line(mut v, "t", temp_text(h.temp, units), 12.5, ui.FACE_MEDIUM, pen(s, 0.95))
-                        line(mut v, "r", if h.rain >= 10.0 { "${std.f32.round(h.rain).to_i64()}%" } else { " " }, 11.0, ui.FACE_MEDIUM, blue(s))
-                    }
+        v.rect("g2", ui.Box { w: .Fixed(1.0), h: .Fixed(AIR) })
+        v.row("hours", ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(SKY_HOURS), align: .Center, pad: ui.Insets.xy(4.0, 0.0), style: sheet_look(mut v, s, part(s, q, 2, 4)) }) { mut v =>
+            // Every other hour, so that it reaches into the next part of the day.
+            for i in 0..std.num.min<u64>((w.hours.len() + 1) / 2, 7) {
+                let h = w.hours[i * 2]
+                if i == 0 { h.temp = w.temp; h.sky = w.sky; h.day = w.day }
+                v.col_ix(i, ui.Box { w: .Fixed((SLIM_IN - 8.0) / 7.0), gap: 3.0, align: .Center }) { mut v =>
+                    line(mut v, "h", if i == 0 { "Now" } else { sky_hour(s, h.hour) }, 11.0, if i == 0 { ui.FACE_SEMIBOLD } else { 0u8 }, pen(s, if i == 0 { 0.95 } else { 0.5 }))
+                    sky_sign(mut v, "i", s.skies, sky_pic(h.sky, h.day), 22.0)
+                    line(mut v, "t", temp_text(h.temp, units), 12.5, ui.FACE_SEMIBOLD, pen(s, 0.95))
+                    line(mut v, "r", if h.rain >= 10.0 { "${std.f32.round(h.rain).to_i64()}%" } else { " " }, 10.5, ui.FACE_MEDIUM, blue(s))
                 }
             }
-            hair(mut v, s, "l", SLIM_IN)
         }
+        v.rect("g3", ui.Box { w: .Fixed(1.0), h: .Fixed(AIR) })
         let low = w.days[0].low
         let high = w.days[0].high
         for d in w.days { low = std.num.min<f32>(low, d.low); high = std.num.max<f32>(high, d.high) }
         let span = std.num.max<f32>(high - low, 1.0)
-        v.col("days", ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(7.0 * SKY_ROW), style: v.style(ui.Style { opacity: part(s, q, 3, 4) }) }) { mut v =>
+        v.col("days", ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(7.0 * SKY_ROW + 14.0), pad: ui.Insets.xy(0.0, 7.0), style: sheet_look(mut v, s, part(s, q, 3, 4)) }) { mut v =>
             for i in 0..w.days.len() {
                 let d = w.days[i]
-                v.row_ix(i, ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(SKY_ROW), align: .Center, pad: ui.Insets.xy(INSET, 0.0) }) { mut v =>
+                v.row_ix(i, ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(SKY_ROW), align: .Center, pad: ui.Insets.xy(13.0, 0.0) }) { mut v =>
                     v.row("d", ui.Box { w: .Fixed(44.0) }) { mut v => line(mut v, "t", if i == 0 { "Today" } else { DAYS[weekday_of(d.day / 10000, (d.day / 100 % 100).to_u64(), d.day % 100)] }, 12.5, ui.FACE_MEDIUM, pen(s, if i == 0 { 1.0 } else { 0.8 })) }
                     sky_sign(mut v, "i", s.skies, sky_pic(d.sky, true), 18.0)
                     v.row("r", ui.Box { w: .Fixed(38.0), justify: .Center }) { mut v => line(mut v, "t", if d.rain >= 10.0 { "${std.f32.round(d.rain).to_i64()}%" } else { " " }, 11.0, ui.FACE_MEDIUM, blue(s)) }
                     v.row("l", ui.Box { w: .Fixed(32.0), justify: .End }) { mut v => line(mut v, "t", temp_text(d.low, units), 12.5, 0u8, pen(s, 0.55)) }
                     // From the coldest to the warmest of the week, and where this day is in it.
-                    let rail: f32 = 84.0
+                    let rail: f32 = 78.0
                     let from = std.f32.round((d.low - low) / span * rail)
                     let long = std.num.max<f32>(std.f32.round((d.high - low) / span * rail) - from, 4.0)
-                    v.row("bar", ui.Box { w: .Fixed(rail + 20.0), h: .Fixed(4.0), justify: .Center }) { mut v =>
-                        v.row("rail", ui.Box { w: .Fixed(rail), h: .Fixed(4.0), pad: ui.Insets { left: std.num.min<f32>(from, rail - 4.0), right: 0.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { radius: 2.0, bg: .Some(tone(s, 48u8)) }) }) { mut v =>
-                            v.rect("f", ui.Box { w: .Fixed(std.num.min<f32>(long, rail)), h: .Fixed(4.0), style: v.style(ui.Style { radius: 2.0, bg: .Some(accent(s)) }) })
+                    v.row("bar", ui.Box { w: .Fixed(rail + 20.0), h: .Fixed(5.0), justify: .Center }) { mut v =>
+                        v.row("rail", ui.Box { w: .Fixed(rail), h: .Fixed(5.0), pad: ui.Insets { left: std.num.min<f32>(from, rail - 4.0), right: 0.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { radius: 2.5, bg: .Some(tone(s, 48u8)) }) }) { mut v =>
+                            v.rect("f", ui.Box { w: .Fixed(std.num.min<f32>(long, rail)), h: .Fixed(5.0), style: v.style(ui.Style { radius: 2.5, gradient: .Some(ui.Gradient { from: warmth(s, d.low), to: warmth(s, d.high), vertical: false }) }) })
                         }
                     }
                     v.row("h", ui.Box { w: .Fixed(36.0), justify: .End }) { mut v => line(mut v, "t", temp_text(d.high, units), 12.5, ui.FACE_MEDIUM, pen(s, 0.95)) }
                 }
             }
         }
-        v.row("foot", ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(22.0), align: .Center, pad: ui.Insets.xy(INSET, 0.0), style: v.style(ui.Style { opacity: part(s, q, 3, 4) }) }) { mut v => line(mut v, "t", if s.sky_state == S_SILENT { "Open-Meteo doesn't answer. This is a while old" } else { "Weather data by Open-Meteo.com" }, 10.5, 0u8, pen(s, 0.35)) }
+        v.row("foot", ui.Box { w: .Fixed(SLIM_IN), h: .Fixed(24.0), align: .Center, pad: ui.Insets { left: INSET, right: 2.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: part(s, q, 3, 4) }) }) { mut v =>
+            line(mut v, "t", if s.sky_state == S_SILENT { "Open-Meteo doesn't answer. This is a while old" } else { "Weather data by Open-Meteo.com" }, 10.5, 0u8, pen(s, 0.4))
+            v.space()
+            glyph(mut v, s, "set", "gear", "Weather settings", 22.0, 12.0, 0.62, .SetUp { page: PAGE_TIME })
+        }
     }
 }
 

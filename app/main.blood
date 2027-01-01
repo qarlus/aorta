@@ -1,7 +1,7 @@
 namespace aorta
 
 const STEP: f32 = 0.02
-const VERSION: str = "0.20.0"
+const VERSION: str = "0.21.0"
 const WIDE: f32 = 2900.0
 /// Notifications shown at once.
 const SHORT: f32 = 60.0
@@ -254,17 +254,13 @@ fn signs_of(mut s: State, mut sh: ui.Window) -> bool needs { ui.WindowHost } {
     if light != s.signs_light {
         s.signs_light = light
         for k in 0..s.logos.len() { drop_image(mut sh, mut s.logos[k]) }
-        for k in 0..SKY_PICS { drop_image(mut sh, mut s.skies[k]); drop_image(mut sh, mut s.skies_big[k]) }
+        for k in 0..SKY_PICS { drop_image(mut sh, mut s.skies[k]) }
         drop_image(mut sh, mut s.mark)
         drop_image(mut sh, mut s.mark_call)
     }
     let again = false
     if s.skies[0].is_none() && s.sky.is_some() {
         for k in 0..SKY_PICS { s.skies[k] = sh.replace_image(s.skies[k], sky_pixels(k, SKY_SMALL, light), SKY_SMALL, SKY_SMALL) }
-        again = true
-    }
-    if s.skies_big[0].is_none() && s.open == .Weather {
-        for k in 0..SKY_PICS { s.skies_big[k] = sh.replace_image(s.skies_big[k], sky_pixels(k, SKY_LARGE, light), SKY_LARGE, SKY_LARGE) }
         again = true
     }
     if s.logos[0].is_none() && (ai_count(s) > 0 || t3_shown(s) || s.open == .Vault || on_page(s, PAGE_AI) || on_page(s, PAGE_VAULT)) {

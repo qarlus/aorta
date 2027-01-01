@@ -279,6 +279,32 @@ fn ring(mut v: ui.View<Msg>, key: str, size: f32, width: f32, level: f32, color:
     }
 }
 
+/// Pictures that move are `TRI_SKY` in Blood's drawing code, which says what the numbers are, and draws them by itself.
+const MOVING: u32 = 0x20000000
+const MOVING_RING: f32 = 7.0
+/// A ring around what is at work.
+fn busy_ring(mut v: ui.View<Msg>, key: str, size: f32, color: ui.Color) {
+    v.canvas(key, ui.Size { w: size, h: size }) { mut c, _t => c.tri(ui.canvas.Pt.new(0.0, 0.0), ui.canvas.Pt.new(size, size), ui.canvas.Pt.new(0.0, size), ui.Color { r: MOVING_RING / 16.0, g: 0.0, b: 0.0, a: 1.0 }, ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }, color, MOVING) }
+}
+/// A breath of a colour. In the dark look a little goes a long way.
+fn wash(s: State, c: ui.Color, much: f32) -> ui.Color {
+    // Little of a dark orange on white is pink.
+    let of = if is_light(s) && c == orange(s) { ui.Color.srgb(255u8, 172u8, 48u8, 1.0) } else { c.with_alpha(1.0) }
+    over_ground(s, of, if is_light(s) { if c == orange(s) { much * 1.5 } else { much } } else if on_glass(s) { much * 0.42 } else { much })
+}
+/// A word on a breath of its own colour.
+fn chip(mut v: ui.View<Msg>, s: State, key: str, text: str, color: ui.Color) {
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(20.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 7.0, bg: .Some(wash(s, color, 0.17)) }) }) { mut v => line(mut v, "t", text, 11.0, ui.FACE_SEMIBOLD, color) }
+}
+/// How wide that is.
+fn chip_wide(mut v: ui.View<Msg>, text: str) -> f32 { std.f32.ceil(v.measure_text(text, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))) + 17.0 }
+/// A sheet that can be pressed.
+fn tile_look(mut v: ui.View<Msg>, s: State, a: f32, on: bool) -> ui.StyleId {
+    v.style(ui.Style { opacity: a, radius: 12.0, bg: .Some(if on { tone(s, 46u8) } else { card_tone(s) }), hover_bg: .Some(tone(s, 46u8)), pressed_bg: .Some(tone(s, 56u8)) })
+}
+/// Between two sheets.
+const AIR: f32 = 6.0
+
 /// A length that eases to its new value. It stops within a tenth of a point, where nobody sees the rest.
 fn points(mut v: ui.View<Msg>, key: str, to: f32) -> f32 { v.spring(key, to * 0.01, motion.REFLOW) / 0.01 }
 

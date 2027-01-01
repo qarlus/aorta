@@ -422,7 +422,6 @@ pub struct State {
     towns_told: bool = false
     town_draft: str = ""
     skies: [ui.ImageId; 9] = [ui.ImageId.none(); 9]
-    skies_big: [ui.ImageId; 9] = [ui.ImageId.none(); 9]
     /// The network whose password is being typed.
     ask: u32 = 0
     pass: str = ""

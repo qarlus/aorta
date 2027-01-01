@@ -29,10 +29,10 @@ index 7f33bc1..4fc27b4 100644
  }
 diff --git a/pkg/ui/win/cpu_raster.h b/pkg/ui/win/cpu_raster.h
 new file mode 100644
-index 0000000..bc00a54
+index 0000000..555aba3
 --- /dev/null
 +++ b/pkg/ui/win/cpu_raster.h
-@@ -0,0 +1,1664 @@
+@@ -0,0 +1,2011 @@
 +// CPU renderer for slim overlay windows (bars, docks, HUD strips), and for the ordinary windows of
 +// a program that sets BLOOD_UI_PAINT_ON_CPU. Included by d3d12_win.c only.
 +// Draws the frame that ui_gpu_render has already partitioned, shaped and snapped, with the formulas
@@ -826,10 +826,326 @@ index 0000000..bc00a54
 +    return (d > 0.0f || (d == 0.0f && (dy < 0.0f || (dy == 0.0f && dx > 0.0f)))) ? 1.0f : 0.0f;
 +}
 +
++// A triangle with this flag is a picture that moves: a card with the weather on it, or the ring around what is at work. a = its
++// top left, b = its bottom right. Inks: a = (what / 16, how hard it rains or snows, 1 by day; its alpha is how much of it is seen),
++// b = (wind in km/h / 200, how round it is / 100, 1 if it stands still), c = the colour of a ring. It is drawn from noise and a few
++// hundred drops into a picture of its own, and again thirty times a second for as long as it is there: by a timer that draws only
++// what moves, so that nothing else has to be thought about again.
++#define TRI_SKY 0x20000000u
++enum { SKY_CLEAR, SKY_PARTLY, SKY_CLOUDY, SKY_FOG, SKY_RAIN, SKY_SNOW, SKY_STORM, SKY_RING, SKY_MS = 30, SKY_CARDS = 7, SKY_TILE = 256 };
++typedef struct CSky {
++    uint32_t key[6], used, drawn;  // What it shows; when it was last needed, and last drawn
++    int w, h, th;
++    float scale, lead;             // `lead`: how far the clouds are ahead, so that the sun is out when it is first seen
++    uint32_t *back, *out;          // The sky behind everything; the whole picture
++    uint8_t *cover, *shade;        // Clouds at half the size, SKY_TILE wide, and the same again at the end
++    uint16_t *turn;                // By day: the direction from the sun
++    uint8_t *fall;                 // And how much of its light arrives
++} CSky;
++static struct { CSky card[SKY_CARDS]; uint32_t tick; int64_t from, each; float t; UiGpu *g; bool still; } g_sky;
++
++static inline uint32_t k_hash(uint32_t x) { x ^= x >> 16; x *= 0x7FEB352Du; x ^= x >> 15; x *= 0x846CA68Bu; return x ^ x >> 16; }
++static inline float k_rand(uint32_t a, uint32_t b) { return (float)(k_hash(a * 0x9E3779B9u ^ b * 0x85EBCA6Bu) >> 8) / 16777216.0f; }
++// Noise that begins again after `px` steps.
++static float k_noise(float x, float y, int px, uint32_t seed) {
++    int ix = (int)floorf(x), iy = (int)floorf(y);
++    float fx = x - (float)ix, fy = y - (float)iy;
++    fx = fx * fx * (3.0f - 2.0f * fx); fy = fy * fy * (3.0f - 2.0f * fy);
++    uint32_t x0 = (uint32_t)(ix % px), x1 = (uint32_t)((ix + 1) % px), y0 = (uint32_t)iy * 7919u + seed, y1 = y0 + 7919u;
++    return c_mix(c_mix(k_rand(x0, y0), k_rand(x1, y0), fx), c_mix(k_rand(x0, y1), k_rand(x1, y1), fx), fy);
++}
++typedef struct KLook { uint32_t top, low, lit, dark; float thr, soft, much; } KLook; // Colours 0xRRGGBB. Above `thr` there are clouds
++static KLook k_look(int what, bool day) {
++    static const KLook days[] = {
++        { 0x1A5CB0, 0x559DE0, 0xFFFFFF, 0xB4D0EE, 0.60f, 0.34f, 0.42f }, { 0x2264B2, 0x659FD8, 0xFFFFFF, 0x8FA9C8, 0.52f, 0.20f, 0.96f }, { 0x465972, 0x72869E, 0xB9C5D3, 0x566980, 0.30f, 0.34f, 0.95f },
++        { 0x5C6A79, 0x8896A3, 0xC3CBD3, 0x7B8894, 0.26f, 0.50f, 0.80f }, { 0x2C3F57, 0x566D86, 0x7F92A8, 0x34465D, 0.28f, 0.36f, 0.95f }, { 0x4C637F, 0x869CB4, 0xC9D4E0, 0x667B94, 0.30f, 0.38f, 0.90f }, { 0x181F30, 0x39455F, 0x5A6682, 0x1B2335, 0.24f, 0.36f, 0.97f } };
++    static const KLook nights[] = {
++        { 0x060C22, 0x1E3060, 0x4A5E92, 0x1D2C58, 0.66f, 0.34f, 0.35f }, { 0x081028, 0x22356A, 0x5B6C98, 0x1A2647, 0.52f, 0.22f, 0.95f }, { 0x10182A, 0x2B3852, 0x47546F, 0x1A2337, 0.30f, 0.34f, 0.95f },
++        { 0x1A232E, 0x3C4855, 0x66727F, 0x2C3742, 0.26f, 0.50f, 0.80f }, { 0x0B1322, 0x26354D, 0x3D4C66, 0x141E31, 0.28f, 0.36f, 0.95f }, { 0x18253C, 0x40536F, 0x6B7D98, 0x293A55, 0.30f, 0.38f, 0.90f }, { 0x0A0E1B, 0x252E45, 0x434E69, 0x111726, 0.24f, 0.36f, 0.97f } };
++    return (day ? days : nights)[what];
++}
++static inline float k_ch(uint32_t c, int at) { return (float)(c >> at & 255u); }
++static inline uint32_t k_rgb(float r, float g, float b) { return 0xFF000000u | (uint32_t)c_min(c_max(r, 0.0f), 255.0f) << 16 | (uint32_t)c_min(c_max(g, 0.0f), 255.0f) << 8 | (uint32_t)c_min(c_max(b, 0.0f), 255.0f); }
++// Some of `to` over `p`, `k` of 256.
++static inline uint32_t k_lerp(uint32_t p, uint32_t to, uint32_t k) {
++    uint32_t rb = ((p & 0xFF00FFu) * (256u - k) + (to & 0xFF00FFu) * k) >> 8 & 0xFF00FFu, g = ((p & 0xFF00u) * (256u - k) + (to & 0xFF00u) * k) >> 8 & 0xFF00u;
++    return 0xFF000000u | rb | g;
++}
++static void k_dot(CSky *s, float x, float y, float r, uint32_t to, float much) {
++    int x0 = (int)floorf(x - r - 1.0f), x1 = (int)ceilf(x + r + 1.0f), y0 = (int)floorf(y - r - 1.0f), y1 = (int)ceilf(y + r + 1.0f);
++    for (int j = y0 < 0 ? 0 : y0; j < y1 && j < s->h; j++) for (int i = x0 < 0 ? 0 : x0; i < x1 && i < s->w; i++) {
++        float k = c_sat(r + 0.5f - c_len((float)i + 0.5f - x, (float)j + 0.5f - y)) * much;
++        if (k > 0.004f) { uint32_t *p = &s->out[(size_t)j * (size_t)s->w + (size_t)i]; *p = k_lerp(*p, to, (uint32_t)(k * 256.0f)); }
++    }
++}
++static void k_line(CSky *s, float ax, float ay, float bx, float by, float r, float glow, uint32_t to, float much) {
++    float dx = bx - ax, dy = by - ay, all = c_max(dx * dx + dy * dy, 0.01f), reach = r + glow + 1.0f;
++    int x0 = (int)floorf(c_min(ax, bx) - reach), x1 = (int)ceilf(c_max(ax, bx) + reach), y0 = (int)floorf(c_min(ay, by) - reach), y1 = (int)ceilf(c_max(ay, by) + reach);
++    for (int j = y0 < 0 ? 0 : y0; j < y1 && j < s->h; j++) for (int i = x0 < 0 ? 0 : x0; i < x1 && i < s->w; i++) {
++        float x = (float)i + 0.5f - ax, y = (float)j + 0.5f - ay, q = c_sat((x * dx + y * dy) / all), d = c_len(x - q * dx, y - q * dy), g = c_sat(1.0f - (d - r) / c_max(glow, 0.01f));
++        float k = c_max(c_sat(r + 0.5f - d), g * g * 0.16f) * much;
++        if (k > 0.004f) { uint32_t *p = &s->out[(size_t)j * (size_t)s->w + (size_t)i]; *p = k_lerp(*p, to, (uint32_t)(k * 256.0f)); }
++    }
++}
++static void k_sun(const CSky *s, int what, float *x, float *y, float *r) {
++    bool large = (float)s->h > 84.0f * s->scale;
++    *x = (float)s->w * (large ? 0.82f : 0.86f); *y = (float)s->h * (large ? 0.27f : 0.34f); *r = (large ? 17.0f : 8.5f) * s->scale;
++    if (what == SKY_PARTLY) *y += (float)s->h * 0.04f;
++}
++static void k_drop(CSky *s) { free(s->back); free(s->cover); free(s->turn); *s = (CSky){ 0 }; }
++// What doesn't change: the colours of the sky, the sun or the moon, and the clouds as they are.
++static bool k_make(CSky *s, int what, bool day) {
++    size_t n = (size_t)s->w * (size_t)s->h;
++    bool sun = day && what <= SKY_PARTLY, moon = !day && what <= SKY_PARTLY;
++    KLook l = k_look(what, day);
++    s->th = s->h / 2 + 2;
++    s->back = malloc(n * 2u * sizeof(uint32_t));
++    s->cover = malloc((size_t)(SKY_TILE + 2) * (size_t)s->th * 2u);
++    s->turn = sun ? malloc(n * 3u) : NULL;
++    if (!s->back || !s->cover || (sun && !s->turn)) return false;
++    s->out = s->back + n;
++    s->shade = s->cover + (size_t)(SKY_TILE + 2) * (size_t)s->th;
++    s->fall = sun ? (uint8_t *)(s->turn + n) : NULL;
++    float cx, cy, cr, one = 1.0f / s->scale;
++    k_sun(s, what, &cx, &cy, &cr);
++    for (int y = 0; y < s->h; y++) {
++        float v = ((float)y + 0.5f) / (float)s->h, r = c_mix(k_ch(l.top, 16), k_ch(l.low, 16), v), g = c_mix(k_ch(l.top, 8), k_ch(l.low, 8), v), b = c_mix(k_ch(l.top, 0), k_ch(l.low, 0), v);
++        for (int x = 0; x < s->w; x++) {
++            size_t at = (size_t)y * (size_t)s->w + (size_t)x;
++            float R = r, G = g, B = b, grain = (float)(k_hash((uint32_t)at) & 255u) / 255.0f;
++            if (sun || moon) {
++                float dx = (float)x + 0.5f - cx, dy = (float)y + 0.5f - cy, d = c_len(dx, dy);
++                if (sun) {
++                    float nigh = expf(-c_max(d - cr, 0.0f) / (cr * 1.5f)), wide = expf(-d / (cr * 6.0f)), on = c_sat(cr + 0.5f - d);
++                    R += nigh * 150.0f + wide * 60.0f; G += nigh * 108.0f + wide * 46.0f; B += nigh * 22.0f + wide * 12.0f;
++                    R = c_mix(R, 255.0f, on); G = c_mix(G, 232.0f + 16.0f * (1.0f - d / cr), on); B = c_mix(B, 150.0f + 60.0f * (1.0f - d / cr), on);
++                    s->turn[at] = (uint16_t)(int)((atan2f(dy, dx) / 6.2831853f + 1.0f) * 1024.0f) & 1023u;
++                    s->fall[at] = (uint8_t)(c_sat((d - cr) / (cr * 0.8f)) * expf(-d / (cr * 4.2f)) * 255.0f);
++                } else {
++                    // A part of it is in the dark.
++                    float r1 = cr * 0.9f, lit = c_sat(r1 + 0.5f - d) * c_sat(0.5f + (c_len(dx + r1 * 0.55f, dy + r1 * 0.3f) - r1 * 0.86f) * 0.9f), nigh = expf(-c_max(d - r1, 0.0f) / (cr * 1.7f));
++                    float spots = k_noise((float)x * one * 0.28f + 9.0f, (float)y * one * 0.28f + 3.0f, 4096, 77u);
++                    R += nigh * 30.0f; G += nigh * 36.0f; B += nigh * 52.0f;
++                    R = c_mix(R, 238.0f - spots * 34.0f, lit); G = c_mix(G, 241.0f - spots * 32.0f, lit); B = c_mix(B, 250.0f - spots * 24.0f, lit);
++                }
++            }
++            s->back[at] = k_rgb(R + grain, G + grain, B + grain);
++        }
++    }
++    // Clouds: five sizes of noise, light where there is less above them.
++    bool fog = what == SKY_FOG;
++    float wide = fog ? 190.0f : 96.0f, tall = fog ? 30.0f : 58.0f, tile = (float)SKY_TILE * 2.0f * one;
++    int px = (int)(tile / wide + 0.5f);
++    if (px < 2) px = 2;
++    float *f = malloc((size_t)SKY_TILE * (size_t)(s->th + 4) * sizeof(float));
++    if (!f) return false;
++    for (int y = 0; y < s->th + 4; y++) for (int x = 0; x < SKY_TILE; x++) {
++        float u = (float)x / (float)SKY_TILE * (float)px, v = (float)y * 2.0f * one / tall + 3.0f, sum = 0.0f, k = 0.5f;
++        // Bent a little, so that nothing lines up
++        float bx = k_noise(u * 2.0f, v * 2.0f, px * 2, 905u), by = k_noise(u * 2.0f, v * 2.0f, px * 2, 411u);
++        u += bx * 0.2f + 1.0f; v += by * 0.26f;
++        int p = px;
++        for (int o = 0; o < 5; o++) { sum += k * k_noise(u, v, p, (uint32_t)o * 131u + 17u); u *= 2.0f; v *= 2.0f; p *= 2; k *= 0.5f; }
++        f[y * SKY_TILE + x] = sum / 0.97f;
++    }
++    for (int y = 0; y < s->th; y++) {
++        float v = (float)y * 2.0f / (float)s->h, thr = l.thr + (what == SKY_PARTLY ? 0.10f * v * v : fog ? 0.16f * (1.0f - v) : what >= SKY_RAIN || what == SKY_CLOUDY ? 0.20f * v * v : 0.0f);
++        for (int x = 0; x < SKY_TILE; x++) {
++            float at = f[(y + 4) * SKY_TILE + x], over = f[y * SKY_TILE + (x + SKY_TILE + 2) % SKY_TILE];
++            size_t i = (size_t)y * (size_t)(SKY_TILE + 2) + (size_t)x;
++            s->cover[i] = (uint8_t)(c_step(thr, thr + l.soft, at) * l.much * 255.0f);
++            s->shade[i] = (uint8_t)(c_sat(0.56f + (at - over) * 3.4f - 0.24f * c_sat((at - thr - l.soft) * 3.0f)) * 255.0f);
++        }
++        for (int x = 0; x < 2; x++) { size_t i = (size_t)y * (size_t)(SKY_TILE + 2); s->cover[i + SKY_TILE + (size_t)x] = s->cover[i + (size_t)x]; s->shade[i + SKY_TILE + (size_t)x] = s->shade[i + (size_t)x]; }
++    }
++    free(f);
++    if (what == SKY_PARTLY) {
++        int best = INT_MAX, col = (int)cx / 2, r = (int)(cr * 1.1f) / 2, row = (int)cy / 2;
++        for (int at = 0; at < SKY_TILE; at += 4) {
++            int sum = 0;
++            for (int y = row - r; y <= row + r; y += 2) for (int x = -r; x <= r + r; x += 2) if (y >= 0 && y < s->th) sum += s->cover[y * (SKY_TILE + 2) + ((at + col + x) & (SKY_TILE - 1))];
++            if (sum < best) { best = sum; s->lead = (float)at * 2.0f; }
++        }
++    }
++    return true;
++}
++// One layer of clouds over a row: `off` in pixels of the card, `k` of 256 is how much of them.
++static void k_clouds(const CSky *s, uint32_t *row, int y, float off, int k, KLook l) {
++    int iy = y / 2, half = (y & 1) * 128;
++    const uint8_t *c0 = s->cover + iy * (SKY_TILE + 2), *c1 = c0 + SKY_TILE + 2, *h0 = s->shade + iy * (SKY_TILE + 2), *h1 = h0 + SKY_TILE + 2;
++    int dr = (int)k_ch(l.dark, 16), dg = (int)k_ch(l.dark, 8), db = (int)k_ch(l.dark, 0), lr = (int)k_ch(l.lit, 16) - dr, lg = (int)k_ch(l.lit, 8) - dg, lb = (int)k_ch(l.lit, 0) - db;
++    float from = fmodf(off * 0.5f, (float)SKY_TILE);
++    if (from < 0.0f) from += (float)SKY_TILE;
++    uint32_t at = (uint32_t)(from * 256.0f);
++    for (int x = 0; x < s->w; x++, at += 128u) {
++        int ix = (int)(at >> 8) & (SKY_TILE - 1), fx = (int)(at & 255u);
++        int a = (c0[ix] * (256 - fx) + c0[ix + 1] * fx) * (256 - half) + (c1[ix] * (256 - fx) + c1[ix + 1] * fx) * half;
++        a = (a >> 16) * k >> 8;
++        // Fewer where the words are
++        a = a * (x < s->w / 2 ? 120 + 272 * x / s->w : 256) >> 8;
++        if (a == 0) continue;
++        int h = ((h0[ix] * (256 - fx) + h0[ix + 1] * fx) * (256 - half) + (h1[ix] * (256 - fx) + h1[ix + 1] * fx) * half) >> 16;
++        uint32_t to = (uint32_t)(dr + (lr * h >> 8)) << 16 | (uint32_t)(dg + (lg * h >> 8)) << 8 | (uint32_t)(db + (lb * h >> 8));
++        row[x] = k_lerp(row[x], to, (uint32_t)a + 1u);
++    }
++}
++static void k_draw(CSky *s, int what, bool day, float force, float wind, float t) {
++    KLook l = k_look(what, day);
++    float cx, cy, cr, z = s->scale, go = (4.0f + wind * 0.28f) * z;
++    size_t n = (size_t)s->w * (size_t)s->h;
++    uint32_t seed = s->key[0] * 31u + (uint32_t)s->w;
++    k_sun(s, what, &cx, &cy, &cr);
++    memcpy(s->out, s->back, n * sizeof(uint32_t));
++    if (!day && what <= SKY_PARTLY) for (uint32_t i = 0; i < (uint32_t)((float)n / (z * z) / 560.0f); i++) {
++        float x = k_rand(i, seed) * (float)s->w, y = powf(k_rand(i, seed + 1u), 1.3f) * (float)s->h, big = k_rand(i, seed + 2u);
++        if (c_len(x - cx, y - cy) > cr * 1.5f) k_dot(s, x, y, (0.35f + 0.55f * big * big) * z, 0xE6EDFF, (0.35f + 0.6f * big) * (0.62f + 0.38f * sinf(t * (0.7f + 1.9f * k_rand(i, seed + 3u)) + 6.28f * k_rand(i, seed + 4u))));
++    }
++    // A flash every few seconds, soft enough to look at.
++    float flash = 0.0f, since = 9.0f;
++    uint32_t bolt = 0u;
++    if (what == SKY_STORM) {
++        bolt = (uint32_t)(t / 6.5f);
++        since = t - (float)bolt * 6.5f - 1.2f - 3.4f * k_rand(bolt, seed);
++        if (since >= 0.0f && since < 0.9f) flash = c_sat(since / 0.05f) * expf(-since * 4.6f) * (since > 0.13f && since < 0.2f ? 0.6f : 1.0f);
++    }
++    // Rays that turn both ways
++    uint8_t ray[1024];
++    if (s->turn) for (int i = 0; i < 1024; i++) {
++        float a = (float)i / 1024.0f * 6.2831853f;
++        float v = 0.5f + 0.28f * sinf(a * 7.0f + t * 0.22f) + 0.22f * sinf(a * 11.0f - t * 0.31f) + 0.16f * sinf(a * 17.0f + t * 0.17f + 2.0f);
++        ray[i] = (uint8_t)(c_sat(v * v) * 255.0f);
++    }
++    int lit = (int)(flash * 84.0f);
++    for (int y = 0; y < s->h; y++) {
++        uint32_t *row = s->out + (size_t)y * (size_t)s->w;
++        if (s->turn) {
++            const uint16_t *turn = s->turn + (size_t)y * (size_t)s->w;
++            const uint8_t *fall = s->fall + (size_t)y * (size_t)s->w;
++            for (int x = 0; x < s->w; x++) { uint32_t k = (uint32_t)ray[turn[x]] * fall[x] >> 9; if (k) row[x] = k_lerp(row[x], 0xFFF0C4, k); }
++        }
++        k_clouds(s, row, y, t * go * 0.45f + 211.0f * z + s->lead * 0.5f, what == SKY_CLEAR ? 120 : what == SKY_PARTLY ? 130 : 200, l);
++        k_clouds(s, row, y, (what == SKY_FOG ? -1.0f : 1.0f) * (t - 31.0f) * go + s->lead, 256, l);
++        if (lit > 0) for (int x = 0; x < s->w; x++) row[x] = k_lerp(row[x], 0xC8D2FF, (uint32_t)lit);
++    }
++    if (flash > 0.02f) {
++        float x = (0.56f + 0.34f * k_rand(bolt, seed + 9u)) * (float)s->w, y = -2.0f, step = (float)s->h / 9.0f, see = c_sat(since / 0.03f) * c_sat((0.42f - since) / 0.3f);
++        for (uint32_t i = 0; i < 7u && see > 0.0f; i++) {
++            float nx = x + (k_rand(bolt * 16u + i, seed + 5u) - 0.52f) * step * 1.9f, ny = y + step * (0.7f + 0.7f * k_rand(bolt * 16u + i, seed + 6u));
++            k_line(s, x, y, nx, ny, (1.25f - 0.12f * (float)i) * z, 7.0f * z, 0xF3F2FF, see);
++            if (i == 2u || i == 4u) k_line(s, nx, ny, nx + (i == 2u ? 1.5f : -1.3f) * step, ny + step * 1.1f, 0.6f * z, 3.0f * z, 0xE2E4FF, see * 0.7f);
++            x = nx; y = ny;
++        }
++    }
++    float area = (float)n / (z * z);
++    if (what == SKY_RAIN || what == SKY_STORM) {
++        float lean = c_min(0.06f + wind / 110.0f, 0.55f);
++        for (uint32_t i = 0, all = (uint32_t)(area / c_mix(620.0f, 165.0f, force)); i < all; i++) {
++            float nigh = k_rand(i, 1u), fast = (230.0f + 260.0f * nigh) * z * (0.8f + 0.4f * force), len = (7.0f + 11.0f * nigh) * z * (0.75f + 0.5f * force), way = (float)s->h + len + 30.0f * z * k_rand(i, 4u);
++            float go1 = t * fast / way + k_rand(i, 2u), turn = floorf(go1), y = (go1 - turn) * way, x = k_rand(i, 3u + (uint32_t)turn * 17u) * ((float)s->w * (1.0f + lean)) - lean * (float)s->h * 0.0f;
++            float much = (0.16f + 0.34f * nigh) * 256.0f;
++            int y0 = (int)(y - len), y1 = (int)y;
++            for (int j = y0 < 0 ? 0 : y0; j < y1 && j < s->h; j++) {
++                float px = x - lean * (float)j, q = ((float)j - (y - len)) / len, k = much * q;
++                int ix = (int)floorf(px);
++                float fx = px - (float)ix;
++                uint32_t *row = s->out + (size_t)j * (size_t)s->w;
++                if (ix >= 0 && ix < s->w) row[ix] = k_lerp(row[ix], 0xD6E6FA, (uint32_t)(k * (1.0f - fx)));
++                if (ix + 1 >= 0 && ix + 1 < s->w) row[ix + 1] = k_lerp(row[ix + 1], 0xD6E6FA, (uint32_t)(k * fx));
++            }
++        }
++    }
++    if (what == SKY_SNOW) for (uint32_t i = 0, all = (uint32_t)(area / c_mix(760.0f, 260.0f, force)); i < all; i++) {
++        float nigh = k_rand(i, 1u), fast = (13.0f + 26.0f * nigh) * z, way = (float)s->h + 10.0f * z, go1 = t * fast / way + k_rand(i, 2u), turn = floorf(go1), y = (go1 - turn) * way - 5.0f * z;
++        float x = k_rand(i, 3u + (uint32_t)turn * 17u) * (float)s->w * 1.2f + sinf(t * (0.5f + 0.9f * k_rand(i, 5u)) + 6.28f * k_rand(i, 6u)) * 5.0f * z - wind * 0.012f * y;
++        k_dot(s, x, y, (0.55f + 1.55f * nigh * nigh) * z, 0xFFFFFF, 0.45f + 0.5f * nigh);
++    }
++    // Darker on the left, where the words are.
++    uint32_t *first = s->out;
++    for (int x = 0; x < s->w; x++) {
++        uint32_t k = (uint32_t)(c_mix(0.68f, 1.0f, c_step(0.05f, 0.8f, (float)x / (float)s->w)) * 256.0f);
++        if (k < 256u) for (int y = 0; y < s->h; y++) { uint32_t *p = first + (size_t)y * (size_t)s->w + (size_t)x; *p = k_lerp(0xFF000814u, *p, k); }
++    }
++}
++static void cpu_sky(CpuDraw *d, const TriInst *t) {
++    V4 how = c_v4(&t->ink_a), more = c_v4(&t->ink_b);
++    float a = c_sat(how.a), un = 1.0f / c_max(how.a, 0.002f);
++    RECT b, all;
++    if (a < 0.003f || !c_box(d, t->a[0], t->a[1], t->b[0], t->b[1], &all)) return;
++    b = all;
++    const ClipRect *clip = (t->meta[0] != UI_NO_CLIP && t->meta[0] < d->clip_n) ? &d->clips[t->meta[0]] : NULL, *soft = clip;
++    if (!c_clip_box(d, &b, &soft)) return;
++    int what = (int)(how.r * un * 16.0f + 0.5f);
++    bool still = more.b * un > 0.5f;
++    if (!c_take(d, &b, 5u | (uint64_t)(still ? 0u : g_sky.tick) << 8, t, sizeof(*t), clip)) return;
++    float time = still || g_sky.still ? 7.4f : g_sky.t, round = more.g * un * 100.0f, x0 = t->a[0], y0 = t->a[1], W = t->b[0] - x0, H = t->b[1] - y0;
++    if (what >= SKY_RING) {
++        // Two thirds of a ring, fading towards its end
++        V4 ink = c_v4(&t->ink_c);
++        float r = c_min(W, H) * 0.5f - 1.0f, turn = time * 0.55f, wide = 0.95f;
++        for (int y = b.top; y < b.bottom; y++) {
++            uint32_t *row = c_row(d, y);
++            float py = ((float)y + d->sy) * d->pty - y0 - H * 0.5f;
++            for (int x = b.left; x < b.right; x++) {
++                float px = ((float)x + d->sx) * d->ptx - x0 - W * 0.5f, cov = c_sat(0.5f + (wide - fabsf(c_len(px, py) - r)) / (2.0f * d->aa));
++                if (cov <= 0.0f) continue;
++                float at = atan2f(py, px) / 6.2831853f - turn;
++                at -= floorf(at);
++                cov *= at > 0.975f ? (1.0f - at) * 40.0f : c_max((at - 0.3f) / 0.675f, 0.14f);
++                row[x] = c_blend(d->c, row[x], c_mul(ink, cov));
++            }
++        }
++        return;
++    }
++    if (what < 0) return;
++    bool day = how.b * un > 0.5f;
++    int w = (int)((W / d->ptx) + 0.5f), h = (int)((H / d->pty) + 0.5f), ox = (int)ceilf(x0 / d->ptx - d->sx), oy = (int)ceilf(y0 / d->pty - d->sy);
++    if (w < 8 || h < 8 || w > 2048 || h > 1024) return;
++    float force = c_sat(how.g * un), wind = more.r * un * 200.0f;
++    // Two of the same size with the same weather share one picture.
++    uint32_t key[6] = { (uint32_t)what | (day ? 16u : 0u), (uint32_t)w, (uint32_t)h, (uint32_t)(force * 50.0f + 0.5f), (uint32_t)(wind + 0.5f), still };
++    CSky *s = NULL, *old = &g_sky.card[0];
++    for (int i = 0; i < SKY_CARDS; i++) {
++        if (g_sky.card[i].back && memcmp(g_sky.card[i].key, key, sizeof(key)) == 0) s = &g_sky.card[i];
++        if (!g_sky.card[i].back || (old->back && g_sky.card[i].used < old->used)) old = &g_sky.card[i];
++    }
++    if (!s) {
++        s = old;
++        k_drop(s);
++        memcpy(s->key, key, sizeof(key));
++        s->w = w; s->h = h; s->scale = d->scale;
++        if (!k_make(s, what, day)) { k_drop(s); return; }
++    }
++    s->used = g_sky.tick;
++    if (s->drawn != g_sky.tick + 1u) { k_draw(s, what, day, (float)key[3] / 50.0f, wind, time); s->drawn = g_sky.tick + 1u; }
++    uint32_t k = (uint32_t)(a * 256.0f + 0.5f);
++    for (int y = b.top; y < b.bottom; y++) {
++        if (y < oy || y >= oy + h) continue;
++        uint32_t *row = c_row(d, y);
++        const uint32_t *from = s->out + (size_t)(y - oy) * (size_t)w;
++        float py = ((float)y + d->sy) * d->pty, v = c_min(py - y0, y0 + H - py);
++        for (int x = b.left; x < b.right; x++) {
++            if (x < ox || x >= ox + w) continue;
++            uint32_t c = k;
++            if (v < round + 1.0f || soft) {
++                float px = ((float)x + d->sx) * d->ptx, u = c_min(px - x0, x0 + W - px), cov = 1.0f;
++                if (u < round && v < round) cov = c_sat(0.5f + (round - c_len(round - u, round - v)) / (2.0f * d->aa));
++                if (soft) cov *= c_clip(soft, px, py, d->aa);
++                c = (uint32_t)(cov * (float)k);
++            }
++            row[x] = c >= 256u ? from[x - ox] : k_lerp(row[x], from[x - ox], c) ;
++        }
++    }
++}
++static bool c_has_sky(const UiGpu *g) {
++    for (uint32_t i = 0, n = g->last_frame.base_t + g->last_frame.ov_t; i < n; i++) if ((g->tris[i].meta[1] & TRI_SKY) != 0u) return true;
++    return false;
++}
++
 +static void cpu_tris(CpuDraw *d, uint32_t first, uint32_t count) {
 +    for (uint32_t i = first; i < first + count; i++) {
 +        const TriInst *t = &d->g->tris[i];
 +        if ((t->meta[1] & TRI_MELT) != 0u) { cpu_melt(d, t); continue; }
++        if ((t->meta[1] & TRI_SKY) != 0u) { cpu_sky(d, t); continue; }
 +        float ax = t->a[0], ay = t->a[1], bx = t->b[0], by = t->b[1], cx = t->c[0], cy = t->c[1];
 +        RECT b;
 +        if (!c_box(d, c_min(ax, c_min(bx, cx)) - 1.5f, c_min(ay, c_min(by, cy)) - 1.5f,
@@ -1609,7 +1925,9 @@ index 0000000..bc00a54
 +    return true;
 +}
 +
++static void cpu_sky_wake(UiGpu *g);
 +static bool cpu_frame(UiGpu *g, bool offscreen) {
++    if (!offscreen && g->surf.hwnd) cpu_sky_wake(g);
 +    UiCpu *c = g->cpu;
 +    size_t bpr = (size_t)c->w * 4u;
 +    if (offscreen) {
@@ -1696,6 +2014,35 @@ index 0000000..bc00a54
 +    if (cpu_present(g, &dirty)) return true;
 +    c->plan_valid = false;
 +    return false;
++}
++
++// The next picture of what moves. Only that is drawn again, from what the last frame was made of.
++static void CALLBACK sky_next(HWND h, UINT m, UINT_PTR id, DWORD at) {
++    (void)m; (void)at;
++    UiGpu *g = g_sky.g;
++    LARGE_INTEGER now;
++    if (g && g->cpu && (HWND)g->surf.hwnd == h && c_has_sky(g)) {
++        (void)QueryPerformanceCounter(&now);
++        g_sky.t = 30.0f + (float)((double)(now.QuadPart - g_sky.from) / (double)g_sky.each);
++        g_sky.tick++;
++        if (g->last_frame.valid) (void)cpu_frame(g, false);
++        return;
++    }
++    (void)KillTimer(h, id);
++    g_sky.g = NULL;
++    for (int i = 0; i < SKY_CARDS; i++) k_drop(&g_sky.card[i]);
++}
++static void cpu_sky_wake(UiGpu *g) {
++    if (g_sky.g || !c_has_sky(g)) return;
++    BOOL move = TRUE;
++    LARGE_INTEGER now, each;
++    (void)SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &move, 0);
++    (void)QueryPerformanceCounter(&now);
++    (void)QueryPerformanceFrequency(&each);
++    g_sky.from = now.QuadPart; g_sky.each = each.QuadPart; g_sky.t = 30.0f; g_sky.tick++;
++    g_sky.still = !move;
++    // Without animations it comes once a minute, to see whether all of it can go.
++    if (SetTimer((HWND)g->surf.hwnd, 0x5C1u, move ? SKY_MS : 60000u, sky_next)) g_sky.g = g;
 +}
 diff --git a/pkg/ui/win/d3d12_win.c b/pkg/ui/win/d3d12_win.c
 index ac8bcec..3d3e8aa 100644
